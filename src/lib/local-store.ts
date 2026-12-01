@@ -269,7 +269,11 @@ export function usePreferredAudio(): readonly [
   AudioPref,
   (v: AudioPref) => void,
 ] {
-  const pref = useSyncExternalStore(subscribe, getAudioSnapshot, () => null);
+  const pref = useSyncExternalStore<AudioPref>(
+    subscribe,
+    getAudioSnapshot,
+    () => null,
+  );
   const setPref = useCallback((v: AudioPref) => {
     audioCache = v;
     writeJson(AUDIO_KEY, v);
@@ -533,7 +537,11 @@ function getThemeSnapshot(): ThemePref {
 }
 
 export function useThemePref(): readonly [ThemePref, (t: ThemePref) => void] {
-  const theme = useSyncExternalStore(subscribe, getThemeSnapshot, () => "dark");
+  const theme = useSyncExternalStore<ThemePref>(
+    subscribe,
+    getThemeSnapshot,
+    () => "dark",
+  );
   const setTheme = useCallback((next: ThemePref) => {
     themeCache = next;
     writeJson(THEME_KEY, next);
