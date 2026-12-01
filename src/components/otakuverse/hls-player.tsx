@@ -1,15 +1,21 @@
 "use client";
 
-// Player de vídeo HLS (m3u8) para as fontes do animesfhd.net.
+// Player de vídeo HLS (m3u8) / MP4 para as fontes do animesfhd.net e Tomato.
 // - Chrome/Firefox: hls.js (MediaSource Extensions), import dinâmico.
 // - Safari: HLS nativo via video.src.
 // - Fontes ordenadas por preferência; em erro fatal tenta a próxima uma
 //   única vez antes de exibir o erro (evita loop).
-// - Padrão key-derivado no estado: sem setState síncrono no effect
-//   (compatível com react-hooks v6).
+// - Inclui atalhos de teclado, duplo-toque (±10s), velocidade (1x–2x), PiP,
+//   AniSkip OP/ED e contagem automática para o próximo episódio.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw, ServerCog, Wifi } from "lucide-react";
+import type { SkipTimes } from "@/lib/aniskip";
+import {
+  useVideoControls,
+  VideoExtraBar,
+  VideoOsdOverlay,
+} from "./video-enhancements";
 
 export interface PlayerSource {
   label: string;
@@ -35,6 +41,9 @@ export function HlsPlayer({
   onProgress,
   onEnded,
   startAt,
+  skipTimes,
+  nextLabel,
+  onNextEpisode,
 }: {
   sources: PlayerSource[];
   initialIndex?: number;
@@ -47,6 +56,12 @@ export function HlsPlayer({
   onEnded?: () => void;
   /** Segundo para onde pular assim que a duração estiver disponível. */
   startAt?: number;
+  /** Tempos de abertura/encerramento (AniSkip). */
+  skipTimes?: SkipTimes | null;
+  /** Rótulo do próximo episódio (ex.: "EP 5") para botão e autoplay countdown. */
+  nextLabel?: string | null;
+  /** Callback ao avançar para o próximo episódio (botão ou fim do countdown). */
+  onNextEpisode?: () => void;
 }) {
   const [sourceState, setSourceState] = useState<{
     sig: string;
@@ -57,6 +72,7 @@ export function HlsPlayer({
     key: "",
     value: "loading",
   });
+  const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const failedRef = useRef<Set<string>>(new Set());
   const lastSaveRef = useRef(0);
@@ -116,8 +132,17 @@ export function HlsPlayer({
   const currentStatus: PlayStatus =
     status.key === activeKey ? status.value : "loading";
 
+  const vc = useVideoControls({
+    epKey: `${title}|${activeKey}`,
+    videoRef,
+    containerRef,
+    skipTimes,
+    onNextEpisode,
+  });
+
   const handleLoadedMetadata = () => {
     const v = videoRef.current;
+    vc.syncRateToVideo();
     const targetTime = resumeTimeRef.current || startAt || 0;
     if (v && targetTime > 1 && seekedForKeyRef.current !== activeKey) {
       if (v.duration > 0 && targetTime < v.duration - 5) {
@@ -133,6 +158,7 @@ export function HlsPlayer({
     if (v.currentTime > 0 && Number.isFinite(v.currentTime)) {
       resumeTimeRef.current = v.currentTime;
     }
+    vc.updateSkipForTime(v.currentTime);
     if (!onProgress) return;
     const now = Date.now();
     if (now - lastSaveRef.current < 5000) return;
@@ -254,7 +280,11 @@ export function HlsPlayer({
 
   return (
     <div className="space-y-2">
-      <div className="relative overflow-hidden rounded-xl border border-border/60 bg-black">
+      <div
+        ref={containerRef}
+        onPointerUp={vc.onContainerPointerUp}
+        className="relative overflow-hidden rounded-xl border border-border/60 bg-black"
+      >
         <video
           ref={videoRef}
           key={activeKey}
@@ -265,11 +295,15 @@ export function HlsPlayer({
           poster={poster ?? undefined}
           aria-label={`Player HLS — ${title}`}
           onTimeUpdate={handleTimeUpdate}
-          onEnded={onEnded}
+          onEnded={() => {
+            onEnded?.();
+            vc.triggerEndedAutoNext();
+          }}
           onLoadedMetadata={handleLoadedMetadata}
-          onPlaying={() =>
-            setStatus({ key: activeKey, value: "ready" })
-          }
+          onPlaying={() => {
+            vc.syncRateToVideo();
+            setStatus({ key: activeKey, value: "ready" });
+          }}
           onError={() => {
             // MP4 direto (Tomato) e HLS nativo (Safari); erros do hls.js vêm no Events.ERROR
             if (usingHlsJsRef.current) return;
@@ -298,7 +332,29 @@ export function HlsPlayer({
             </div>
           </div>
         ) : null}
+
+        <VideoOsdOverlay
+          feedback={vc.activeFeedback}
+          skipAction={vc.skipAction}
+          onSkipClick={vc.triggerSkip}
+          countdown={vc.countdown}
+          nextLabel={nextLabel}
+          onNextNow={onNextEpisode}
+          onCancelNext={vc.cancelCountdown}
+        />
       </div>
+
+      <VideoExtraBar
+        rate={vc.rate}
+        onRateChange={vc.applyRate}
+        pipSupported={vc.pipSupported}
+        pipActive={vc.pipActive}
+        onTogglePiP={vc.togglePiP}
+        autoNext={vc.autoNext}
+        onAutoNextChange={vc.setAutoNext}
+        nextLabel={nextLabel}
+        onNextEpisode={onNextEpisode}
+      />
 
       {/* Fontes: troca manual + honestidade sobre direto/proxy */}
       <div className="flex flex-wrap items-center gap-2">

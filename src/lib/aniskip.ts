@@ -27,7 +27,7 @@ export async function fetchSkipTimes(
       : "&episodeLength=1420";
     const res = await fetch(
       `https://api.aniskip.com/v2/skip-times/${malId}/${episode}?${types}${len}`,
-      { cache: "no-store", signal: AbortSignal.timeout(8000) },
+      { cache: "no-store", signal: AbortSignal.timeout(5_000) },
     );
     if (!res.ok) return null;
     const json = (await res.json()) as {

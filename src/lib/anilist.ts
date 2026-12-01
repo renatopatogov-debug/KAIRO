@@ -54,10 +54,10 @@ async function gql<T>(
         },
         body: JSON.stringify({ query, variables }),
         cache: "no-store",
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(attempt === 0 ? 5500 : 3000),
       });
       if (res.status === 429) {
-        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 500));
         continue;
       }
       const json = (await res.json().catch(() => null)) as {
@@ -88,7 +88,7 @@ async function gql<T>(
       throw new Error("Resposta vazia do AniList");
     } catch (err) {
       lastErr = err;
-      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 200));
     }
   }
   throw lastErr;

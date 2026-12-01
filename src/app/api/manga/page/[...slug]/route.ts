@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  isCrossSiteHotlink,
   isHttpUrl,
   isSafeImageContentType,
   isSafePathSegment,
@@ -28,6 +29,9 @@ export async function GET(
   req: NextRequest,
   props: { params: Promise<{ slug: string[] }> },
 ) {
+  if (isCrossSiteHotlink(req)) {
+    return NextResponse.json({ error: "Hotlink não permitido" }, { status: 403 });
+  }
   const { slug } = await props.params;
 
   if (!slug || slug.length < 2 || !slug.every(isSafePathSegment)) {

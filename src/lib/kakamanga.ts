@@ -42,7 +42,7 @@ export function parseKakaChapterId(
 
 /* ---------- Helpers ---------- */
 
-async function kakaFetch(url: string, timeout = 15_000): Promise<Response> {
+async function kakaFetch(url: string, timeout = 7_000): Promise<Response> {
   return fetch(url, {
     headers: { "User-Agent": UA, Accept: "*/*" },
     cache: "no-store",
@@ -77,7 +77,7 @@ export async function findKakaSlug(title: string): Promise<string | null> {
 
   for (const slug of [...new Set(candidates)]) {
     try {
-      const res = await kakaFetch(`${BASE}/manga/${slug}`, 10_000);
+      const res = await kakaFetch(`${BASE}/manga/${slug}`, 5_500);
       if (res.ok) {
         const html = await res.text();
         // Confirma que é a página do mangá (não 404 soft com 200)

@@ -147,7 +147,7 @@ async function mdFetch<T>(path: string, params: URLSearchParams): Promise<T> {
   const res = await fetch(`${API}${path}?${params.toString()}`, {
     headers: { Accept: "application/json", "User-Agent": "OtakuVerseDemo/1.0" },
     cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(6_500),
   });
   if (!res.ok) throw new Error(`MangaDex HTTP ${res.status}`);
   return (await res.json()) as T;
@@ -181,17 +181,56 @@ interface MdListResponse {
 
 /* ---------- Endpoints ---------- */
 
+export interface MangaListFilter {
+  status?: string | null;
+  demographic?: string | null;
+  sort?: string | null;
+}
+
+const VALID_MANGA_STATUS = new Set(["ongoing", "completed", "hiatus", "cancelled"]);
+const VALID_MANGA_DEMO = new Set(["shounen", "shoujo", "seinen", "josei"]);
+const ORDER_FIELD: Record<string, string> = {
+  followed: "order[followedCount]",
+  latest: "order[latestUploadedChapter]",
+  rating: "order[rating]",
+  relevance: "order[relevance]",
+};
+
+function applyMangaFilter(
+  extra: Record<string, string | string[]>,
+  filter: MangaListFilter | undefined,
+  defaultSortKey: string,
+): Record<string, string | string[]> {
+  const out = { ...extra };
+  if (filter?.status && VALID_MANGA_STATUS.has(filter.status)) {
+    out["status[]"] = [filter.status];
+  }
+  if (filter?.demographic && VALID_MANGA_DEMO.has(filter.demographic)) {
+    out["publicationDemographic[]"] = [filter.demographic];
+  }
+  const orderKey =
+    (filter?.sort && ORDER_FIELD[filter.sort]) || ORDER_FIELD[defaultSortKey];
+  if (orderKey) out[orderKey] = "desc";
+  return out;
+}
+
 export async function searchMangas(
   q: string,
   offset: number,
   limit: number,
+  filter?: MangaListFilter,
 ): Promise<{ total: number; items: MangaItem[] }> {
-  const p = buildListParams({
-    title: q,
-    limit: String(Math.min(limit, 32)),
-    offset: String(offset),
-    "order[relevance]": "desc",
-  });
+  const p = buildListParams(
+    applyMangaFilter(
+      {
+        title: q,
+        limit: String(Math.min(limit, 32)),
+        offset: String(offset),
+      },
+      filter,
+      "relevance",
+    ),
+  );
   const json = await mdFetch<MdListResponse>("/manga", p);
   return { total: json.total, items: json.data.map((m) => toMangaItem(m)) };
 }
@@ -199,12 +238,18 @@ export async function searchMangas(
 export async function popularMangas(
   offset: number,
   limit: number,
+  filter?: MangaListFilter,
 ): Promise<{ total: number; items: MangaItem[] }> {
-  const p = buildListParams({
-    limit: String(Math.min(limit, 32)),
-    offset: String(offset),
-    "order[followedCount]": "desc",
-  });
+  const p = buildListParams(
+    applyMangaFilter(
+      {
+        limit: String(Math.min(limit, 32)),
+        offset: String(offset),
+      },
+      filter,
+      "followed",
+    ),
+  );
   const json = await mdFetch<MdListResponse>("/manga", p);
   return { total: json.total, items: json.data.map((m) => toMangaItem(m)) };
 }
@@ -327,6 +372,18 @@ export async function chaptersForLang(
   return { chapters, total: first.total };
 }
 
+/** Busca leve apenas dos metadados/capa de um mangá (ideal para previews OG). */
+export async function mangaMetaSummary(id: string): Promise<MangaItem | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  try {
+    const p = new URLSearchParams({ "includes[]": "cover_art" });
+    const json = await mdFetch<{ data: RawManga }>(`/manga/${id}`, p);
+    return toMangaItem(json.data, "512");
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Detalhe do mangá + capítulos do idioma selecionado.
  * Busca o idioma requisitado e, se estiver vazio, percorre os demais idiomas de LANG_PRIORITY.
@@ -384,7 +441,7 @@ export async function chapterPages(chapterId: string): Promise<ChapterPages> {
   const res = await fetch(`${API}/at-home/server/${chapterId}`, {
     headers: { Accept: "application/json", "User-Agent": "OtakuVerseDemo/1.0" },
     cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(7_500),
   });
   if (!res.ok) throw new Error(`MangaDex HTTP ${res.status}`);
   const json = (await res.json()) as {

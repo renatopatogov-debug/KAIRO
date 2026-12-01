@@ -66,7 +66,7 @@ const CLOUD = "https://animesonline.cloud";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36";
 
-async function getText(url: string, timeoutMs = 15_000): Promise<string> {
+async function getText(url: string, timeoutMs = 6_500): Promise<string> {
   const res = await fetch(url, {
     headers: { "User-Agent": UA, Accept: "text/html,application/json" },
     cache: "no-store",
@@ -182,7 +182,7 @@ async function fetchTextRetry(url: string, tries = 2): Promise<string | null> {
     try {
       return await getText(url);
     } catch {
-      if (attempt < tries - 1) await new Promise((r) => setTimeout(r, 1200));
+      if (attempt < tries - 1) await new Promise((r) => setTimeout(r, 300));
     }
   }
   return null;
@@ -191,9 +191,14 @@ async function fetchTextRetry(url: string, tries = 2): Promise<string | null> {
 /** Catálogo via sitemaps oficiais do site (2 requests cobrem ~2379 títulos). */
 async function anipCatalogFromSitemaps(): Promise<AnipEntry[]> {
   const out = new Map<string, AnipEntry>();
-  for (const part of ["animes-sitemap1.xml", "animes-sitemap2.xml"]) {
-    const xml = await fetchTextRetry(`${ANIP}/${part}`);
-    if (!xml) continue;
+  const settled = await Promise.allSettled(
+    ["animes-sitemap1.xml", "animes-sitemap2.xml"].map((part) =>
+      fetchTextRetry(`${ANIP}/${part}`),
+    ),
+  );
+  for (const res of settled) {
+    if (res.status !== "fulfilled" || !res.value) continue;
+    const xml = res.value;
     for (const m of xml.matchAll(
       /<loc>\s*https:\/\/[^<]*\/anime\/([a-z0-9-]+)\/?\s*<\/loc>/g,
     )) {
@@ -206,12 +211,15 @@ async function anipCatalogFromSitemaps(): Promise<AnipEntry[]> {
   return [...out.values()];
 }
 
-/** Fallback do catálogo: varre as páginas /animes/ (~120 títulos recentes). */
+/** Fallback do catálogo: varre as primeiras 3 páginas /animes/ em paralelo (~72 títulos recentes). */
 async function anipCatalogFromPages(): Promise<AnipEntry[]> {
   const out = new Map<string, AnipEntry>();
-  for (let page = 1; page <= 5; page++) {
-    const html = await fetchTextRetry(`${ANIP}/animes/?pagina=${page}`);
-    if (!html) break; // página falhou → usa o que já temos
+  const settled = await Promise.allSettled(
+    [1, 2, 3].map((page) => fetchTextRetry(`${ANIP}/animes/?pagina=${page}`, 1)),
+  );
+  for (const res of settled) {
+    if (res.status !== "fulfilled" || !res.value) continue;
+    const html = res.value;
     for (const m of html.matchAll(
       /href="\/anime\/([a-z0-9-]+)"[\s\S]{0,300}?assets\/media\/animes\/(\d+)\//g,
     )) {
@@ -229,8 +237,6 @@ async function anipCatalogFromPages(): Promise<AnipEntry[]> {
         if (title && !/^\d+$/.test(title)) entry.title = title;
       }
     }
-    if (!html.includes(`pagina=${page + 1}`)) break;
-    await new Promise((r) => setTimeout(r, 600));
   }
   return [...out.values()];
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SFHD_MEDIA_SUFFIXES } from "@/lib/animesfhd";
+import { isCrossSiteHotlink } from "@/lib/image-proxy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,6 +85,9 @@ function rewritePlaylist(text: string, baseUrl: string, origin: string): string 
 }
 
 export async function GET(req: NextRequest) {
+  if (isCrossSiteHotlink(req)) {
+    return NextResponse.json({ error: "Hotlink não permitido" }, { status: 403 });
+  }
   const u = req.nextUrl.searchParams.get("u") ?? "";
   const origin = req.nextUrl.origin;
 
@@ -105,7 +109,7 @@ export async function GET(req: NextRequest) {
     upstream = await fetch(u, {
       headers,
       cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(8_500),
     });
   } catch {
     return NextResponse.json(

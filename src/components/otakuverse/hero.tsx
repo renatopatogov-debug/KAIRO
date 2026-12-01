@@ -43,7 +43,7 @@ function candidateTitles(m: AniListMedia): string[] {
 
 let openingAnimeLock = false;
 
-async function openAnime(media: AniListMedia, nav: Nav) {
+export async function openAnime(media: AniListMedia, nav: Nav) {
   if (openingAnimeLock) return;
   openingAnimeLock = true;
   try {
@@ -125,7 +125,7 @@ function HeroCarousel({ items, nav }: { items: AniListMedia[]; nav: Nav }) {
   return (
     <>
       <section
-        className="relative overflow-hidden rounded-2xl border border-border/60 bg-black"
+        className="relative overflow-hidden rounded-2xl border border-border/60 bg-zinc-950 text-white"
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
         onFocusCapture={() => setPaused(true)}
@@ -161,10 +161,10 @@ function HeroCarousel({ items, nav }: { items: AniListMedia[]; nav: Nav }) {
                     loading={i === 0 ? "eager" : "lazy"}
                   />
                 ) : (
-                  <div className="absolute inset-0 bg-gradient-to-br from-fuchsia-950 via-violet-950 to-background" />
+                  <div className="absolute inset-0 bg-gradient-to-br from-fuchsia-950 via-violet-950 to-zinc-950" />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-background via-background/55 to-background/10" />
-                <div className="absolute inset-0 bg-gradient-to-r from-background/85 via-background/25 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/60 to-black/15" />
+                <div className="absolute inset-0 bg-gradient-to-r from-zinc-950/90 via-zinc-950/30 to-transparent" />
 
                 <div className="absolute inset-x-0 bottom-0 p-5 md:p-10">
                   <div className="max-w-2xl">

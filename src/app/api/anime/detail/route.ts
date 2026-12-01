@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAnimeDetail } from "@/lib/otakulogia";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   if (!Number.isFinite(cid) || cid <= 0) {
     return NextResponse.json(
       { error: "Parâmetro 'cid' (upstreamCid) inválido" },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
   const tid = tidRaw ? Number(tidRaw) : null;
@@ -24,11 +24,13 @@ export async function GET(req: NextRequest) {
       15 * 60 * 1000,
       () => fetchAnimeDetail(cid, tid),
     );
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers: edgeCacheHeaders(300, 1800, "cid|tid"),
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Erro inesperado" },
-      { status: 502 },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
 }

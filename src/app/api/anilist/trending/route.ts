@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 import { fetchTrending } from "@/lib/anilist";
 
 export const runtime = "nodejs";
@@ -17,11 +17,19 @@ export async function GET(req: Request) {
       30 * 60_000,
       () => fetchTrending(limit),
     );
-    return NextResponse.json({ total: items.length, items });
+    return NextResponse.json(
+      { total: items.length, items },
+      {
+        headers:
+          items.length > 0
+            ? edgeCacheHeaders(600, 3600, "limit")
+            : NO_STORE_HEADERS,
+      },
+    );
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Erro AniList" },
-      { status: 502 },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
 }

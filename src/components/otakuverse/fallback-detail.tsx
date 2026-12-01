@@ -228,6 +228,7 @@ export function FallbackDetail({
     epId && /^\d+$/.test(epId) ? Number(epId) : null,
   );
   const [visible, setVisible] = useState(EP_CHUNK);
+  const [compatIframe, setCompatIframe] = useState(false);
   const { entries: historyEntries } = useWatchHistory();
 
   if (loading) {
@@ -367,20 +368,42 @@ export function FallbackDetail({
       {/* Player via myembed (construído com o TMDB ID do catálogo) */}
       {data.tmdbId ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <PlayCircle className="h-5 w-5 text-amber-400" />
-            <h2 className="text-lg font-bold">
-              Episódio {ep}
-              {data.episodes.find((e) => e.number === ep)?.title
-                ? ` — ${data.episodes.find((e) => e.number === ep)?.title}`
-                : ""}
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <PlayCircle className="h-5 w-5 text-amber-400" />
+              <h2 className="text-lg font-bold">
+                Episódio {ep}
+                {data.episodes.find((e) => e.number === ep)?.title
+                  ? ` — ${data.episodes.find((e) => e.number === ep)?.title}`
+                  : ""}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCompatIframe((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                compatIframe
+                  ? "border-amber-500/60 bg-amber-950/50 text-amber-300 hover:bg-amber-950/70"
+                  : "border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50"
+              }`}
+            >
+              {compatIframe
+                ? "Modo compatibilidade ativo (reativar bloqueio de pop-ups)"
+                : "Bloqueio de pop-ups ativo · Player não abriu?"}
+            </button>
           </div>
           <div className="overflow-hidden rounded-xl border border-border/60 bg-black">
             <iframe
-              key={ep}
+              key={`${ep}-${compatIframe ? "compat" : "safe"}`}
               src={`https://myembed.biz/serie/${data.tmdbId}/1/${ep}`}
               title={`Player alternativo — ${data.title} ep ${ep}`}
+              referrerPolicy="origin"
+              sandbox={
+                compatIframe
+                  ? undefined
+                  : "allow-scripts allow-same-origin allow-forms allow-presentation"
+              }
+              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
               allowFullScreen
               onLoad={() => trackEpisode(ep)}
               className="aspect-video w-full"
@@ -388,9 +411,9 @@ export function FallbackDetail({
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             Player alternativo (myembed) construído a partir do TMDB ID{" "}
-            {data.tmdbId}. Áudio, temporada e qualidade ficam nos menus internos
-            do player. Se o episódio não bater na numeração, navegue pelos
-            seletores do player.
+            {data.tmdbId}. Pop-ups e redirecionamentos externos ficam bloqueados
+            por padrão; se algum servidor interno exigir liberação para iniciar o
+            vídeo, use o botão acima para alternar o modo de compatibilidade.
           </p>
         </div>
       ) : (

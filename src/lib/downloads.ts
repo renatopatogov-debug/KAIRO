@@ -258,11 +258,80 @@ export async function downloadChapter(
       ),
       progress: nextProgress,
     });
+    void requestPersistentStorage();
     return entry;
   } finally {
     clearProgress(input.chapterId);
     onProgress?.({ chapterId: input.chapterId, done: 0, total: 0, indeterminate: false });
   }
+}
+
+export interface StorageStats {
+  usage: number;
+  quota: number;
+  persisted: boolean;
+}
+
+/** Solicita ao navegador armazenamento persistente para proteger capítulos offline. */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator === "undefined" || !navigator.storage?.persist) {
+      return false;
+    }
+    const already = await navigator.storage.persisted?.();
+    if (already) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+/** Consulta uso/cota de armazenamento e status de persistência do navegador. */
+export async function getStorageStats(): Promise<StorageStats | null> {
+  try {
+    if (typeof navigator === "undefined" || !navigator.storage?.estimate) {
+      return null;
+    }
+    const [est, persisted] = await Promise.all([
+      navigator.storage.estimate(),
+      navigator.storage.persisted?.().catch(() => false) ??
+        Promise.resolve(false),
+    ]);
+    return {
+      usage: est.usage ?? 0,
+      quota: est.quota ?? 0,
+      persisted: Boolean(persisted),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Baixa capítulos em sequência (pulando os já baixados), cancelável via AbortSignal. */
+export async function downloadChapterBatch(
+  inputs: DownloadInput[],
+  options?: {
+    signal?: AbortSignal;
+    onChapter?: (done: number, total: number, label: string) => void;
+  },
+): Promise<{ ok: number; failed: number }> {
+  const downloadedIds = new Set(read().entries.map((e) => e.chapterId));
+  const queue = inputs.filter((inp) => !downloadedIds.has(inp.chapterId));
+  let ok = 0;
+  let failed = 0;
+  for (let i = 0; i < queue.length; i++) {
+    if (options?.signal?.aborted) break;
+    const item = queue[i];
+    options?.onChapter?.(i, queue.length, item.label);
+    try {
+      await downloadChapter(item);
+      ok++;
+    } catch {
+      failed++;
+    }
+    options?.onChapter?.(i + 1, queue.length, item.label);
+  }
+  return { ok, failed };
 }
 
 /** Remove o capítulo baixado (páginas + manifesto + registro). */

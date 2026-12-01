@@ -1,9 +1,12 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
+  ArrowLeft,
   Gamepad2,
   ExternalLink,
   Layers,
+  MonitorPlay,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -60,7 +63,7 @@ const ARCADE_ITEMS: GameItem[] = [
     category: "Utilitário",
     badgeColor: "bg-amber-500/10 text-amber-400 border-amber-500/20",
     icon: "👻",
-    description: "Chat P2P anônimo direto entre navegadores. Crie seu apelido e conecte por chave aleatória.",
+    description: "Chat P2P anônimo direto entre navegadores com E2EE, áudio e arquivos.",
     url: "/arcade/GHOSTCHAT/GOHO1.html",
   },
   {
@@ -69,7 +72,7 @@ const ARCADE_ITEMS: GameItem[] = [
     category: "Utilitário",
     badgeColor: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
     icon: "⚡",
-    description: "Transferência direta de arquivos entre dispositivos via QR Code ou código temporário.",
+    description: "Transferência direta multi-arquivo entre dispositivos via QR Code ou código curto.",
     url: "/arcade/P2P/index.html",
   },
   {
@@ -93,6 +96,62 @@ const ARCADE_ITEMS: GameItem[] = [
 ];
 
 export function ArcadeView() {
+  const [theaterItem, setTheaterItem] = useState<GameItem | null>(null);
+
+  useEffect(() => {
+    if (!theaterItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTheaterItem(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [theaterItem]);
+
+  if (theaterItem) {
+    return (
+      <div className="flex w-full flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/90 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setTheaterItem(null)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-secondary"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Voltar ao Arcade
+          </button>
+          <p className="flex items-center gap-2 text-sm font-bold">
+            <span>{theaterItem.icon}</span>
+            <span>{theaterItem.title}</span>
+          </p>
+          <div className="flex items-center gap-2">
+            <a
+              href={theaterItem.url}
+              className="rounded-lg border border-border/70 px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-secondary hover:text-foreground"
+            >
+              Tela cheia
+            </a>
+            <a
+              href={theaterItem.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500"
+            >
+              Nova aba <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        </div>
+        <div className="overflow-hidden rounded-2xl border border-border/70 bg-black shadow-2xl">
+          <iframe
+            key={theaterItem.id}
+            src={theaterItem.url}
+            title={theaterItem.title}
+            allow="camera; microphone; fullscreen; clipboard-read; clipboard-write"
+            className="h-[78vh] w-full border-0"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex w-full flex-1 flex-col">
       {/* Header da Seção */}
@@ -110,7 +169,8 @@ export function ArcadeView() {
         </h1>
         <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
           Mini-games, jogos de cartas, RPGs de terror e experimentos P2P
-          integrados com retorno direto ao Arcade e suporte offline após o primeiro acesso.
+          integrados com Modo Teatro instantâneo, retorno direto ao Arcade e
+          suporte offline após o primeiro acesso.
         </p>
       </div>
 
@@ -149,14 +209,23 @@ export function ArcadeView() {
               </div>
             </a>
 
-            {/* Ações: Abrir integrado na aba atual ou em Nova Aba */}
-            <div className="mt-6 flex items-center gap-2 border-t border-border/40 pt-3">
+            {/* Ações: Mesma Aba · Modo Teatro · Nova Aba */}
+            <div className="mt-6 flex items-center gap-1.5 border-t border-border/40 pt-3">
               <a
                 href={item.url}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-violet-600 py-2.5 text-center text-xs font-semibold text-white shadow transition-all hover:brightness-110 group-hover:shadow-fuchsia-950/40"
               >
                 <span>Jogar / Abrir</span>
               </a>
+              <button
+                type="button"
+                onClick={() => setTheaterItem(item)}
+                className="flex items-center justify-center rounded-xl border border-border/70 bg-secondary/70 p-2.5 text-muted-foreground transition-colors hover:border-fuchsia-500/50 hover:bg-secondary hover:text-fuchsia-300"
+                aria-label={`Abrir ${item.title} em modo teatro integrado`}
+                title="Abrir em Modo Teatro (sem sair do app)"
+              >
+                <MonitorPlay className="h-3.5 w-3.5" />
+              </button>
               <a
                 href={item.url}
                 target="_blank"

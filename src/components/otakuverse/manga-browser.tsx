@@ -1,23 +1,49 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, SearchX, BookOpen } from "lucide-react";
+import { BookOpen, Filter, Loader2, SearchX, X } from "lucide-react";
 import { fetchJson } from "./use-async";
 import { MangaCard, GridSkeleton, type MangaItemUI } from "./cards";
 import type { Nav } from "./types";
 
 const PAGE = 24;
 
+const STATUS_OPTIONS = [
+  { value: "", label: "Todos os status" },
+  { value: "ongoing", label: "Em andamento" },
+  { value: "completed", label: "Concluído" },
+  { value: "hiatus", label: "Em hiato" },
+  { value: "cancelled", label: "Cancelado" },
+];
+
+const DEMOGRAPHIC_OPTIONS = [
+  { value: "", label: "Todas demografias" },
+  { value: "shounen", label: "Shounen" },
+  { value: "seinen", label: "Seinen" },
+  { value: "shoujo", label: "Shoujo" },
+  { value: "josei", label: "Josei" },
+];
+
+const SORT_OPTIONS = [
+  { value: "", label: "Ordenar: Padrão" },
+  { value: "followed", label: "Mais populares" },
+  { value: "latest", label: "Capítulos recentes" },
+  { value: "rating", label: "Melhor avaliados" },
+];
+
 export function MangaBrowser({ nav }: { nav: Nav }) {
   const [term, setTerm] = useState("");
   const [debounced, setDebounced] = useState("");
+  const [status, setStatus] = useState("");
+  const [demographic, setDemographic] = useState("");
+  const [sort, setSort] = useState("");
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(term.trim()), 450);
     return () => clearTimeout(t);
   }, [term]);
 
-  const listKey = debounced ? `search:${debounced}` : "popular";
+  const listKey = `${debounced ? `search:${debounced}` : "popular"}:${status}:${demographic}:${sort}`;
 
   const [result, setResult] = useState<{
     key: string;
@@ -38,12 +64,17 @@ export function MangaBrowser({ nav }: { nav: Nav }) {
   const activeLoadMoreError =
     loadMoreError?.key === listKey ? loadMoreError.message : null;
 
-  const buildUrl = (offset: number) =>
-    debounced
-      ? "/api/manga/search?" +
-        new URLSearchParams({ q: debounced, offset: String(offset), limit: String(PAGE) })
-      : "/api/manga/popular?" +
-        new URLSearchParams({ offset: String(offset), limit: String(PAGE) });
+  const buildUrl = (offset: number) => {
+    const params = new URLSearchParams({
+      offset: String(offset),
+      limit: String(PAGE),
+    });
+    if (debounced) params.set("q", debounced);
+    if (status) params.set("status", status);
+    if (demographic) params.set("demographic", demographic);
+    if (sort) params.set("sort", sort);
+    return (debounced ? "/api/manga/search?" : "/api/manga/popular?") + params.toString();
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,6 +134,8 @@ export function MangaBrowser({ nav }: { nav: Nav }) {
     setLoadingMore(false);
   };
 
+  const hasFilters = Boolean(status || demographic || sort);
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-2">
@@ -115,17 +148,75 @@ export function MangaBrowser({ nav }: { nav: Nav }) {
         )}
       </div>
 
-      <div className="relative max-w-xl">
-        <input
-          value={term}
-          onChange={(e) => setTerm(e.target.value)}
-          placeholder="Buscar mangá por nome (via MangaDex)..."
-          className="h-10 w-full rounded-lg border border-input bg-card/70 px-3 text-sm placeholder:text-muted-foreground focus:border-emerald-500/70 focus:outline-none focus:ring-1 focus:ring-emerald-500/70"
-          aria-label="Buscar mangá por nome"
-        />
-        {debounced !== term.trim() && (
-          <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
-        )}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-[220px] flex-1 max-w-md">
+          <input
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            placeholder="Buscar mangá por nome (via MangaDex)..."
+            className="h-10 w-full rounded-lg border border-input bg-card/70 px-3 text-sm placeholder:text-muted-foreground focus:border-emerald-500/70 focus:outline-none focus:ring-1 focus:ring-emerald-500/70"
+            aria-label="Buscar mangá por nome"
+          />
+          {debounced !== term.trim() && (
+            <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Filter className="hidden h-4 w-4 text-muted-foreground sm:block" aria-hidden />
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            aria-label="Filtrar por status"
+            className="h-10 rounded-lg border border-input bg-card/80 px-2.5 text-xs font-medium text-foreground focus:border-emerald-500/70 focus:outline-none"
+          >
+            {STATUS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={demographic}
+            onChange={(e) => setDemographic(e.target.value)}
+            aria-label="Filtrar por demografia"
+            className="h-10 rounded-lg border border-input bg-card/80 px-2.5 text-xs font-medium text-foreground focus:border-emerald-500/70 focus:outline-none"
+          >
+            {DEMOGRAPHIC_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+            aria-label="Ordenar mangás"
+            className="h-10 rounded-lg border border-input bg-card/80 px-2.5 text-xs font-medium text-foreground focus:border-emerald-500/70 focus:outline-none"
+          >
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+
+          {hasFilters ? (
+            <button
+              type="button"
+              onClick={() => {
+                setStatus("");
+                setDemographic("");
+                setSort("");
+              }}
+              className="inline-flex h-10 items-center gap-1 rounded-lg border border-border/70 bg-secondary/70 px-2.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" /> Limpar
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {loading ? (
@@ -137,7 +228,7 @@ export function MangaBrowser({ nav }: { nav: Nav }) {
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-border/60 py-16 text-muted-foreground">
           <SearchX className="h-10 w-10" />
-          <p className="text-sm">Nenhum mangá encontrado.</p>
+          <p className="text-sm">Nenhum mangá encontrado com os filtros selecionados.</p>
         </div>
       ) : (
         <>

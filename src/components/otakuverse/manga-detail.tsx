@@ -7,16 +7,23 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Download,
   FileText,
   Loader2,
   Play,
   Search,
+  X,
 } from "lucide-react";
 import { fetchJson, useAsync } from "./use-async";
 import { Poster, MangaCard } from "./cards";
 import { FavButton, ResumeChip } from "./library";
 import type { Nav } from "./types";
 import { ChapterDlButton } from "./dl-button";
+import {
+  downloadChapterBatch,
+  useDownloads,
+  type DownloadInput,
+} from "@/lib/downloads";
 import type {
   MangaDetailResult,
   MangaItem,
@@ -436,6 +443,80 @@ function CollapsibleChapterList({
 }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [sortAsc, setSortAsc] = useState(false); // false = mais recentes primeiro
+  const { entries: downloadedEntries } = useDownloads();
+  const [batch, setBatch] = useState<{
+    running: boolean;
+    done: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
+    };
+  }, []);
+
+  const nextFiveInputs = useMemo<DownloadInput[]>(() => {
+    const dlSet = new Set(downloadedEntries.map((e) => e.chapterId));
+    const asc = [...chapters].sort((a, b) => {
+      const na = a.chapter ? parseFloat(a.chapter) : 0;
+      const nb = b.chapter ? parseFloat(b.chapter) : 0;
+      if (isNaN(na) || isNaN(nb)) return 0;
+      return na - nb;
+    });
+    const readIdx = lastReadId ? asc.findIndex((c) => c.id === lastReadId) : -1;
+    const startIdx = readIdx >= 0 ? readIdx : 0;
+    return asc
+      .slice(startIdx)
+      .filter((c) => !dlSet.has(c.id))
+      .slice(0, 5)
+      .map((c) => ({
+        chapterId: c.id,
+        mangaId,
+        mangaTitle,
+        mangaCoverUrl,
+        chapterNumber: c.chapter,
+        label: c.chapter ? `Cap. ${c.chapter}` : "Capítulo único",
+        lang: c.lang,
+      }));
+  }, [
+    chapters,
+    downloadedEntries,
+    lastReadId,
+    mangaId,
+    mangaTitle,
+    mangaCoverUrl,
+  ]);
+
+  const startBatchDownload = async () => {
+    if (batch?.running || nextFiveInputs.length === 0) return;
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    setBatch({
+      running: true,
+      done: 0,
+      total: nextFiveInputs.length,
+      label: nextFiveInputs[0].label,
+    });
+    try {
+      await downloadChapterBatch(nextFiveInputs, {
+        signal: controller.signal,
+        onChapter: (done, total, label) => {
+          if (!controller.signal.aborted) {
+            setBatch({ running: true, done, total, label });
+          }
+        },
+      });
+    } finally {
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+      }
+      setBatch(null);
+    }
+  };
 
   // Filtro e Ordenação Numérica Inteligente
   const processedChapters = useMemo(() => {
@@ -579,7 +660,37 @@ function CollapsibleChapterList({
           />
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {batch?.running ? (
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>
+                {batch.done}/{batch.total} ({batch.label})
+              </span>
+              <button
+                type="button"
+                onClick={() => batchAbortRef.current?.abort()}
+                className="ml-1 rounded p-0.5 hover:bg-emerald-900/60"
+                title="Cancelar download em lote"
+                aria-label="Cancelar download em lote"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ) : nextFiveInputs.length > 0 ? (
+            <button
+              type="button"
+              onClick={startBatchDownload}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-950/60"
+              title={`Baixar ${nextFiveInputs.length} ${nextFiveInputs.length === 1 ? "capítulo" : "próximos capítulos"} em sequência`}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                Baixar próximos {nextFiveInputs.length}
+              </span>
+            </button>
+          ) : null}
+
           <button
             onClick={() => setSortAsc(!sortAsc)}
             className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-secondary/50 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Loader2,
-  SkipForward,
   Sparkles,
   TvMinimalPlay,
 } from "lucide-react";
@@ -17,6 +16,11 @@ import {
   zipEpisode,
   zipTitlePtBr,
 } from "./anime-detail-helpers";
+import {
+  useVideoControls,
+  VideoExtraBar,
+  VideoOsdOverlay,
+} from "./video-enhancements";
 import type { AniListMedia } from "@/lib/anilist";
 import type { AniZipMapping } from "@/lib/anizip";
 import type { SkipTimes } from "@/lib/aniskip";
@@ -52,6 +56,8 @@ export function AnimePlayerPanel({
   audioPref,
   sfhdPick,
   tomatoPick,
+  nextLabel,
+  onNextEpisode,
   onQualityChange,
   onModeChange,
 }: {
@@ -66,9 +72,12 @@ export function AnimePlayerPanel({
   audioPref: AudioPref;
   sfhdPick: SfhdMatchItem | null;
   tomatoPick: TomatoMatchItem | null;
-  onQualityChange: (q: VideoQuality) => void;
-  onModeChange: (m: PlayerMode) => void;
+  nextLabel?: string | null;
+  onNextEpisode?: () => void;
+  onQualityChange: (q: VideoQuality, persist?: boolean) => void;
+  onModeChange: (m: PlayerMode, persist?: boolean) => void;
 }) {
+  const primaryContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const seekAppliedForKeyRef = useRef<string>("");
   const resumeTimeOnSwitchRef = useRef<number | null>(null);
@@ -79,7 +88,6 @@ export function AnimePlayerPanel({
   const streamKey = `${ep.id}:${quality}`;
 
   const [failedStreamKey, setFailedStreamKey] = useState<string>("");
-  const primaryFailed = failedStreamKey === streamKey;
 
   /* ----- Skip times (AniSkip) ----- */
   const skipKey =
@@ -89,11 +97,6 @@ export function AnimePlayerPanel({
     key: string;
     skip: SkipTimes | null;
   }>({ key: "", skip: null });
-  const [skipBtnState, setSkipBtnState] = useState<{
-    key: string;
-    label: string;
-    to: number;
-  } | null>(null);
 
   useEffect(() => {
     if (!skipKey) return;
@@ -118,10 +121,6 @@ export function AnimePlayerPanel({
   }, [skipKey, lengthMin]);
 
   const skip = skipState.key === skipKey ? skipState.skip : null;
-  const skipBtn =
-    skipBtnState && skipBtnState.key === skipKey
-      ? { label: skipBtnState.label, to: skipBtnState.to }
-      : null;
 
   /* ----- Fonte Tomato (1080p FHD) ----- */
   const tomatoKey =
@@ -237,6 +236,18 @@ export function AnimePlayerPanel({
       ? sfhdRes
       : { status: "loading" as const };
 
+  const usingHls =
+    tomatoStatus.status === "ready" || fallbackStatus.status === "ready";
+
+  const vc = useVideoControls({
+    epKey: `ol:${anime.upstreamCid}:${streamKey}`,
+    videoRef,
+    containerRef: primaryContainerRef,
+    skipTimes: skip,
+    enabled: !usingHls,
+    onNextEpisode,
+  });
+
   /* ----- Progresso local (Otakulogia MP4) ----- */
   const olEntry = {
     key: `ol:${anime.upstreamCid}:${ep.id}`,
@@ -257,23 +268,7 @@ export function AnimePlayerPanel({
   const onTimeUpdate = () => {
     const v = videoRef.current;
     const t = v?.currentTime ?? 0;
-    let next: { label: string; to: number } | null = null;
-    if (skip) {
-      if (skip.op && t >= skip.op.startTime && t < skip.op.endTime - 2) {
-        next = { label: "Pular abertura", to: skip.op.endTime };
-      } else if (skip.ed && t >= skip.ed.startTime && t < skip.ed.endTime - 2) {
-        next = { label: "Pular encerramento", to: skip.ed.endTime };
-      }
-    }
-    setSkipBtnState((prev) => {
-      const same =
-        prev &&
-        prev.key === skipKey &&
-        prev.label === next?.label &&
-        prev.to === next?.to;
-      if (same) return prev;
-      return next ? { key: skipKey, label: next.label, to: next.to } : null;
-    });
+    vc.updateSkipForTime(t);
     if (v && v.duration > 0 && Number.isFinite(v.duration)) {
       saveProgress(olEntry, t, v.duration);
     }
@@ -284,6 +279,7 @@ export function AnimePlayerPanel({
     const dur =
       v?.duration && Number.isFinite(v.duration) ? Math.floor(v.duration) : 1;
     saveProgress(olEntry, dur, dur, true);
+    vc.triggerEndedAutoNext();
   };
 
   const urlFor = (targetEp: EpisodeInfo) =>
@@ -294,17 +290,22 @@ export function AnimePlayerPanel({
         : targetEp.videoUrl;
 
   const primaryUrl = urlFor(ep) || null;
+  const primaryFailed =
+    failedStreamKey === streamKey || (mode === "primary" && !primaryUrl);
 
   // Se o episódio não possui URL MP4 primária na Otakulogia, aciona o failover automático.
   useEffect(() => {
-    if (mode !== "primary" || primaryUrl || primaryFailed) return;
-    setFailedStreamKey(streamKey);
-    if (tomatoPick) {
-      onModeChange("tomato");
-    } else if (sfhdPick) {
-      onModeChange("sfhd");
-    }
-  }, [mode, primaryUrl, primaryFailed, streamKey, tomatoPick, sfhdPick, onModeChange]);
+    if (mode !== "primary" || primaryUrl) return;
+    if (!tomatoPick && !sfhdPick) return;
+    const t = setTimeout(() => {
+      if (tomatoPick) {
+        onModeChange("tomato", false);
+      } else if (sfhdPick) {
+        onModeChange("sfhd", false);
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [mode, primaryUrl, tomatoPick, sfhdPick, onModeChange]);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-fuchsia-500/30 bg-black shadow-2xl shadow-fuchsia-950/30">
@@ -315,6 +316,9 @@ export function AnimePlayerPanel({
             sources={tomatoStatus.data.sources}
             title={`${anime.name} ep ${tomatoStatus.data.episodeNumber || playingEpNum || ""}`}
             startAt={startAt}
+            skipTimes={skip}
+            nextLabel={nextLabel}
+            onNextEpisode={onNextEpisode}
             poster={
               ep.thumbnailLarge ||
               zipEpisode(anizip, playingEpNum)?.image ||
@@ -378,6 +382,9 @@ export function AnimePlayerPanel({
             subtitleVttUrl={fallbackStatus.data.subtitleVttUrl}
             title={`${anime.name} ep ${fallbackStatus.data.episodeNumber || playingEpNum || ""}`}
             startAt={startAt}
+            skipTimes={skip}
+            nextLabel={nextLabel}
+            onNextEpisode={onNextEpisode}
             poster={
               ep.thumbnailLarge ||
               zipEpisode(anizip, playingEpNum)?.image ||
@@ -443,81 +450,95 @@ export function AnimePlayerPanel({
           </p>
         </div>
       ) : (
-        <div className="relative">
-          <video
-            key={streamKey}
-            ref={videoRef}
-            src={primaryUrl ?? undefined}
-            controls
-            autoPlay
-            playsInline
-            preload="metadata"
-            poster={
-              ep.thumbnailLarge ||
-              zipEpisode(anizip, playingEpNum)?.image ||
-              undefined
-            }
-            onTimeUpdate={onTimeUpdate}
-            onEnded={onVideoEnded}
-            onLoadedMetadata={() => {
-              const v = videoRef.current;
-              const targetSeek = resumeTimeOnSwitchRef.current ?? startAt;
-              if (
-                v &&
-                seekAppliedForKeyRef.current !== streamKey &&
-                targetSeek > 1 &&
-                v.duration > 0 &&
-                targetSeek < v.duration - 5
-              ) {
-                v.currentTime = targetSeek;
-                resumeTimeOnSwitchRef.current = null;
-              }
-              seekAppliedForKeyRef.current = streamKey;
-            }}
-            onError={() => {
-              setFailedStreamKey(streamKey);
-              if (tomatoPick) {
-                onModeChange("tomato");
-              } else if (sfhdPick) {
-                onModeChange("sfhd");
-              }
-            }}
-            className="aspect-video w-full bg-black"
+        <>
+          <div
+            ref={primaryContainerRef}
+            onPointerUp={vc.onContainerPointerUp}
+            className="relative bg-black"
           >
-            Seu navegador não suporta reprodução de vídeo.
-          </video>
-          {skipBtn ? (
-            <button
-              onClick={() => {
-                if (videoRef.current) {
-                  videoRef.current.currentTime = skipBtn.to;
+            <video
+              key={streamKey}
+              ref={videoRef}
+              src={primaryUrl ?? undefined}
+              controls
+              autoPlay
+              playsInline
+              preload="metadata"
+              poster={
+                ep.thumbnailLarge ||
+                zipEpisode(anizip, playingEpNum)?.image ||
+                undefined
+              }
+              onTimeUpdate={onTimeUpdate}
+              onEnded={onVideoEnded}
+              onLoadedMetadata={() => {
+                const v = videoRef.current;
+                vc.syncRateToVideo();
+                const targetSeek = resumeTimeOnSwitchRef.current ?? startAt;
+                if (
+                  v &&
+                  seekAppliedForKeyRef.current !== streamKey &&
+                  targetSeek > 1 &&
+                  v.duration > 0 &&
+                  targetSeek < v.duration - 5
+                ) {
+                  v.currentTime = targetSeek;
+                  resumeTimeOnSwitchRef.current = null;
                 }
-                setSkipBtnState(null);
+                seekAppliedForKeyRef.current = streamKey;
               }}
-              className="absolute bottom-16 right-4 inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-black/85 px-4 py-2 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-fuchsia-600/90 md:bottom-20"
+              onPlaying={() => vc.syncRateToVideo()}
+              onError={() => {
+                setFailedStreamKey(streamKey);
+                if (tomatoPick) {
+                  onModeChange("tomato", false);
+                } else if (sfhdPick) {
+                  onModeChange("sfhd", false);
+                }
+              }}
+              className="aspect-video w-full bg-black"
             >
-              {skipBtn.label}
-              <SkipForward className="h-4 w-4" />
-            </button>
-          ) : null}
-          {primaryFailed ? (
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-3">
-              <p className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Fonte principal falhou
-                {tomatoStatus.status === "loading"
-                  ? " — ativando Tomato (1080p)..."
-                  : fallbackStatus.status === "loading"
-                    ? " — ativando HLS (animesfhd)..."
-                    : tomatoPick
-                      ? " — Tomato ativado acima"
-                      : sfhdPick
-                        ? " — HLS ativado acima"
-                        : " — sem fontes alternativas casadas"}
-              </p>
-            </div>
-          ) : null}
-        </div>
+              Seu navegador não suporta reprodução de vídeo.
+            </video>
+            <VideoOsdOverlay
+              feedback={vc.activeFeedback}
+              skipAction={vc.skipAction}
+              onSkipClick={vc.triggerSkip}
+              countdown={vc.countdown}
+              nextLabel={nextLabel}
+              onNextNow={onNextEpisode}
+              onCancelNext={vc.cancelCountdown}
+            />
+            {primaryFailed ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-3">
+                <p className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Fonte principal falhou
+                  {tomatoStatus.status === "loading"
+                    ? " — ativando Tomato (1080p)..."
+                    : fallbackStatus.status === "loading"
+                      ? " — ativando HLS (animesfhd)..."
+                      : tomatoPick
+                        ? " — Tomato ativado acima"
+                        : sfhdPick
+                          ? " — HLS ativado acima"
+                          : " — sem fontes alternativas casadas"}
+                </p>
+              </div>
+            ) : null}
+          </div>
+          <VideoExtraBar
+            rate={vc.rate}
+            onRateChange={vc.applyRate}
+            pipSupported={vc.pipSupported}
+            pipActive={vc.pipActive}
+            onTogglePiP={vc.togglePiP}
+            autoNext={vc.autoNext}
+            onAutoNextChange={vc.setAutoNext}
+            nextLabel={nextLabel}
+            onNextEpisode={onNextEpisode}
+          />
+        </>
       )}
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <p className="min-w-0 flex-1 truncate text-sm font-medium">
@@ -544,7 +565,7 @@ export function AnimePlayerPanel({
                     if (v && v.currentTime > 1 && Number.isFinite(v.currentTime)) {
                       resumeTimeOnSwitchRef.current = v.currentTime;
                     }
-                    onQualityChange(q);
+                    onQualityChange(q, true);
                   }}
                   className={cn(
                     "rounded px-2.5 py-1 text-xs font-bold transition-colors",
@@ -560,7 +581,7 @@ export function AnimePlayerPanel({
           </div>
         ) : primaryUrl ? (
           <button
-            onClick={() => onModeChange("primary")}
+            onClick={() => onModeChange("primary", true)}
             className="rounded-lg border border-border/70 bg-secondary/70 px-2.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
             title="Voltar ao player principal"
           >
@@ -569,7 +590,7 @@ export function AnimePlayerPanel({
         ) : null}
         {tomatoPick && tomatoStatus.status !== "ready" ? (
           <button
-            onClick={() => onModeChange("tomato")}
+            onClick={() => onModeChange("tomato", true)}
             disabled={tomatoStatus.status === "loading"}
             className="flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-950/40 px-2.5 py-1.5 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-950/70 disabled:opacity-60"
             title="Trocar para a fonte Tomato (1080p FHD)"
@@ -584,7 +605,7 @@ export function AnimePlayerPanel({
         ) : null}
         {sfhdPick && fallbackStatus.status !== "ready" ? (
           <button
-            onClick={() => onModeChange("sfhd")}
+            onClick={() => onModeChange("sfhd", true)}
             disabled={fallbackStatus.status === "loading"}
             className="flex items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-950/40 px-2.5 py-1.5 text-xs font-semibold text-sky-300 transition-colors hover:bg-sky-950/70 disabled:opacity-60"
             title="Trocar para a fonte HLS do animesfhd.net"

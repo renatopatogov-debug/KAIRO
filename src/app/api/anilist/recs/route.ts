@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAnimeRecs } from "@/lib/anilist";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,10 @@ export async function GET(req: NextRequest) {
   const name = sp.get("name")?.trim() ?? "";
   const nameEn = sp.get("nameEn")?.trim() || null;
   if (!name && !nameEn) {
-    return NextResponse.json({ error: "name obrigatório" }, { status: 400 });
+    return NextResponse.json(
+      { error: "name obrigatório" },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
   }
 
   try {
@@ -19,11 +22,14 @@ export async function GET(req: NextRequest) {
       60 * 60 * 1000,
       () => fetchAnimeRecs(name, nameEn),
     );
-    return NextResponse.json({ items });
+    return NextResponse.json(
+      { items },
+      { headers: edgeCacheHeaders(1800, 7200, "name|nameEn") },
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Erro inesperado" },
-      { status: 502 },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
 }

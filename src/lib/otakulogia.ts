@@ -16,9 +16,15 @@ async function gql<T>(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, variables }),
         cache: "no-store",
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(attempt === 0 ? 5_500 : 3_000),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const httpErr = new Error(`HTTP ${res.status}`);
+        if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+          throw Object.assign(httpErr, { noRetry: true });
+        }
+        throw httpErr;
+      }
       const json = await res.json();
       if (json.errors?.length) {
         throw new Error(json.errors[0]?.message ?? "Erro GraphQL");
@@ -26,7 +32,8 @@ async function gql<T>(
       return json.data as T;
     } catch (err) {
       lastErr = err;
-      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      if ((err as { noRetry?: boolean } | null)?.noRetry) break;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 200));
     }
   }
   throw lastErr;

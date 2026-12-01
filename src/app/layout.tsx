@@ -12,7 +12,13 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const siteUrl =
+  process.env.URL ||
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  "https://otakuversehub.netlify.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: "OtakuVerse — Animes & Mangás",
   description:
     "Explore animes e mangás em um só lugar: busca, catálogo, episódios, leitor de mangás com downloads offline. Integrado com as APIs públicas do MangaDex e Otakulogia.",
@@ -46,6 +52,11 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=JSON.parse(localStorage.getItem("otv:theme:v1")||"null");var h=document.documentElement;if(t==="light"){h.classList.remove("dark","amoled");}else if(t==="amoled"){h.classList.add("dark","amoled");}}catch(_){}`,
+          }}
+        />
         {children}
         <script
           dangerouslySetInnerHTML={{

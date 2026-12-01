@@ -32,7 +32,7 @@ export async function fetchAniZipMapping(
   try {
     const res = await fetch(
       `https://api.ani.zip/mappings?anilist_id=${anilistId}`,
-      { cache: "no-store", signal: AbortSignal.timeout(10000) },
+      { cache: "no-store", signal: AbortSignal.timeout(5_500) },
     );
     if (!res.ok) return null;
     const json = (await res.json()) as AniZipMapping & { statusCode?: number };

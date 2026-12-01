@@ -77,12 +77,16 @@ function SfhdEpisodePlayer({
   onProgress,
   onEnded,
   startAt,
+  nextLabel,
+  onNextEpisode,
 }: {
   episodeId: string;
   title: string;
   onProgress?: (position: number, duration: number) => void;
   onEnded?: () => void;
   startAt?: number;
+  nextLabel?: string | null;
+  onNextEpisode?: () => void;
 }) {
   const { data, loading, error } = useAsync<SfhdSourcesResult>(
     (signal) =>
@@ -123,6 +127,8 @@ function SfhdEpisodePlayer({
       onProgress={onProgress}
       onEnded={onEnded}
       startAt={startAt}
+      nextLabel={nextLabel}
+      onNextEpisode={onNextEpisode}
     />
   );
 }
@@ -264,6 +270,21 @@ export function SfhdDetail({
         ? "Completo"
         : data.status;
   const audioLabel = data.category === "dublado" ? "dublado" : "legendado";
+
+  const selectedIndex = selected
+    ? data.episodes.findIndex((e) => e.id === selected.id)
+    : -1;
+  const nextEp =
+    selectedIndex >= 0 && selectedIndex + 1 < data.episodes.length
+      ? data.episodes[selectedIndex + 1]
+      : null;
+
+  const selectSfhdEp = (e: SfhdSeriesDetail["episodes"][number]) => {
+    setSelectedEp(e.id);
+    const prog = progressByEp.get(e.id);
+    setStartAt(prog && !prog.watched && prog.position > 1 ? prog.position : 0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   /* Base do registro de progresso (o resto — position/duration — vem do player) */
   const progressBase = {
@@ -443,6 +464,8 @@ export function SfhdDetail({
             episodeId={selected.id}
             title={`${data.title} ep ${selected.number}`}
             startAt={startAt}
+            nextLabel={nextEp ? `EP ${nextEp.number}` : null}
+            onNextEpisode={nextEp ? () => selectSfhdEp(nextEp) : undefined}
             onProgress={(pos, dur) =>
               saveProgress(
                 progressBase,
@@ -500,13 +523,7 @@ export function SfhdDetail({
               return (
                 <button
                   key={e.id}
-                  onClick={() => {
-                    setSelectedEp(e.id);
-                    // Retoma do ponto salvo (episódios já assistidos recomeçam)
-                    const p = progressByEp.get(e.id);
-                    setStartAt(p && !p.watched && p.position > 1 ? p.position : 0);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
+                  onClick={() => selectSfhdEp(e)}
                   className={`flex items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
                     selected?.id === e.id
                       ? "border-sky-500/70 bg-sky-950/40"

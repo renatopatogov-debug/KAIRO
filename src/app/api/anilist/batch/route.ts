@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
-import { cached } from "@/lib/cache";
-import { fetchScores } from "@/lib/anilist";
+import { cached, NO_STORE_HEADERS, peekCached, setCached } from "@/lib/cache";
+import { fetchScores, normalizeTitle } from "@/lib/anilist";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const SCORE_TTL_MS = 12 * 3600_000;
+
 /**
  * POST { titles: string[] } → { results: (number|null)[] }
- * Notas do AniList (averageScore 0-100) alinhadas por índice.
+ * Notas do AniList (averageScore 0-100) alinhadas por índice, com cache
+ * unitário por título normalizado para reaproveitar hits entre páginas.
  * Enhancement only: em qualquer falha devolve results null com 200,
  * para nunca quebrar a UI das listas.
  */
@@ -21,29 +24,51 @@ export async function POST(req: Request) {
           .map((t: unknown) => (typeof t === "string" ? t.trim() : ""))
       : [];
   } catch {
-    return NextResponse.json({ results: null });
+    return NextResponse.json({ results: null }, { headers: NO_STORE_HEADERS });
   }
 
-  if (rawTitles.length === 0) return NextResponse.json({ results: [] });
+  if (rawTitles.length === 0) {
+    return NextResponse.json({ results: [] }, { headers: NO_STORE_HEADERS });
+  }
 
-  const valid = rawTitles
-    .map((title, idx) => ({ title, idx }))
-    .filter((v) => v.title.length > 0);
-  if (valid.length === 0) {
-    return NextResponse.json({ results: rawTitles.map(() => null) });
+  const results: (number | null)[] = rawTitles.map(() => null);
+  const missingByNorm = new Map<string, { rawTitle: string; indices: number[] }>();
+
+  rawTitles.forEach((title, idx) => {
+    const norm = normalizeTitle(title);
+    if (!norm) return;
+    const hit = peekCached<number | null>(`anilist:score:${norm}`, SCORE_TTL_MS);
+    if (hit.hit) {
+      results[idx] = hit.value;
+      return;
+    }
+    const bucket = missingByNorm.get(norm);
+    if (bucket) {
+      bucket.indices.push(idx);
+    } else {
+      missingByNorm.set(norm, { rawTitle: title, indices: [idx] });
+    }
+  });
+
+  if (missingByNorm.size === 0) {
+    return NextResponse.json({ results }, { headers: NO_STORE_HEADERS });
   }
 
   try {
-    const key = `anilist:batch:${valid.map((v) => v.title.toLowerCase()).join("¦")}`;
-    const scores = await cached(key, 12 * 3600_000, () =>
-      fetchScores(valid.map((v) => v.title)),
+    const entries = [...missingByNorm.entries()];
+    const inflightKey = `anilist:batch-miss:${entries.map(([n]) => n).join("¦")}`;
+    const fetched = await cached(inflightKey, 30_000, () =>
+      fetchScores(entries.map(([, v]) => v.rawTitle)),
     );
-    const results: (number | null)[] = rawTitles.map(() => null);
-    valid.forEach((v, i) => {
-      results[v.idx] = scores[i] ?? null;
+    entries.forEach(([norm, bucket], i) => {
+      const score = fetched[i] ?? null;
+      setCached(`anilist:score:${norm}`, score);
+      for (const idx of bucket.indices) {
+        results[idx] = score;
+      }
     });
-    return NextResponse.json({ results });
+    return NextResponse.json({ results }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ results: rawTitles.map(() => null) });
+    return NextResponse.json({ results }, { headers: NO_STORE_HEADERS });
   }
 }

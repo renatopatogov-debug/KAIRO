@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  isCrossSiteHotlink,
   isHttpUrl,
   isSafeImageContentType,
   streamImageProxyResponse,
@@ -35,6 +36,9 @@ const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 export async function GET(req: NextRequest) {
+  if (isCrossSiteHotlink(req)) {
+    return NextResponse.json({ error: "Hotlink não permitido" }, { status: 403 });
+  }
   const u = req.nextUrl.searchParams.get("u");
 
   if (!u) {

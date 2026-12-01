@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { similarity } from "@/lib/anilist";
 import { cached } from "@/lib/cache";
 import {
+  isCrossSiteHotlink,
   isHttpUrl,
   isSafeImageContentType,
   isSafePathSegment,
@@ -133,6 +134,9 @@ export async function GET(
   req: NextRequest,
   props: { params: Promise<{ mangaId: string; fileName: string }> },
 ) {
+  if (isCrossSiteHotlink(req)) {
+    return NextResponse.json({ error: "Hotlink não permitido" }, { status: 403 });
+  }
   const { mangaId, fileName } = await props.params;
 
   if (!mangaId || !fileName || !/^[0-9a-f-]{36}$/i.test(mangaId)) {

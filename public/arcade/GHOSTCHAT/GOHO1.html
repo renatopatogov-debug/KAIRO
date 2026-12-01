@@ -4,164 +4,729 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0f0f12">
-    <meta name="description" content="GhostChat — Chat P2P direto no navegador, anônimo e efêmero.">
+    <meta name="description" content="GhostChat — Chat P2P direto no navegador, anônimo, criptografado e efêmero.">
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
-    
+
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="/arcade/vendor/qrcode.min.js"></script>
+    <script src="/arcade/vendor/jsQR.min.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
-    
+
     <title>GhostChat — Chat P2P Anônimo</title>
-    
+
     <style>
         :root {
-            --bg-primary: #0f0f12; --bg-secondary: #1a1a1e; --bg-tertiary: #25252b;
-            --primary: #7289da; --primary-hover: #5b6eae; --success: #43b581; --danger: #f04747; --warning: #faa61a;
-            --text-primary: #e0e0e0; --text-secondary: #a0a0a0; --text-muted: #666666;
-            --border: #333333; --shadow: 0 10px 40px rgba(0,0,0,0.5);
-            --radius: 12px; --radius-sm: 6px; --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            --bg-primary: #0f0f12;
+            --bg-secondary: #18181d;
+            --bg-tertiary: #23232b;
+            --primary: #7289da;
+            --primary-hover: #5b6eae;
+            --success: #3ba55d;
+            --danger: #ed4245;
+            --warning: #faa61a;
+            --text-primary: #ececf1;
+            --text-secondary: #a6a8b3;
+            --text-muted: #6c6f7d;
+            --border: #2e2f3a;
+            --shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+            --radius: 14px;
+            --radius-sm: 8px;
+            --transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
         }
 
         * { margin: 0; padding: 0; box-sizing: border-box; outline: none; -webkit-tap-highlight-color: transparent; }
-        html, body { 
-            height: 100%; 
-            height: 100dvh; 
-            overflow: hidden; 
-            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; 
-            background-color: var(--bg-primary); 
-            color: var(--text-primary); 
+        html, body {
+            height: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
         }
-        ::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-track { background: var(--bg-primary); } ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+        ::-webkit-scrollbar { width: 7px; height: 7px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 
-        #toast-container { position: fixed; top: 20px; right: 20px; z-index: 10000; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
-        .toast { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 15px 20px; display: flex; align-items: center; gap: 12px; min-width: 300px; box-shadow: var(--shadow); animation: slideIn 0.3s ease; pointer-events: auto; }
-        .toast.success { border-left: 4px solid var(--success); } .toast.error { border-left: 4px solid var(--danger); } .toast.info { border-left: 4px solid var(--primary); } .toast.warning { border-left: 4px solid var(--warning); }
-        .toast-content { flex-grow: 1; } .toast-title { font-weight: 600; font-size: 14px; } .toast-message { font-size: 12px; color: var(--text-secondary); }
-        @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
-        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-        @keyframes spin { to { transform: rotate(360deg); } }
-
-        .loading-overlay { position: fixed; inset: 0; background: var(--bg-primary); z-index: 9999; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 20px; transition: opacity 0.5s ease; }
-        .loading-overlay.hidden { opacity: 0; pointer-events: none; }
-        .loading-spinner { width: 50px; height: 50px; border: 3px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin 1s linear infinite; }
-
-        #auth-screen { position: fixed; inset: 0; background: var(--bg-primary); z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px; }
-        .auth-container { width: 100%; max-width: 440px; }
-        .auth-logo { text-align: center; margin-bottom: 25px; } 
-        .auth-logo h1 { font-size: 2.2rem; color: var(--primary); display: flex; align-items: center; justify-content: center; gap: 12px; }
-        .auth-logo p { color: var(--text-secondary); font-size: 13px; margin-top: 6px; }
-        .auth-card { background: var(--bg-secondary); padding: 32px 28px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow); }
-        
-        .form-group { margin-bottom: 18px; text-align: left; } 
-        .form-group label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); }
-        .form-group input { width: 100%; background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-primary); padding: 13px 15px; border-radius: var(--radius-sm); font-size: 14px; transition: var(--transition); }
-        .form-group input:focus { border-color: var(--primary); }
-        
-        .badge-hint { background: rgba(114, 137, 218, 0.12); border: 1px solid rgba(114, 137, 218, 0.3); border-radius: var(--radius-sm); padding: 12px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 20px; }
-        .badge-hint i { color: var(--primary); margin-right: 6px; }
-
-        .btn { background: var(--primary); color: white; border: none; padding: 13px 20px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: var(--transition); font-size: 14px; }
-        .btn:hover { background: var(--primary-hover); transform: translateY(-1px); }
-        .btn-secondary { background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-primary); } 
-        .btn-secondary:hover { background: #2d2d35; }
-        .btn-success { background: var(--success); } 
-        .btn-full { width: 100%; }
-        
         .hidden { display: none !important; }
 
-        .connection-panel { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 999px; padding: 8px 18px; display: flex; align-items: center; gap: 10px; font-size: 12px; z-index: 900; box-shadow: var(--shadow); }
-        .status-dot { width: 8px; height: 8px; border-radius: 50%; animation: pulse 2s infinite; }
-        .connection-panel.success .status-dot, .status-dot.online { background: var(--success); } 
-        .connection-panel.warning .status-dot { background: var(--warning); } 
-        .connection-panel.error .status-dot { background: var(--danger); } 
+        /* Barra superior integrada na tela de entrada (sem sobrepor controles do chat) */
+        .top-float-bar {
+            position: fixed;
+            top: 14px;
+            left: 16px;
+            right: 16px;
+            z-index: 1200;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            pointer-events: none;
+        }
+        .back-pill, .connection-panel {
+            pointer-events: auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: rgba(24, 24, 29, 0.88);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 7px 14px;
+            font-size: 11.5px;
+            color: var(--text-primary);
+            text-decoration: none;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 18px rgba(0,0,0,0.35);
+            transition: var(--transition);
+        }
+        .back-pill {
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            font-size: 11px;
+        }
+        .back-pill:hover {
+            border-color: var(--primary);
+            color: #fff;
+        }
+
+        .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+        .status-dot.online, .connection-panel.success .status-dot { background: var(--success); box-shadow: 0 0 8px rgba(59, 165, 93, 0.6); }
+        .connection-panel.warning .status-dot { background: var(--warning); animation: pulse 1.8s infinite; }
+        .connection-panel.error .status-dot { background: var(--danger); }
         .status-dot.offline { background: var(--text-muted); }
 
-        #app-container { display: none; width: 100%; height: 100%; } 
-        .app-layout { display: flex; height: 100%; }
-        
-        #sidebar { width: 320px; background: var(--bg-secondary); border-right: 1px solid var(--border); display: flex; flex-direction: column; transition: transform 0.3s ease; flex-shrink: 0; }
-        #sidebar.collapsed { width: 0; border: none; }
-        .sidebar-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
-        .user-tag { display: flex; flex-direction: column; }
-        .user-tag-name { font-weight: 600; font-size: 14px; color: #fff; }
-        .user-tag-status { font-size: 11px; color: var(--success); display: flex; align-items: center; gap: 5px; }
-        .sidebar-actions { display: flex; gap: 8px; }
-        .sidebar-actions button { background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-primary); width: 34px; height: 34px; border-radius: var(--radius-sm); cursor: pointer; transition: var(--transition); }
-        .sidebar-actions button:hover { border-color: var(--primary); }
-        
-        .contact-list { flex-grow: 1; overflow-y: auto; padding: 10px; }
-        .contact-item { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--radius-sm); cursor: pointer; margin-bottom: 5px; transition: var(--transition); }
-        .contact-item:hover { background: var(--bg-tertiary); }
-        .contact-item.active { background: rgba(114, 137, 218, 0.2); border: 1px solid var(--primary); }
-        .contact-avatar { width: 42px; height: 42px; border-radius: 50%; background: var(--primary); display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 14px; flex-shrink: 0; }
-        .contact-avatar.group { background: var(--success); }
-        .contact-info { flex-grow: 1; min-width: 0; } 
-        .contact-name { font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .contact-sub { font-size: 11px; color: var(--text-muted); font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        
-        .sidebar-footer { padding: 16px; background: var(--bg-tertiary); border-top: 1px solid var(--border); text-align: center; }
-        .key-box { background: var(--bg-primary); border: 1px dashed var(--border); border-radius: var(--radius-sm); padding: 10px; margin-bottom: 10px; cursor: pointer; transition: var(--transition); }
-        .key-box:hover { border-color: var(--primary); }
-        .key-box-label { font-size: 10px; text-transform: uppercase; color: var(--text-muted); font-weight: 600; letter-spacing: 0.5px; }
-        .key-box-val { font-family: monospace; font-size: 13px; color: #fff; margin-top: 4px; word-break: break-all; }
-        
-        #chat-main { flex-grow: 1; display: flex; flex-direction: column; background: var(--bg-primary); position: relative; }
-        .chat-header { padding: 15px 20px; background: var(--bg-secondary); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
-        .chat-header-info { display: flex; align-items: center; gap: 12px; }
-        .menu-toggle { background: none; border: none; color: var(--text-primary); font-size: 18px; cursor: pointer; padding: 6px; }
-        .chat-user-title { font-weight: 600; font-size: 15px; }
-        .chat-user-sub { font-size: 11px; color: var(--text-muted); font-family: monospace; }
-        
-        #messages { flex-grow: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-        .empty-chat { margin: auto; text-align: center; color: var(--text-muted); font-size: 14px; }
-        .empty-chat i { font-size: 40px; margin-bottom: 15px; display: block; opacity: 0.4; }
-        
-        .message { max-width: 70%; padding: 10px 14px; border-radius: 16px; font-size: 14px; line-height: 1.4; word-break: break-word; }
-        .message.sent { background: var(--primary); align-self: flex-end; border-bottom-right-radius: 4px; color: white; }
-        .message.received { background: var(--bg-tertiary); align-self: flex-start; border-bottom-left-radius: 4px; border: 1px solid var(--border); }
-        .message-sender { font-size: 11px; color: #9bb2ff; font-weight: 600; margin-bottom: 4px; }
-        .message-time { font-size: 10px; opacity: 0.65; margin-top: 5px; text-align: right; }
-        
-        .input-area { padding: 14px 20px; background: var(--bg-secondary); border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
-        .input-wrapper { flex-grow: 1; display: flex; align-items: center; gap: 10px; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 24px; padding: 6px 16px; transition: var(--transition); }
-        .input-wrapper:focus-within { border-color: var(--primary); }
-        .input-wrapper input { flex-grow: 1; background: none; border: none; color: var(--text-primary); font-size: 14px; padding: 8px 0; }
-        .tool-btn { background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 6px; font-size: 15px; transition: var(--transition); }
-        .tool-btn:hover { color: var(--primary); }
-        .send-btn { background: var(--primary); border: none; color: white; width: 42px; height: 42px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: var(--transition); }
-        .send-btn:hover { background: var(--primary-hover); transform: scale(1.05); }
+        @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        @keyframes spin { to { transform: rotate(360deg); } }
 
-        .modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); z-index: 2000; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(5px); padding: 20px; }
-        .modal { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius); width: 100%; max-width: 460px; padding: 24px; box-shadow: var(--shadow); }
-        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-        .modal-title { font-size: 16px; font-weight: 600; }
+        #toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 10000;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            pointer-events: none;
+            max-width: 340px;
+        }
+        .toast {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 12px 16px;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            box-shadow: var(--shadow);
+            animation: slideIn 0.25s ease;
+            pointer-events: auto;
+        }
+        .toast.success { border-left: 4px solid var(--success); }
+        .toast.error { border-left: 4px solid var(--danger); }
+        .toast.info { border-left: 4px solid var(--primary); }
+        .toast.warning { border-left: 4px solid var(--warning); }
+        .toast-content { flex-grow: 1; min-width: 0; }
+        .toast-title { font-weight: 600; font-size: 13px; color: #fff; }
+        .toast-message { font-size: 12px; color: var(--text-secondary); margin-top: 2px; word-break: break-word; }
+
+        .loading-overlay {
+            position: fixed;
+            inset: 0;
+            background: var(--bg-primary);
+            z-index: 9999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 16px;
+            transition: opacity 0.35s ease;
+        }
+        .loading-overlay.hidden { opacity: 0; pointer-events: none; display: flex !important; }
+        .loading-spinner {
+            width: 44px;
+            height: 44px;
+            border: 3px solid var(--border);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 0.9s linear infinite;
+        }
+
+        /* Tela de Entrada */
+        #auth-screen {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle at top, rgba(114, 137, 218, 0.12), transparent 55%), var(--bg-primary);
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        .auth-container { width: 100%; max-width: 440px; margin: auto; padding-top: 36px; }
+        .auth-logo { text-align: center; margin-bottom: 22px; }
+        .auth-logo h1 { font-size: 2.1rem; color: var(--primary); display: flex; align-items: center; justify-content: center; gap: 10px; }
+        .auth-logo p { color: var(--text-secondary); font-size: 13px; margin-top: 6px; }
+        .auth-card {
+            background: var(--bg-secondary);
+            padding: 28px 24px;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow);
+        }
+
+        .form-group { margin-bottom: 16px; text-align: left; }
+        .form-group label {
+            display: block;
+            margin-bottom: 7px;
+            font-size: 11.5px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text-secondary);
+        }
+        .form-group input {
+            width: 100%;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            padding: 12px 14px;
+            border-radius: var(--radius-sm);
+            font-size: 14px;
+            transition: var(--transition);
+        }
+        .form-group input:focus { border-color: var(--primary); }
+
+        .badge-hint {
+            background: rgba(114, 137, 218, 0.1);
+            border: 1px solid rgba(114, 137, 218, 0.28);
+            border-radius: var(--radius-sm);
+            padding: 11px 13px;
+            font-size: 12px;
+            color: var(--text-secondary);
+            line-height: 1.5;
+            margin-bottom: 16px;
+        }
+        .badge-hint.invite-ready {
+            background: rgba(59, 165, 93, 0.14);
+            border-color: rgba(59, 165, 93, 0.45);
+            color: #d7f5df;
+        }
+
+        .btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 18px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: var(--transition);
+            font-size: 13.5px;
+            text-decoration: none;
+        }
+        .btn:hover:not(:disabled) { background: var(--primary-hover); transform: translateY(-1px); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-secondary { background: var(--bg-tertiary); border: 1px solid var(--border); color: var(--text-primary); }
+        .btn-secondary:hover:not(:disabled) { background: #2d2e38; border-color: var(--primary); }
+        .btn-danger { background: rgba(237, 66, 69, 0.14); border: 1px solid rgba(237, 66, 69, 0.45); color: #ff8688; }
+        .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+        .btn-success { background: var(--success); }
+        .btn-success:hover:not(:disabled) { background: #2f8c4c; }
+        .btn-full { width: 100%; }
+        .btn-sm { padding: 7px 11px; font-size: 12px; }
+
+        /* Layout Principal */
+        #app-container { display: none; width: 100%; height: 100%; }
+        .app-layout { display: flex; height: 100%; width: 100%; }
+
+        #sidebar {
+            width: 325px;
+            background: var(--bg-secondary);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            transition: width 0.25s ease, transform 0.25s ease;
+            flex-shrink: 0;
+            overflow: hidden;
+        }
+        #sidebar.collapsed { width: 0; border-right: none; }
+
+        .sidebar-top-nav {
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: rgba(0,0,0,0.18);
+        }
+        .sidebar-back-link {
+            color: var(--text-secondary);
+            text-decoration: none;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            transition: var(--transition);
+        }
+        .sidebar-back-link:hover { color: #fff; border-color: var(--primary); }
+        .net-mini-badge {
+            font-size: 11px;
+            color: var(--text-secondary);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+        }
+
+        .sidebar-header {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+        .user-tag { display: flex; flex-direction: column; min-width: 0; }
+        .user-tag-name { font-weight: 700; font-size: 14px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .user-tag-status { font-size: 11px; color: var(--success); display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+        .sidebar-actions { display: flex; gap: 6px; flex-shrink: 0; }
+        .sidebar-actions button {
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            width: 34px;
+            height: 34px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            transition: var(--transition);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sidebar-actions button:hover { border-color: var(--primary); color: #fff; }
+
+        .contact-list { flex-grow: 1; overflow-y: auto; padding: 10px; }
+        .contact-item {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            padding: 10px 12px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            margin-bottom: 5px;
+            border: 1px solid transparent;
+            transition: var(--transition);
+        }
+        .contact-item:hover { background: var(--bg-tertiary); }
+        .contact-item.active { background: rgba(114, 137, 218, 0.16); border-color: rgba(114, 137, 218, 0.55); }
+        .contact-avatar {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #7289da, #5865f2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 13px;
+            color: #fff;
+            flex-shrink: 0;
+        }
+        .contact-info { flex-grow: 1; min-width: 0; }
+        .contact-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .contact-sub { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+        .contact-sub.typing { color: var(--primary); font-style: italic; font-family: inherit; }
+        .contact-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex-shrink: 0; }
+        .unread-badge {
+            background: var(--primary);
+            color: #fff;
+            font-size: 10px;
+            font-weight: 700;
+            min-width: 18px;
+            height: 18px;
+            padding: 0 5px;
+            border-radius: 999px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .sidebar-footer { padding: 12px 14px; background: var(--bg-tertiary); border-top: 1px solid var(--border); }
+        .shortcode-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 8px 11px;
+            margin-bottom: 8px;
+            cursor: pointer;
+            transition: var(--transition);
+        }
+        .shortcode-banner:hover { border-color: var(--primary); }
+        .shortcode-label { font-size: 10px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.04em; }
+        .shortcode-val { font-family: monospace; font-size: 15px; font-weight: 700; color: var(--primary); letter-spacing: 1.5px; }
+        .footer-btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+        /* Área Principal do Chat */
+        #chat-main { flex-grow: 1; display: flex; flex-direction: column; background: var(--bg-primary); min-width: 0; position: relative; }
+        .chat-header {
+            padding: 12px 16px;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .chat-header-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .menu-toggle {
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            width: 34px;
+            height: 34px;
+            border-radius: var(--radius-sm);
+            font-size: 15px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .menu-toggle:hover { border-color: var(--primary); }
+        .chat-user-title { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .chat-user-sub { font-size: 11px; color: var(--text-muted); font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .chat-user-sub.typing { color: var(--primary); font-family: inherit; font-weight: 600; }
+
+        .chat-header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+        .sas-badge {
+            font-size: 12px;
+            padding: 4px 9px;
+            border-radius: 999px;
+            background: rgba(59, 165, 93, 0.12);
+            border: 1px solid rgba(59, 165, 93, 0.35);
+            cursor: help;
+            letter-spacing: 2px;
+            user-select: none;
+        }
+        .peer-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            border-radius: 999px;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            font-size: 11.5px;
+            color: var(--text-secondary);
+        }
+        .icon-action-btn {
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            width: 32px;
+            height: 32px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: var(--transition);
+        }
+        .icon-action-btn:hover { color: #fff; border-color: var(--primary); }
+        .icon-action-btn.danger:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
+
+        #messages {
+            flex-grow: 1;
+            padding: 18px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .empty-chat { margin: auto; text-align: center; color: var(--text-muted); font-size: 13.5px; max-width: 320px; line-height: 1.5; }
+        .empty-chat i { font-size: 38px; margin-bottom: 12px; display: block; opacity: 0.45; color: var(--primary); }
+
+        .sys-notice {
+            align-self: center;
+            font-size: 11px;
+            color: var(--text-muted);
+            background: rgba(255,255,255,0.04);
+            border: 1px solid var(--border);
+            padding: 4px 12px;
+            border-radius: 999px;
+            text-align: center;
+        }
+
+        .message {
+            max-width: min(72%, 520px);
+            padding: 10px 13px;
+            border-radius: 15px;
+            font-size: 14px;
+            line-height: 1.45;
+            word-break: break-word;
+            position: relative;
+        }
+        .message.sent {
+            background: var(--primary);
+            align-self: flex-end;
+            border-bottom-right-radius: 4px;
+            color: #fff;
+        }
+        .message.received {
+            background: var(--bg-tertiary);
+            align-self: flex-start;
+            border-bottom-left-radius: 4px;
+            border: 1px solid var(--border);
+        }
+        .message-sender { font-size: 11px; color: #9bb2ff; font-weight: 700; margin-bottom: 4px; }
+        .message-meta {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 5px;
+            font-size: 10px;
+            opacity: 0.78;
+            margin-top: 4px;
+        }
+        .msg-text { white-space: pre-wrap; }
+        .msg-image {
+            display: block;
+            max-width: 100%;
+            max-height: 280px;
+            border-radius: 10px;
+            margin-top: 2px;
+            cursor: zoom-in;
+            object-fit: contain;
+            background: rgba(0,0,0,0.25);
+        }
+        .file-card {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: rgba(0, 0, 0, 0.22);
+            padding: 9px 11px;
+            border-radius: 10px;
+            margin-top: 2px;
+        }
+        .file-card i { font-size: 18px; flex-shrink: 0; }
+        .file-card-info { min-width: 0; flex-grow: 1; }
+        .file-card-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .file-card-size { font-size: 10.5px; opacity: 0.75; }
+        .file-card-dl {
+            color: #fff;
+            background: rgba(255,255,255,0.16);
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 11.5px;
+            font-weight: 600;
+            text-decoration: none;
+            flex-shrink: 0;
+        }
+        .file-card-dl:hover { background: rgba(255,255,255,0.26); }
+
+        .transfer-progress {
+            width: 220px;
+            max-width: 100%;
+        }
+        .transfer-bar {
+            width: 100%;
+            height: 6px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 999px;
+            overflow: hidden;
+            margin-top: 6px;
+        }
+        .transfer-bar-fill {
+            height: 100%;
+            width: 0%;
+            background: #fff;
+            transition: width 0.12s linear;
+        }
+        .message.received .transfer-bar-fill { background: var(--primary); }
+
+        /* Barra de gravação de voz */
+        .recording-bar {
+            padding: 10px 16px;
+            background: rgba(237, 66, 69, 0.14);
+            border-top: 1px solid rgba(237, 66, 69, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .rec-indicator {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #ff9a9c;
+        }
+        .rec-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--danger);
+            animation: pulse 1s infinite;
+        }
+
+        .input-area {
+            padding: 12px 16px;
+            padding-bottom: max(12px, env(safe-area-inset-bottom));
+            background: var(--bg-secondary);
+            border-top: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 9px;
+        }
+        .input-wrapper {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            padding: 5px 14px;
+            transition: var(--transition);
+        }
+        .input-wrapper:focus-within { border-color: var(--primary); }
+        .input-wrapper input {
+            flex-grow: 1;
+            background: none;
+            border: none;
+            color: var(--text-primary);
+            font-size: 14px;
+            padding: 7px 0;
+            min-width: 0;
+        }
+        .tool-btn {
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            cursor: pointer;
+            padding: 6px;
+            font-size: 15px;
+            transition: var(--transition);
+        }
+        .tool-btn:hover:not(:disabled) { color: var(--primary); }
+        .tool-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .send-btn {
+            background: var(--primary);
+            border: none;
+            color: white;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: var(--transition);
+            flex-shrink: 0;
+        }
+        .send-btn:hover:not(:disabled) { background: var(--primary-hover); transform: scale(1.04); }
+        .send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+        /* Modais */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.76);
+            z-index: 2000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(5px);
+            padding: 16px;
+            overflow-y: auto;
+        }
+        .modal {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            width: 100%;
+            max-width: 460px;
+            padding: 22px;
+            box-shadow: var(--shadow);
+            margin: auto;
+        }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .modal-title { font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
         .modal-close { background: none; border: none; color: var(--text-secondary); font-size: 18px; cursor: pointer; padding: 4px; }
         .modal-close:hover { color: var(--text-primary); }
-        
-        .my-id-text { font-size: 13px; font-family: monospace; color: #fff; word-break: break-all; background: var(--bg-primary); padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); margin: 12px 0; user-select: all; }
-        .qr-wrapper { background: white; padding: 12px; border-radius: var(--radius-sm); display: inline-block; margin: 10px auto; }
-        
+
+        .my-id-text {
+            font-size: 12px;
+            font-family: monospace;
+            color: #fff;
+            word-break: break-all;
+            background: var(--bg-primary);
+            padding: 10px 12px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border);
+            margin: 10px 0;
+            user-select: all;
+        }
+        .qr-wrapper { background: white; padding: 12px; border-radius: var(--radius-sm); display: inline-block; margin: 6px auto; }
+
+        /* Scanner de QR Code */
+        .qr-scan-box {
+            position: relative;
+            width: 100%;
+            max-width: 280px;
+            aspect-ratio: 1 / 1;
+            margin: 10px auto;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 2px solid var(--primary);
+            background: #000;
+        }
+        .qr-scan-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .qr-scan-guide {
+            position: absolute;
+            inset: 18%;
+            border: 2px dashed rgba(255, 255, 255, 0.7);
+            border-radius: 10px;
+            pointer-events: none;
+        }
+
         @media (max-width: 768px) {
             .app-layout { position: relative; width: 100%; height: 100%; overflow: hidden; }
-            #sidebar { 
-                position: fixed; 
-                left: 0; 
-                top: 0; 
+            #sidebar {
+                position: fixed;
+                left: 0;
+                top: 0;
                 bottom: 0;
-                width: 85%; 
-                max-width: 320px; 
-                height: 100%; 
+                width: 86%;
+                max-width: 325px;
+                height: 100%;
                 height: 100dvh;
-                z-index: 1500; 
-                box-shadow: 10px 0 30px rgba(0,0,0,0.7);
+                z-index: 1500;
+                box-shadow: 10px 0 30px rgba(0,0,0,0.75);
                 transform: translateX(0);
-                transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
             }
-            #sidebar.collapsed { 
-                transform: translateX(-100%); 
-                width: 85%; 
-                max-width: 320px; 
+            #sidebar.collapsed {
+                transform: translateX(-100%);
+                width: 86%;
+                max-width: 325px;
             }
             .sidebar-overlay {
                 position: fixed;
@@ -171,133 +736,57 @@
                 z-index: 1400;
                 display: none;
             }
-            .sidebar-overlay.active {
-                display: block;
-            }
-            .connection-panel { 
-                left: 10px; 
-                right: 10px; 
-                transform: none; 
-                width: auto; 
-                justify-content: center; 
-                top: 10px;
-                padding: 6px 14px;
-                font-size: 11px;
-            }
-            #back-hub {
-                top: 10px;
-                left: 10px;
-                padding: 6px 10px;
-                font-size: 10px;
-            }
-            #chat-main { 
-                width: 100%; 
-                height: 100%; 
-                height: 100dvh;
-            }
-            .chat-header {
-                padding: 12px 14px;
-            }
-            .chat-user-title {
-                font-size: 14px;
-            }
-            .chat-user-sub {
-                font-size: 10px;
-            }
-            #messages {
-                padding: 14px 12px;
-                gap: 8px;
-            }
-            .message {
-                max-width: 88%;
-                padding: 8px 12px;
-                font-size: 13.5px;
-            }
-            .input-area {
-                padding: 10px 12px;
-                padding-bottom: max(10px, env(safe-area-inset-bottom));
-                gap: 8px;
-            }
-            .input-wrapper {
-                padding: 4px 12px;
-                gap: 6px;
-            }
-            .input-wrapper input {
-                font-size: 15px; /* Evita zoom automático no iOS Safari */
-                padding: 6px 0;
-            }
-            .tool-btn {
-                font-size: 16px;
-                padding: 6px 4px;
-            }
-            .send-btn {
-                width: 38px;
-                height: 38px;
-                flex-shrink: 0;
-            }
-            .auth-card {
-                padding: 24px 18px;
-            }
-            .modal {
-                padding: 18px;
-                max-width: 92%;
-            }
-            .mobile-close-btn {
-                display: inline-flex !important;
-                align-items: center;
-                justify-content: center;
-            }
-            #toast-container {
-                left: 12px;
-                right: 12px;
-                top: 12px;
-            }
-            .toast {
-                min-width: 0;
-                width: 100%;
-            }
+            .sidebar-overlay.active { display: block; }
+            .mobile-close-btn { display: inline-flex !important; }
+            .message { max-width: 88%; font-size: 13.5px; }
+            .input-wrapper input { font-size: 16px; }
+            .peer-pill-label { display: none; }
+            #toast-container { left: 12px; right: 12px; bottom: 74px; max-width: none; }
         }
     </style>
 </head>
 <body>
-    <!-- Botão de retorno ao Acervo -->
-    <a href="/?v=arcade" id="back-hub" aria-label="Voltar ao Arcade"
-       style="position:fixed;top:14px;left:14px;z-index:2147483000;font:600 11px/1 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#e5e7eb;text-decoration:none;background:rgba(15,15,18,.75);border:1px solid rgba(255,255,255,.22);padding:8px 12px;border-radius:999px;backdrop-filter:blur(6px);opacity:.55;transition:opacity .2s,border-color .2s;"
-       onmouseover="this.style.opacity='1';this.style.borderColor='#7289da'"
-       onmouseout="this.style.opacity='.55';this.style.borderColor='rgba(255,255,255,.22)'">&larr; Arcade</a>
-
     <div class="loading-overlay" id="loading-overlay">
         <div class="loading-spinner"></div>
-        <div class="loading-text">Conectando à rede...</div>
-    </div>
-    
-    <div id="toast-container"></div>
-    
-    <div class="connection-panel warning" id="connection-panel">
-        <div class="status-dot"></div>
-        <i class="fas fa-circle-notch fa-spin"></i>
-        <span id="connection-panel-text">Conectando ao Firebase...</span>
+        <div class="loading-text" style="font-size:13px; color:var(--text-secondary);">Inicializando rede P2P segura...</div>
     </div>
 
-    <!-- Tela Inicial de Conexão (Sem login por senha) -->
+    <div id="toast-container" aria-live="polite"></div>
+
+    <!-- Barra superior visível na tela inicial (oculta ao entrar no chat, que já possui barra própria) -->
+    <div class="top-float-bar" id="auth-top-bar">
+        <a href="/?v=arcade" id="back-hub" class="back-pill" aria-label="Voltar ao Arcade">&larr; Arcade</a>
+        <div class="connection-panel warning" id="connection-panel">
+            <span class="status-dot"></span>
+            <span id="connection-panel-text">Conectando...</span>
+        </div>
+    </div>
+
+    <!-- Tela Inicial de Sessão -->
     <div id="auth-screen">
         <div class="auth-container">
             <div class="auth-logo">
                 <h1><i class="fas fa-ghost"></i> GhostChat</h1>
-                <p>Chat P2P direto entre navegadores · Sem senhas ou cadastro</p>
+                <p>Chat P2P direto entre navegadores · Criptografado &amp; Efêmero</p>
             </div>
-            
+
             <div class="auth-card">
-                <div class="badge-hint">
-                    <i class="fas fa-info-circle"></i> A cada início você recebe uma nova <strong>Chave de Conexão aleatória</strong>. Basta compartilhar sua chave com a outra pessoa para conversar.
+                <div class="badge-hint" id="auth-hint-box">
+                    <i class="fas fa-shield-alt" style="color:var(--primary); margin-right:5px;"></i>
+                    Você recebe um <strong>Código Curto (6 dígitos)</strong>, QR Code e Link com chave efêmera criptografada. Nada de mensagens fica salvo em servidores.
                 </div>
-                
+
                 <div class="form-group">
                     <label for="user-nick"><i class="fas fa-user"></i> Seu Apelido (Nickname)</label>
-                    <input type="text" id="user-nick" placeholder="Ex: Fantasma, Neo, Visitante..." maxlength="24" autofocus onkeypress="if(event.key === 'Enter') handleStartSession()">
+                    <input type="text" id="user-nick" placeholder="Ex: Fantasma, Neo, Visitante..." maxlength="24" autofocus>
                 </div>
-                
-                <button class="btn btn-full" onclick="handleStartSession()">
+
+                <div class="form-group">
+                    <label for="initial-peer-input"><i class="fas fa-link"></i> Código ou Chave de Convite (Opcional)</label>
+                    <input type="text" id="initial-peer-input" placeholder="Ex: K7M-9P2, link ou chave gh_..." autocomplete="off">
+                </div>
+
+                <button class="btn btn-full" id="btn-start-session" type="button">
                     <i class="fas fa-bolt"></i> Iniciar Sessão P2P
                 </button>
             </div>
@@ -307,71 +796,105 @@
     <!-- Aplicação Principal do Chat -->
     <div id="app-container">
         <div class="app-layout">
-            <div class="sidebar-overlay" id="sidebar-overlay" onclick="toggleSidebar()"></div>
+            <div class="sidebar-overlay" id="sidebar-overlay"></div>
             <aside id="sidebar" class="collapsed">
+                <div class="sidebar-top-nav">
+                    <a href="/?v=arcade" class="sidebar-back-link" id="sidebar-back-hub">&larr; Arcade</a>
+                    <span class="net-mini-badge" id="sidebar-net-badge">
+                        <span class="status-dot online" id="sidebar-net-dot"></span>
+                        <span id="sidebar-net-text">Rede P2P</span>
+                    </span>
+                </div>
+
                 <div class="sidebar-header">
                     <div class="user-tag">
                         <span class="user-tag-name" id="display-my-nick">Usuário</span>
-                        <span class="user-tag-status"><span class="status-dot online"></span> Conectado</span>
+                        <span class="user-tag-status"><span class="status-dot online"></span> Sessão ativa</span>
                     </div>
                     <div class="sidebar-actions">
-                        <button onclick="openNewChatModal()" title="Adicionar por Chave"><i class="fas fa-user-plus"></i></button>
-                        <button onclick="openMyKeyModal()" title="Ver Minha Chave"><i class="fas fa-key"></i></button>
-                        <button onclick="toggleSidebar()" title="Fechar Menu" class="mobile-close-btn" style="display:none;"><i class="fas fa-times"></i></button>
+                        <button type="button" id="btn-open-new-chat" title="Conectar com alguém"><i class="fas fa-user-plus"></i></button>
+                        <button type="button" id="btn-open-my-key" title="Meu QR Code e Código"><i class="fas fa-qrcode"></i></button>
+                        <button type="button" id="btn-close-sidebar" title="Fechar menu" class="mobile-close-btn" style="display:none;"><i class="fas fa-times"></i></button>
                     </div>
                 </div>
-                
-                <div class="contact-list" id="contact-list">
-                    <div style="text-align:center; color:var(--text-muted); font-size:13px; padding:30px 15px;">
-                        Nenhuma conversa ainda.<br>Clique em <strong>+</strong> acima para adicionar alguém pela chave!
-                    </div>
-                </div>
-                
+
+                <div class="contact-list" id="contact-list"></div>
+
                 <div class="sidebar-footer">
-                    <div class="key-box" onclick="copyMyKey()" title="Clique para copiar">
-                        <div class="key-box-label">Sua Chave Aleatória:</div>
-                        <div class="key-box-val" id="sidebar-my-key">...</div>
+                    <div class="shortcode-banner" id="box-copy-shortcode" title="Clique para copiar seu código curto">
+                        <div>
+                            <div class="shortcode-label">Código Rápido</div>
+                            <div class="shortcode-val" id="sidebar-short-code">------</div>
+                        </div>
+                        <i class="fas fa-copy" style="color:var(--text-secondary);"></i>
                     </div>
-                    <button class="btn btn-full btn-secondary" onclick="copyMyKey()" style="font-size:12px; padding:10px;">
-                        <i class="fas fa-copy"></i> Copiar Minha Chave
-                    </button>
+                    <div class="footer-btn-grid">
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-link">
+                            <i class="fas fa-link"></i> Copiar Link
+                        </button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-show-qr">
+                            <i class="fas fa-qrcode"></i> QR / Chave
+                        </button>
+                    </div>
                 </div>
             </aside>
 
             <main id="chat-main">
                 <div class="chat-header">
                     <div class="chat-header-info">
-                        <button class="menu-toggle" onclick="toggleSidebar()"><i class="fas fa-bars"></i></button>
-                        <div>
+                        <button type="button" class="menu-toggle" id="btn-toggle-sidebar" title="Conversas"><i class="fas fa-bars"></i></button>
+                        <div style="min-width:0;">
                             <div class="chat-user-title" id="chat-title-info">Selecione uma conversa</div>
-                            <div class="chat-user-sub" id="chat-sub-info">P2P WebRTC</div>
+                            <div class="chat-user-sub" id="chat-sub-info">P2P WebRTC Direto</div>
                         </div>
                     </div>
-                    <div id="chat-peer-status" class="hidden">
-                        <span class="status-dot offline" id="peer-status-dot"></span>
-                        <span style="font-size: 12px; color: var(--text-secondary);" id="peer-status-text">Aguardando par</span>
+                    <div class="chat-header-right hidden" id="chat-peer-controls">
+                        <span class="sas-badge hidden" id="sas-badge" title="Código visual de segurança DTLS: confirme se os 4 emojis são idênticos nos dois aparelhos"></span>
+                        <div class="peer-pill" id="chat-peer-status">
+                            <span class="status-dot offline" id="peer-status-dot"></span>
+                            <span class="peer-pill-label" id="peer-status-text">Aguardando</span>
+                        </div>
+                        <button type="button" class="icon-action-btn" id="btn-reconnect-peer" title="Forçar reconexão P2P">
+                            <i class="fas fa-sync-alt"></i>
+                        </button>
+                        <button type="button" class="icon-action-btn danger" id="btn-burn-chat" title="Destruir conversa nos dois lados">
+                            <i class="fas fa-fire"></i>
+                        </button>
                     </div>
                 </div>
-                
+
                 <div id="messages">
                     <div class="empty-chat">
                         <i class="fas fa-comments"></i>
-                        Selecione ou adicione um contato para iniciar a conversa P2P.
+                        Adicione um contato pelo <strong>Código de 6 dígitos</strong>, <strong>QR Code</strong> ou <strong>Link</strong> para iniciar uma conversa direta P2P.
                     </div>
                 </div>
-                
+
+                <!-- Barra dedicada de gravação de áudio (clique p/ gravar, sem travar no mobile) -->
+                <div class="recording-bar hidden" id="recording-bar">
+                    <div class="rec-indicator">
+                        <span class="rec-dot"></span>
+                        <span id="rec-timer">0:00</span>
+                        <span style="font-weight:400; font-size:12px; color:var(--text-secondary);">Gravando voz...</span>
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="btn btn-danger btn-sm" id="btn-cancel-rec">Cancelar</button>
+                        <button type="button" class="btn btn-success btn-sm" id="btn-send-rec"><i class="fas fa-check"></i> Enviar</button>
+                    </div>
+                </div>
+
                 <div class="input-area">
                     <div class="input-wrapper">
-                        <input type="text" id="msg-input" placeholder="Digite uma mensagem..." onkeypress="handleKeyPress(event)" disabled>
-                        <button class="tool-btn" onclick="document.getElementById('hidden-file').click()" title="Anexar arquivo" id="btn-attach" disabled>
+                        <input type="text" id="msg-input" placeholder="Digite uma mensagem..." maxlength="4000" disabled>
+                        <button type="button" class="tool-btn" title="Enviar imagem ou arquivo (até 100 MB)" id="btn-attach" disabled>
                             <i class="fas fa-paperclip"></i>
                         </button>
-                        <button class="tool-btn" id="record-btn" onmousedown="AudioManager.start()" onmouseup="AudioManager.stop()" ontouchstart="AudioManager.start()" ontouchend="AudioManager.stop()" title="Segure para gravar áudio" disabled>
+                        <button type="button" class="tool-btn" id="record-btn" title="Gravar mensagem de voz" disabled>
                             <i class="fas fa-microphone"></i>
                         </button>
                     </div>
-                    <input type="file" id="hidden-file" class="hidden" onchange="handleFileSelect(event)">
-                    <button class="send-btn" id="btn-send" onclick="sendMessage()" disabled>
+                    <input type="file" id="hidden-file" class="hidden">
+                    <button type="button" class="send-btn" id="btn-send" title="Enviar mensagem" disabled>
                         <i class="fas fa-paper-plane"></i>
                     </button>
                 </div>
@@ -379,48 +902,72 @@
         </div>
     </div>
 
-    <!-- Modal: Adicionar contato via Chave -->
+    <!-- Modal: Conectar com alguém (Código curto, Link, Chave ou Câmera QR) -->
     <div class="modal-overlay hidden" id="new-chat-modal">
         <div class="modal">
             <div class="modal-header">
-                <div class="modal-title"><i class="fas fa-user-plus"></i> Conectar com Alguém</div>
-                <button class="modal-close" onclick="closeModal('new-chat-modal')"><i class="fas fa-times"></i></button>
+                <div class="modal-title"><i class="fas fa-user-plus" style="color:var(--primary);"></i> Conectar com Alguém</div>
+                <button type="button" class="modal-close" data-close-modal="new-chat-modal"><i class="fas fa-times"></i></button>
             </div>
-            
+
             <div class="form-group">
-                <label for="contact-key"><i class="fas fa-key"></i> Chave do Contato</label>
-                <input type="text" id="contact-key" placeholder="Cole a chave que a pessoa te passou (ex: gh_...)" autofocus>
+                <label for="contact-key"><i class="fas fa-key"></i> Código Rápido (6 dígitos), Link ou Chave</label>
+                <input type="text" id="contact-key" placeholder="Ex: K7M-9P2 ou cole o link/chave..." autocomplete="off">
             </div>
 
-            <p style="font-size:12px; color:var(--text-muted); margin-bottom:18px;">
-                💡 Ao colar a chave e clicar em Conectar, o nickname da pessoa aparecerá automaticamente assim que a conexão P2P for estabelecida!
-            </p>
+            <div style="margin-bottom: 14px; text-align: center;">
+                <button type="button" class="btn btn-secondary btn-full" id="btn-start-qr-scan">
+                    <i class="fas fa-camera"></i> Ler QR Code pela Câmera
+                </button>
+                <button type="button" class="btn btn-danger btn-full hidden" id="btn-stop-qr-scan" style="margin-top:8px;">
+                    <i class="fas fa-stop"></i> Fechar Câmera
+                </button>
+                <div class="qr-scan-box hidden" id="qr-scan-box">
+                    <video id="qr-video" playsinline muted></video>
+                    <div class="qr-scan-guide"></div>
+                </div>
+                <canvas id="qr-canvas" class="hidden"></canvas>
+                <div id="qr-scan-status" style="font-size:12px; color:var(--text-secondary); margin-top:6px;"></div>
+            </div>
 
-            <button class="btn btn-full" onclick="createChatByKey()">
+            <button type="button" class="btn btn-full" id="btn-confirm-connect">
                 <i class="fas fa-link"></i> Conectar e Conversar
             </button>
         </div>
     </div>
 
-    <!-- Modal: Minha Chave e QR Code -->
+    <!-- Modal: Meu Convite (QR Code, Código Curto, Link e Chave) -->
     <div class="modal-overlay hidden" id="my-key-modal">
         <div class="modal" style="text-align: center;">
             <div class="modal-header">
-                <div class="modal-title"><i class="fas fa-qrcode"></i> Minha Chave de Conexão</div>
-                <button class="modal-close" onclick="closeModal('my-key-modal')"><i class="fas fa-times"></i></button>
+                <div class="modal-title"><i class="fas fa-qrcode" style="color:var(--primary);"></i> Meu Convite P2P</div>
+                <button type="button" class="modal-close" data-close-modal="my-key-modal"><i class="fas fa-times"></i></button>
             </div>
-            
+
             <div class="qr-wrapper" id="qrcode-container"></div>
-            
-            <div class="my-id-text" id="modal-my-key">...</div>
-            
-            <button class="btn btn-full" onclick="copyMyKey()">
-                <i class="fas fa-copy"></i> Copiar Chave
-            </button>
+
+            <div style="margin-top:8px;">
+                <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Código Rápido (válido por 10 min)</div>
+                <div style="font-family:monospace; font-size:22px; font-weight:800; color:var(--primary); letter-spacing:3px; margin:4px 0;" id="modal-short-code">---</div>
+            </div>
+
+            <div class="my-id-text" id="modal-my-invite">...</div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <button type="button" class="btn" id="btn-modal-copy-link">
+                    <i class="fas fa-link"></i> Copiar Link
+                </button>
+                <button type="button" class="btn btn-secondary" id="btn-modal-copy-key">
+                    <i class="fas fa-copy"></i> Copiar Chave
+                </button>
+            </div>
         </div>
     </div>
 
     <script>
+    (() => {
+        "use strict";
+
         const FIREBASE_CONFIG = {
             apiKey: "AIzaSyCZirWDZ2m55pnIOItpL8NkqJqlwntI1C0",
             authDomain: "ghostapp-b5dfc.firebaseapp.com",
@@ -428,223 +975,758 @@
             projectId: "ghostapp-b5dfc"
         };
 
+        const KEY_RE = /^gh_[0-9a-f]{16}$/;
+        const SHORT_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
+        const BINARY_CHUNK_BYTES = 64 * 1024;     // 64 KB binário puro (rápido e seguro no SCTP)
+        const BUFFER_LOW_WATER = 256 * 1024;
+        const BUFFER_HIGH_WATER = 1024 * 1024;
+        const SAS_EMOJIS = ["👻","🔒","⚡","🌙","🔥","💎","🦊","🐉","🌊","🍀","🪐","🎯","🛡️","🔑","🎲","🧬"];
+
+        const isHttpOrigin = window.location.protocol === "http:" || window.location.protocol === "https:";
+
         let db = null;
-        let firebaseInitialized = false;
+        let fbConnected = false;
+        let fbInboxRef = null;
+        let apiRelayAvailable = false;
+        let pollTimer = null;
+        let codeRefreshTimer = null;
 
         const AppState = {
             myKey: null,
-            myNick: 'Anônimo',
+            mySecret: null,
+            myShortCode: null,
+            myNick: "Anônimo",
             activeChat: null,
-            chats: [], // [{ key, nick, connected }]
+            hasTurn: false,
+            chats: [], // [{ key, nick, secret, messages, outbox, unread, typingUntil, sas, blobUrls }]
             peerConnections: {},
+            makingOffer: {},
+            pendingCandidates: {},
+            signalQueues: {},
+            seenSignalIds: new Set(),
             incomingFiles: {},
             mediaRecorder: null,
+            mediaStream: null,
             audioChunks: [],
-            webrtcConfig: { 
+            recCanceled: false,
+            recStartTs: 0,
+            recTimerId: null,
+            typingTimers: {},
+            lastTypingSent: {},
+            pendingUrlInvite: null,
+            webrtcConfig: {
                 iceServers: [
-                    { urls: [
-                        'stun:stun.l.google.com:19302',
-                        'stun:stun1.l.google.com:19302',
-                        'stun:stun2.l.google.com:19302',
-                        'stun:stun3.l.google.com:19302',
-                        'stun:stun4.l.google.com:19302'
-                    ] }
-                ] 
+                    {
+                        urls: [
+                            "stun:stun.l.google.com:19302",
+                            "stun:stun1.l.google.com:19302",
+                            "stun:stun2.l.google.com:19302",
+                            "stun:stun.cloudflare.com:3478"
+                        ]
+                    }
+                ]
             }
         };
 
+        /* ---------- Utilitários & Criptografia WebCrypto ---------- */
         const Utils = {
-            // Gera uma chave aleatória legível a cada sessão
-            generateKey: () => 'gh_' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2,'0')).join(''),
-            formatTime: (d) => new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-            getInitials: (n) => (n || '?').trim().substring(0, 2).toUpperCase(),
-            escapeHtml: (t) => { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; },
-            escapeAttr: (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
-            safeSrc: (u) => {
-                if (typeof u !== 'string') return '';
-                // Suporta áudio/vídeo/imagem/aplicação e downloads genéricos
-                if (/^data:(audio|video|image|application|text)\/[a-zA-Z0-9.+-]+;base64,/i.test(u)) return u;
-                if (/^blob:/i.test(u)) return u;
-                return '';
+            generateKey: () => "gh_" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join(""),
+            generateId16: () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join(""),
+            generateSecret: () => {
+                const bytes = crypto.getRandomValues(new Uint8Array(16));
+                let bin = "";
+                bytes.forEach(b => { bin += String.fromCharCode(b); });
+                return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
             },
-            copyToClipboard: async (text) => {
+            generateShortCode: () => {
+                const bytes = crypto.getRandomValues(new Uint8Array(6));
+                return Array.from(bytes, b => SHORT_CODE_CHARS[b % SHORT_CODE_CHARS.length]).join("");
+            },
+            formatShortCode: (c) => c && c.length === 6 ? `${c.slice(0, 3)}-${c.slice(3)}` : (c || "------"),
+            formatTime: (d) => new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+            formatBytes: (n) => {
+                const b = Number(n) || 0;
+                if (b < 1024) return `${b} B`;
+                if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+                return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+            },
+            getInitials: (n) => (n || "?").trim().substring(0, 2).toUpperCase(),
+            myInviteToken: () => AppState.mySecret ? `${AppState.myKey}.${AppState.mySecret}` : AppState.myKey,
+            myInviteUrl: () => {
+                const token = Utils.myInviteToken();
+                if (!isHttpOrigin) return token;
+                return `${window.location.origin}${window.location.pathname}?connect=${encodeURIComponent(token)}`;
+            },
+            parseInviteInput: (raw) => {
+                const trimmed = String(raw || "").trim();
+                if (!trimmed) return null;
+
+                // Se for URL completa contendo ?connect=...
+                if (trimmed.includes("connect=")) {
+                    try {
+                        const u = new URL(trimmed, window.location.origin);
+                        const param = u.searchParams.get("connect");
+                        if (param) return Utils.parseInviteInput(param);
+                    } catch (_) {
+                        const m = trimmed.match(/[?&]connect=([^&#\s]+)/i);
+                        if (m) return Utils.parseInviteInput(decodeURIComponent(m[1]));
+                    }
+                }
+
+                // Token completo "gh_16hex.segredo" ou chave simples "gh_16hex"
+                const tokenMatch = trimmed.match(/^(gh_[0-9a-f]{16})(?:\.([A-Za-z0-9_-]{16,64}))?$/i);
+                if (tokenMatch) {
+                    return {
+                        kind: "direct",
+                        key: tokenMatch[1].toLowerCase(),
+                        secret: tokenMatch[2] || null
+                    };
+                }
+
+                // Código curto de 6 caracteres (ex: "K7M-9P2" ou "GH-K7M9P2")
+                const cleanCode = trimmed.toUpperCase().replace(/^GH-/i, "").replace(/[^A-Z0-9]/g, "");
+                if (/^[A-Z0-9]{6}$/.test(cleanCode)) {
+                    return { kind: "code", code: cleanCode };
+                }
+
+                return null;
+            },
+            copyToClipboard: async (text, label = "Copiado para a área de transferência") => {
+                if (!text) return;
                 try {
                     await navigator.clipboard.writeText(text);
-                    Toast.show('Copiado!', 'Chave copiada para a área de transferência', 'success');
-                } catch(e) {
+                    Toast.show("Copiado!", label, "success");
+                } catch (_) {
                     const temp = document.createElement("textarea");
                     temp.value = text;
+                    temp.style.position = "fixed";
+                    temp.style.opacity = "0";
                     document.body.appendChild(temp);
                     temp.select();
-                    document.execCommand("copy");
+                    try { document.execCommand("copy"); } catch (_) {}
                     document.body.removeChild(temp);
-                    Toast.show('Copiado!', 'Chave copiada', 'success');
+                    Toast.show("Copiado!", label, "success");
                 }
             },
             renderQR: (id, text) => {
                 const el = document.getElementById(id);
-                if (!el) return;
-                el.innerHTML = '';
-                new QRCode(el, { text, width: 180, height: 180, colorDark: "#0f0f12", colorLight: "#ffffff" });
-            }
-        };
-
-        const Toast = {
-            container: document.getElementById('toast-container'),
-            show: (title, msg, type='info') => {
-                const t = document.createElement('div');
-                t.className = `toast ${type}`;
-                t.innerHTML = `<i class="fas fa-info-circle"></i><div class="toast-content"><div class="toast-title">${title}</div><div class="toast-message">${msg}</div></div>`;
-                Toast.container.appendChild(t);
-                setTimeout(() => t.remove(), 4000);
-            }
-        };
-
-        const toggleSidebar = () => {
-            const sb = document.getElementById('sidebar');
-            const overlay = document.getElementById('sidebar-overlay');
-            const isCollapsed = sb.classList.toggle('collapsed');
-            if (overlay) {
-                if (!isCollapsed && window.innerWidth <= 768) {
-                    overlay.classList.add('active');
-                } else {
-                    overlay.classList.remove('active');
+                if (!el || typeof QRCode !== "function") return;
+                el.innerHTML = "";
+                new QRCode(el, {
+                    text,
+                    width: 184,
+                    height: 184,
+                    colorDark: "#0f0f12",
+                    colorLight: "#ffffff",
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            },
+            deriveAesKey: async (secret) => {
+                if (!secret || !window.crypto?.subtle) return null;
+                const enc = new TextEncoder();
+                const hash = await crypto.subtle.digest("SHA-256", enc.encode(`ghostchat-sig-v1:${secret}`));
+                return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+            },
+            encryptSignal: async (obj, secret) => {
+                const aesKey = await Utils.deriveAesKey(secret);
+                if (!aesKey) return obj;
+                const iv = crypto.getRandomValues(new Uint8Array(12));
+                const plain = new TextEncoder().encode(JSON.stringify(obj));
+                const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aesKey, plain));
+                const toB64 = (arr) => {
+                    let s = "";
+                    arr.forEach(b => { s += String.fromCharCode(b); });
+                    return btoa(s);
+                };
+                return { _e2e: 1, iv: toB64(iv), ct: toB64(cipher) };
+            },
+            decryptSignal: async (payload, secret) => {
+                if (!payload || payload._e2e !== 1) return payload;
+                if (!secret) throw new Error("Sinal criptografado requer chave de convite completa");
+                const aesKey = await Utils.deriveAesKey(secret);
+                if (!aesKey) throw new Error("WebCrypto indisponível");
+                const fromB64 = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+                const plainBuf = await crypto.subtle.decrypt(
+                    { name: "AES-GCM", iv: fromB64(payload.iv) },
+                    aesKey,
+                    fromB64(payload.ct)
+                );
+                return JSON.parse(new TextDecoder().decode(plainBuf));
+            },
+            computeSasFingerprint: async (pc) => {
+                try {
+                    const extractFp = (sdp) => {
+                        if (!sdp) return "";
+                        const m = sdp.match(/a=fingerprint:[^\r\n]+/i);
+                        return m ? m[0].trim().toUpperCase() : "";
+                    };
+                    const a = extractFp(pc.localDescription?.sdp);
+                    const b = extractFp(pc.remoteDescription?.sdp);
+                    if (!a || !b || !crypto?.subtle) return null;
+                    const pair = [a, b].sort().join("|");
+                    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pair)));
+                    return [
+                        SAS_EMOJIS[digest[0] % SAS_EMOJIS.length],
+                        SAS_EMOJIS[digest[1] % SAS_EMOJIS.length],
+                        SAS_EMOJIS[digest[2] % SAS_EMOJIS.length],
+                        SAS_EMOJIS[digest[3] % SAS_EMOJIS.length]
+                    ].join("");
+                } catch (_) {
+                    return null;
                 }
             }
         };
-        const openModal = id => document.getElementById(id).classList.remove('hidden');
-        const closeModal = id => document.getElementById(id).classList.add('hidden');
-        const openNewChatModal = () => {
-            document.getElementById('contact-key').value = '';
-            openModal('new-chat-modal');
-        };
-        const openMyKeyModal = () => {
-            Utils.renderQR('qrcode-container', AppState.myKey);
-            document.getElementById('modal-my-key').textContent = AppState.myKey;
-            openModal('my-key-modal');
-        };
-        const copyMyKey = () => Utils.copyToClipboard(AppState.myKey);
 
-        // Inicializa uma sessão aleatória com nickname
-        function handleStartSession() {
-            const nickInput = document.getElementById('user-nick').value.trim();
-            AppState.myNick = nickInput || ('Ghost_' + Math.floor(100 + Math.random() * 900));
-            AppState.myKey = Utils.generateKey();
-            
-            document.getElementById('display-my-nick').textContent = AppState.myNick;
-            document.getElementById('sidebar-my-key').textContent = AppState.myKey;
-            
-            document.getElementById('auth-screen').style.display = 'none';
-            document.getElementById('app-container').style.display = 'block';
-            
-            // No mobile abre com o menu lateral visível para escolher/adicionar contato
-            if (window.innerWidth <= 768) {
-                const sb = document.getElementById('sidebar');
-                sb.classList.remove('collapsed');
-                const overlay = document.getElementById('sidebar-overlay');
-                if (overlay) overlay.classList.add('active');
-            } else {
-                const sb = document.getElementById('sidebar');
-                sb.classList.remove('collapsed');
+        /* ---------- Toast 100% seguro contra XSS (textContent puro) ---------- */
+        const Toast = {
+            container: document.getElementById("toast-container"),
+            show: (title, msg, type = "info") => {
+                const t = document.createElement("div");
+                t.className = `toast ${type}`;
+
+                const icon = document.createElement("i");
+                icon.className =
+                    type === "success" ? "fas fa-check-circle" :
+                    type === "error" ? "fas fa-exclamation-circle" :
+                    type === "warning" ? "fas fa-exclamation-triangle" :
+                    "fas fa-info-circle";
+                icon.style.marginTop = "2px";
+
+                const content = document.createElement("div");
+                content.className = "toast-content";
+
+                const titleEl = document.createElement("div");
+                titleEl.className = "toast-title";
+                titleEl.textContent = String(title || "");
+
+                const msgEl = document.createElement("div");
+                msgEl.className = "toast-message";
+                msgEl.textContent = String(msg || "");
+
+                content.appendChild(titleEl);
+                content.appendChild(msgEl);
+                t.appendChild(icon);
+                t.appendChild(content);
+                Toast.container.appendChild(t);
+                setTimeout(() => { t.remove(); }, 4000);
             }
-            
-            Toast.show('Sessão Criada', `Conectado como ${AppState.myNick}`, 'success');
-            
-            if (firebaseInitialized) {
-                FirebaseSignaling.registerUser(AppState.myKey);
+        };
+
+        /* ---------- Controle de UI / Modais / Sidebar ---------- */
+        function setNetworkUi(kind, label) {
+            const panel = document.getElementById("connection-panel");
+            const panelTxt = document.getElementById("connection-panel-text");
+            if (panel && panelTxt) {
+                panel.className = `connection-panel ${kind}`;
+                panelTxt.textContent = label;
+            }
+            const sbDot = document.getElementById("sidebar-net-dot");
+            const sbTxt = document.getElementById("sidebar-net-text");
+            if (sbDot && sbTxt) {
+                sbDot.className = `status-dot ${kind === "success" ? "online" : "offline"}`;
+                sbTxt.textContent = label;
             }
         }
 
-        const FirebaseSignaling = {
-            registerUser: (key) => {
-                if (!db) return;
-                db.ref(`signals/${key}/inbox`).on('child_added', snap => {
-                    const val = snap.val();
-                    if (val && val.from && val.data) {
-                        FirebaseSignaling.process(val.from, val.data);
-                    }
-                    snap.ref.remove();
-                });
-            },
-            send: async (toKey, data) => {
-                if (!db) return;
-                db.ref(`signals/${toKey}/inbox`).push({
-                    from: AppState.myKey,
-                    data
-                });
-            },
-            process: async (fromKey, sig) => {
-                // Ao receber sinal de alguém novo, garante o contato na lista
-                let contact = AppState.chats.find(c => c.key === fromKey);
-                if (!contact) {
-                    contact = {
-                        key: fromKey,
-                        nick: sig.senderNick || 'Conectando...',
-                        messages: []
-                    };
-                    AppState.chats.push(contact);
-                    renderChats();
-                } else if (sig.senderNick && contact.nick !== sig.senderNick) {
-                    contact.nick = sig.senderNick;
-                    renderChats();
-                    if (AppState.activeChat && AppState.activeChat.key === fromKey) {
-                        document.getElementById('chat-title-info').textContent = contact.nick;
+        function toggleSidebar(forceOpen) {
+            const sb = document.getElementById("sidebar");
+            const overlay = document.getElementById("sidebar-overlay");
+            const shouldCollapse = typeof forceOpen === "boolean" ? !forceOpen : !sb.classList.contains("collapsed");
+            sb.classList.toggle("collapsed", shouldCollapse);
+            if (overlay) {
+                overlay.classList.toggle("active", !shouldCollapse && window.innerWidth <= 768);
+            }
+        }
+
+        function openModal(id) {
+            document.getElementById(id)?.classList.remove("hidden");
+        }
+
+        function closeModal(id) {
+            if (id === "new-chat-modal") QrScanner.stop();
+            document.getElementById(id)?.classList.add("hidden");
+        }
+
+        function openNewChatModal() {
+            const input = document.getElementById("contact-key");
+            input.value = "";
+            document.getElementById("qr-scan-status").textContent = "";
+            openModal("new-chat-modal");
+            setTimeout(() => input.focus(), 60);
+        }
+
+        function openMyKeyModal() {
+            const inviteUrl = Utils.myInviteUrl();
+            Utils.renderQR("qrcode-container", inviteUrl);
+            document.getElementById("modal-short-code").textContent = Utils.formatShortCode(AppState.myShortCode);
+            document.getElementById("modal-my-invite").textContent = inviteUrl;
+            openModal("my-key-modal");
+        }
+
+        /* ---------- Leitor de QR Code via Câmera (BarcodeDetector + jsQR) ---------- */
+        const QrScanner = {
+            scanning: false,
+            stream: null,
+            timer: null,
+            detector: null,
+            start: async () => {
+                if (QrScanner.scanning) return;
+                const statusEl = document.getElementById("qr-scan-status");
+                const video = document.getElementById("qr-video");
+                const canvas = document.getElementById("qr-canvas");
+                const box = document.getElementById("qr-scan-box");
+                const btnStart = document.getElementById("btn-start-qr-scan");
+                const btnStop = document.getElementById("btn-stop-qr-scan");
+
+                if (!navigator.mediaDevices?.getUserMedia) {
+                    statusEl.style.color = "var(--danger)";
+                    statusEl.textContent = "Câmera indisponível neste navegador (use HTTPS ou cole o código).";
+                    return;
+                }
+
+                if ("BarcodeDetector" in window && !QrScanner.detector) {
+                    try {
+                        const formats = typeof window.BarcodeDetector.getSupportedFormats === "function"
+                            ? await window.BarcodeDetector.getSupportedFormats()
+                            : ["qr_code"];
+                        if (Array.isArray(formats) && formats.includes("qr_code")) {
+                            QrScanner.detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+                        }
+                    } catch (_) {
+                        QrScanner.detector = null;
                     }
                 }
 
-                if (!AppState.peerConnections[fromKey]) {
-                    await WebRTC.create(fromKey);
+                if (!QrScanner.detector && typeof jsQR !== "function") {
+                    statusEl.style.color = "var(--danger)";
+                    statusEl.textContent = "Decodificador QR indisponível offline. Digite o código curto.";
+                    return;
                 }
-                const pc = AppState.peerConnections[fromKey];
 
-                if (sig.type === 'offer') {
-                    // Garante que o SDP seja montado corretamente caso venha como objeto ou string
-                    const offerDesc = typeof sig.sdp === 'string' 
-                        ? { type: 'offer', sdp: sig.sdp } 
-                        : (sig.sdp?.sdp ? sig.sdp : sig);
-                    await pc.setRemoteDescription(new RTCSessionDescription(offerDesc));
-                    const ans = await pc.createAnswer();
-                    await pc.setLocalDescription(ans);
-                    FirebaseSignaling.send(fromKey, {
-                        type: 'answer',
-                        sdp: ans.sdp,
-                        senderNick: AppState.myNick
-                    });
-                } else if (sig.type === 'answer') {
-                    const ansDesc = typeof sig.sdp === 'string' 
-                        ? { type: 'answer', sdp: sig.sdp } 
-                        : (sig.sdp?.sdp ? sig.sdp : sig);
-                    await pc.setRemoteDescription(new RTCSessionDescription(ansDesc));
-                } else if (sig.type === 'candidate') {
-                    if (sig.candidate) {
+                statusEl.style.color = "var(--text-secondary)";
+                statusEl.textContent = "Solicitando câmera...";
+                btnStart.classList.add("hidden");
+
+                try {
+                    try {
+                        QrScanner.stream = await navigator.mediaDevices.getUserMedia({
+                            video: { facingMode: { ideal: "environment" } },
+                            audio: false
+                        });
+                    } catch (errEnv) {
+                        if (errEnv && (errEnv.name === "NotAllowedError" || errEnv.name === "SecurityError")) throw errEnv;
+                        QrScanner.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                    }
+
+                    video.srcObject = QrScanner.stream;
+                    await video.play();
+                    box.classList.remove("hidden");
+                    btnStop.classList.remove("hidden");
+                    statusEl.style.color = "var(--primary)";
+                    statusEl.textContent = "Aponte para o QR Code do contato...";
+                    QrScanner.scanning = true;
+
+                    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+                    const tick = async () => {
+                        if (!QrScanner.scanning) return;
+                        let delay = 130;
                         try {
-                            await pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
-                        } catch (err) {
-                            console.warn('Falha ao adicionar ICE candidate:', err);
+                            if (video.readyState >= video.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
+                                const scale = Math.min(1, 600 / video.videoWidth);
+                                const w = Math.max(1, Math.floor(video.videoWidth * scale));
+                                const h = Math.max(1, Math.floor(video.videoHeight * scale));
+                                if (canvas.width !== w || canvas.height !== h) {
+                                    canvas.width = w;
+                                    canvas.height = h;
+                                }
+                                ctx.drawImage(video, 0, 0, w, h);
+
+                                let raw = null;
+                                if (QrScanner.detector) {
+                                    try {
+                                        const found = await QrScanner.detector.detect(canvas);
+                                        if (found && found[0]?.rawValue) raw = found[0].rawValue;
+                                    } catch (_) {
+                                        QrScanner.detector = null;
+                                    }
+                                }
+                                if (!raw && typeof jsQR === "function") {
+                                    const img = ctx.getImageData(0, 0, w, h);
+                                    const dec = jsQR(img.data, w, h, { inversionAttempts: "dontInvert" });
+                                    if (dec && dec.data) raw = dec.data;
+                                }
+
+                                if (raw) {
+                                    const parsed = Utils.parseInviteInput(raw);
+                                    if (parsed) {
+                                        document.getElementById("contact-key").value = raw;
+                                        QrScanner.stop();
+                                        await connectFromRawInput(raw);
+                                        return;
+                                    }
+                                    statusEl.style.color = "var(--warning)";
+                                    statusEl.textContent = "QR Code não pertence ao GhostChat.";
+                                    delay = 800;
+                                }
+                            }
+                        } catch (_) {}
+                        if (QrScanner.scanning) {
+                            QrScanner.timer = setTimeout(tick, delay);
+                        }
+                    };
+                    QrScanner.timer = setTimeout(tick, 150);
+                } catch (err) {
+                    QrScanner.stop();
+                    statusEl.style.color = "var(--danger)";
+                    statusEl.textContent = (err && err.name === "NotAllowedError")
+                        ? "Permissão da câmera negada."
+                        : "Não foi possível iniciar a câmera.";
+                }
+            },
+            stop: () => {
+                QrScanner.scanning = false;
+                if (QrScanner.timer) {
+                    clearTimeout(QrScanner.timer);
+                    QrScanner.timer = null;
+                }
+                if (QrScanner.stream) {
+                    try { QrScanner.stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+                    QrScanner.stream = null;
+                }
+                const video = document.getElementById("qr-video");
+                if (video) {
+                    try { video.pause(); } catch (_) {}
+                    video.srcObject = null;
+                }
+                document.getElementById("qr-scan-box")?.classList.add("hidden");
+                document.getElementById("btn-stop-qr-scan")?.classList.add("hidden");
+                document.getElementById("btn-start-qr-scan")?.classList.remove("hidden");
+            }
+        };
+
+        /* ---------- Sinalização Híbrida (Firebase RTDB + Fallback Backend /api/ghostchat/signal) ---------- */
+        function ensureChatEntry(contactKey, nickHint, secretHint) {
+            let chat = AppState.chats.find(c => c.key === contactKey);
+            if (!chat) {
+                chat = {
+                    key: contactKey,
+                    nick: nickHint || "Conectando...",
+                    secret: secretHint || null,
+                    messages: [],
+                    outbox: [],
+                    unread: 0,
+                    typingUntil: 0,
+                    sas: null,
+                    blobUrls: []
+                };
+                AppState.chats.push(chat);
+                renderChats();
+            } else {
+                if (secretHint && !chat.secret) chat.secret = secretHint;
+                if (nickHint && (chat.nick === "Conectando..." || chat.nick === "Carregando..." || chat.nick !== nickHint)) {
+                    chat.nick = nickHint;
+                    renderChats();
+                    if (AppState.activeChat?.key === contactKey) {
+                        document.getElementById("chat-title-info").textContent = chat.nick;
+                    }
+                }
+            }
+            return chat;
+        }
+
+        const Signaling = {
+            registerSession: async () => {
+                if (!AppState.myKey) return;
+
+                // 1. Registra listener único no Firebase RTDB (removendo anterior para nunca duplicar)
+                if (db && fbConnected) {
+                    if (fbInboxRef) {
+                        try { fbInboxRef.off(); } catch (_) {}
+                    }
+                    const rootUserRef = db.ref(`signals/${AppState.myKey}`);
+                    try { rootUserRef.onDisconnect().remove(); } catch (_) {}
+                    fbInboxRef = db.ref(`signals/${AppState.myKey}/inbox`);
+                    fbInboxRef.on("child_added", (snap) => {
+                        const val = snap.val();
+                        snap.ref.remove().catch(() => {});
+                        if (val && val.from && val.data) {
+                            const sigId = val.id || snap.key;
+                            Signaling.enqueueIncoming(sigId, val.from, val.data);
+                        }
+                    });
+                }
+
+                // 2. Publica código curto de 6 caracteres (Firebase + Backend API se disponível)
+                await Signaling.publishShortCode();
+                if (codeRefreshTimer) clearInterval(codeRefreshTimer);
+                codeRefreshTimer = setInterval(() => Signaling.publishShortCode(), 8 * 60 * 1000);
+
+                // 3. Se o Firebase estiver offline/bloqueado mas o Backend API responder, ativa polling HTTP
+                Signaling.syncPollingState();
+            },
+
+            syncPollingState: () => {
+                const needHttpPoll = !fbConnected && apiRelayAvailable && Boolean(AppState.myKey);
+                if (needHttpPoll && !pollTimer) {
+                    const pollFn = async () => {
+                        if (!AppState.myKey || fbConnected) return;
+                        try {
+                            const res = await fetch(`/api/ghostchat/signal?key=${encodeURIComponent(AppState.myKey)}`, { cache: "no-store" });
+                            if (res.ok) {
+                                const json = await res.json();
+                                for (const m of (json.messages || [])) {
+                                    if (m && m.from && m.data) {
+                                        Signaling.enqueueIncoming(m.id, m.from, m.data);
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                    };
+                    pollFn();
+                    pollTimer = setInterval(pollFn, 1800);
+                } else if (!needHttpPoll && pollTimer) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
+            },
+
+            publishShortCode: async () => {
+                if (!AppState.myShortCode || !AppState.myKey) return;
+                const payload = {
+                    target: Utils.myInviteToken(),
+                    exp: Date.now() + 10 * 60 * 1000
+                };
+                if (db && fbConnected) {
+                    try {
+                        const codeRef = db.ref(`signals_codes/${AppState.myShortCode}`);
+                        codeRef.onDisconnect().remove();
+                        await codeRef.set(payload);
+                    } catch (_) {}
+                }
+                if (isHttpOrigin) {
+                    try {
+                        const res = await fetch("/api/ghostchat/signal", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                action: "register_code",
+                                code: AppState.myShortCode,
+                                target: payload.target
+                            })
+                        });
+                        if (res.ok) apiRelayAvailable = true;
+                    } catch (_) {}
+                }
+            },
+
+            resolveShortCode: async (code) => {
+                // Tenta Backend API primeiro (funciona mesmo em redes que bloqueiam firebaseio.com)
+                if (isHttpOrigin) {
+                    try {
+                        const res = await fetch(`/api/ghostchat/signal?code=${encodeURIComponent(code)}`, { cache: "no-store" });
+                        if (res.ok) {
+                            const json = await res.json();
+                            if (json?.target) return json.target;
+                        }
+                    } catch (_) {}
+                }
+                // Fallback direto no Firebase SDK (modo standalone / Docx)
+                if (db && fbConnected) {
+                    try {
+                        const snap = await db.ref(`signals_codes/${code}`).once("value");
+                        const val = snap.val();
+                        if (val && val.target && val.exp > Date.now()) {
+                            return val.target;
+                        }
+                    } catch (_) {}
+                }
+                return null;
+            },
+
+            send: async (toKey, rawSignalObj) => {
+                if (!KEY_RE.test(toKey) || !AppState.myKey) return;
+                const chat = AppState.chats.find(c => c.key === toKey);
+                const sharedSecret = chat?.secret || null;
+                const id = `${Date.now()}_${Utils.generateId16()}`;
+
+                let wireData = rawSignalObj;
+                if (sharedSecret) {
+                    try {
+                        wireData = await Utils.encryptSignal(rawSignalObj, sharedSecret);
+                    } catch (_) {
+                        wireData = rawSignalObj;
+                    }
+                }
+
+                // Se convidamos alguém que ainda não sabe nosso segredo, enviamos o token de retorno
+                // apenas quando ainda não há segredo mútuo estabelecido (ou dentro do pacote criptografado).
+                if (db && (fbConnected || !apiRelayAvailable)) {
+                    try {
+                        const pushPromise = db.ref(`signals/${toKey}/inbox`).push({
+                            id,
+                            from: AppState.myKey,
+                            data: wireData,
+                            ts: Date.now()
+                        });
+                        if (fbConnected) await pushPromise;
+                        return;
+                    } catch (_) {}
+                }
+
+                if (isHttpOrigin) {
+                    try {
+                        await fetch("/api/ghostchat/signal", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                action: "send",
+                                id,
+                                to: toKey,
+                                from: AppState.myKey,
+                                data: wireData
+                            })
+                        });
+                    } catch (_) {}
+                }
+            },
+
+            // Fila assíncrona serializada por contato (elimina race condition entre offer e ICE candidates!)
+            enqueueIncoming: (sigId, fromKey, wireData) => {
+                if (!KEY_RE.test(fromKey) || fromKey === AppState.myKey) return;
+                if (sigId) {
+                    if (AppState.seenSignalIds.has(sigId)) return;
+                    AppState.seenSignalIds.add(sigId);
+                    if (AppState.seenSignalIds.size > 400) {
+                        const first = AppState.seenSignalIds.values().next().value;
+                        AppState.seenSignalIds.delete(first);
+                    }
+                }
+
+                const prev = AppState.signalQueues[fromKey] || Promise.resolve();
+                AppState.signalQueues[fromKey] = prev
+                    .then(() => Signaling.processOne(fromKey, wireData))
+                    .catch(err => console.warn("Erro ao processar sinal P2P:", err));
+            },
+
+            processOne: async (fromKey, wireData) => {
+                let sig = wireData;
+                const existingChat = AppState.chats.find(c => c.key === fromKey);
+
+                // Se o pacote veio criptografado com nosso mySecret (alguém usou nosso link/QR/código)
+                // ou com o secret salvo do contato:
+                if (wireData && wireData._e2e === 1) {
+                    let decrypted = null;
+                    for (const candidateSecret of [existingChat?.secret, AppState.mySecret]) {
+                        if (!candidateSecret) continue;
+                        try {
+                            decrypted = await Utils.decryptSignal(wireData, candidateSecret);
+                            if (decrypted) {
+                                ensureChatEntry(fromKey, decrypted.senderNick, candidateSecret);
+                                break;
+                            }
+                        } catch (_) {}
+                    }
+                    if (!decrypted) {
+                        console.warn("Não foi possível descriptografar sinal de", fromKey);
+                        return;
+                    }
+                    sig = decrypted;
+                }
+
+                const chat = ensureChatEntry(
+                    fromKey,
+                    typeof sig.senderNick === "string" ? sig.senderNick.slice(0, 24) : undefined,
+                    typeof sig.replySecret === "string" ? sig.replySecret : undefined
+                );
+
+                let pc = AppState.peerConnections[fromKey];
+                if (pc && (pc.connectionState === "failed" || pc.connectionState === "closed")) {
+                    WebRTC.dispose(fromKey);
+                    pc = null;
+                }
+
+                if (sig.type === "offer") {
+                    if (!pc) {
+                        pc = WebRTC.create(fromKey, false);
+                    }
+                    // Resolução de colisão de ofertas simultâneas (Perfect Negotiation — Polite Peer)
+                    const isPolite = AppState.myKey < fromKey;
+                    const offerCollision = AppState.makingOffer[fromKey] || pc.signalingState !== "stable";
+                    if (offerCollision) {
+                        if (!isPolite) {
+                            // Impolite ignora a oferta colidente e mantém a própria oferta
+                            return;
+                        }
+                        try {
+                            await pc.setLocalDescription({ type: "rollback" });
+                        } catch (_) {
+                            WebRTC.dispose(fromKey);
+                            pc = WebRTC.create(fromKey, false);
                         }
                     }
+
+                    const offerSdp = typeof sig.sdp === "string" ? sig.sdp : sig.sdp?.sdp;
+                    if (!offerSdp) return;
+                    await pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: offerSdp }));
+                    await WebRTC.flushCandidates(fromKey);
+
+                    const ans = await pc.createAnswer();
+                    await pc.setLocalDescription(ans);
+                    await Signaling.send(fromKey, {
+                        type: "answer",
+                        sdp: pc.localDescription.sdp,
+                        senderNick: AppState.myNick
+                    });
+                    WebRTC.refreshSas(fromKey, pc);
+                } else if (sig.type === "answer") {
+                    if (!pc || pc.signalingState !== "have-local-offer") return;
+                    const ansSdp = typeof sig.sdp === "string" ? sig.sdp : sig.sdp?.sdp;
+                    if (!ansSdp) return;
+                    await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: ansSdp }));
+                    await WebRTC.flushCandidates(fromKey);
+                    WebRTC.refreshSas(fromKey, pc);
+                } else if (sig.type === "candidate" && sig.candidate) {
+                    if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+                        try {
+                            await pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
+                        } catch (_) {}
+                    } else {
+                        if (!AppState.pendingCandidates[fromKey]) AppState.pendingCandidates[fromKey] = [];
+                        if (AppState.pendingCandidates[fromKey].length < 60) {
+                            AppState.pendingCandidates[fromKey].push(sig.candidate);
+                        }
+                    }
+                }
+
+                // Se não havia chat aberto ainda, seleciona automaticamente ao receber chamada
+                if (!AppState.activeChat && chat) {
+                    selectChat(chat, false);
                 }
             }
         };
 
+        /* ---------- Camada WebRTC (Canal Único, Reconexão, Fila Outbox e Binário) ---------- */
         const WebRTC = {
-            create: async (contactKey) => {
+            create: (contactKey, isInitiator) => {
                 const pc = new RTCPeerConnection(AppState.webrtcConfig);
                 AppState.peerConnections[contactKey] = pc;
+                AppState.pendingCandidates[contactKey] = [];
 
-                const channel = pc.createDataChannel('chat');
-                pc.chatChannel = channel;
-                WebRTC.setupChannel(channel, contactKey);
+                // Apenas quem inicia cria o RTCDataChannel; o receptor escuta ondatachannel
+                if (isInitiator) {
+                    const ch = pc.createDataChannel("chat", { ordered: true });
+                    WebRTC.setupChannel(pc, ch, contactKey);
+                }
 
-                pc.ondatachannel = e => {
-                    pc.chatChannel = e.channel;
-                    WebRTC.setupChannel(e.channel, contactKey);
+                pc.ondatachannel = (e) => {
+                    WebRTC.setupChannel(pc, e.channel, contactKey);
                 };
 
-                pc.onicecandidate = e => {
+                pc.onicecandidate = (e) => {
                     if (e.candidate) {
-                        FirebaseSignaling.send(contactKey, {
-                            type: 'candidate',
+                        Signaling.send(contactKey, {
+                            type: "candidate",
                             candidate: e.candidate,
                             senderNick: AppState.myNick
                         });
@@ -653,442 +1735,1140 @@
 
                 pc.onconnectionstatechange = () => {
                     WebRTC.updateStatus(contactKey, pc.connectionState);
+                    if (pc.connectionState === "connected") {
+                        WebRTC.refreshSas(contactKey, pc);
+                    }
                 };
 
                 return pc;
             },
-            call: async (contactKey) => {
-                let pc = AppState.peerConnections[contactKey];
-                if (pc && pc.connectionState === 'connected') return;
-                if (!pc) pc = await WebRTC.create(contactKey);
 
-                // Se já estiver negociando, evita duplicar oferta
-                if (pc.signalingState !== 'stable') return;
-
-                const offer = await pc.createOffer();
-                await pc.setLocalDescription(offer);
-                FirebaseSignaling.send(contactKey, {
-                    type: 'offer',
-                    sdp: offer.sdp,
-                    senderNick: AppState.myNick
-                });
+            dispose: (contactKey) => {
+                const old = AppState.peerConnections[contactKey];
+                if (old) {
+                    try { old.chatChannel?.close(); } catch (_) {}
+                    try { old.close(); } catch (_) {}
+                    delete AppState.peerConnections[contactKey];
+                }
+                delete AppState.makingOffer[contactKey];
+                delete AppState.pendingCandidates[contactKey];
             },
-            setupChannel: (ch, contactKey) => {
+
+            flushCandidates: async (contactKey) => {
+                const pc = AppState.peerConnections[contactKey];
+                const queue = AppState.pendingCandidates[contactKey] || [];
+                while (queue.length > 0 && pc && pc.remoteDescription) {
+                    const cand = queue.shift();
+                    try {
+                        await pc.addIceCandidate(new RTCIceCandidate(cand));
+                    } catch (_) {}
+                }
+            },
+
+            refreshSas: async (contactKey, pc) => {
+                const sas = await Utils.computeSasFingerprint(pc);
+                if (!sas) return;
+                const chat = AppState.chats.find(c => c.key === contactKey);
+                if (chat) {
+                    chat.sas = sas;
+                    if (AppState.activeChat?.key === contactKey) {
+                        const badge = document.getElementById("sas-badge");
+                        badge.textContent = sas;
+                        badge.classList.remove("hidden");
+                    }
+                }
+            },
+
+            call: async (contactKey, forceReset = false) => {
+                if (!KEY_RE.test(contactKey)) return;
+                let pc = AppState.peerConnections[contactKey];
+
+                if (forceReset || (pc && (pc.connectionState === "failed" || pc.connectionState === "closed"))) {
+                    WebRTC.dispose(contactKey);
+                    pc = null;
+                }
+                if (pc && (pc.connectionState === "connected" || pc.chatChannel?.readyState === "open")) {
+                    return;
+                }
+                if (!pc) {
+                    pc = WebRTC.create(contactKey, true);
+                }
+                if (pc.signalingState !== "stable" || AppState.makingOffer[contactKey]) return;
+
+                try {
+                    AppState.makingOffer[contactKey] = true;
+                    const offer = await pc.createOffer();
+                    if (pc.signalingState !== "stable") return;
+                    await pc.setLocalDescription(offer);
+                    const chat = AppState.chats.find(c => c.key === contactKey);
+                    await Signaling.send(contactKey, {
+                        type: "offer",
+                        sdp: pc.localDescription.sdp,
+                        senderNick: AppState.myNick,
+                        // Se não havia segredo prévio, compartilha segredo efêmero para respostas
+                        replySecret: chat?.secret || AppState.mySecret
+                    });
+                } catch (err) {
+                    console.warn("Erro ao iniciar oferta P2P:", err);
+                } finally {
+                    AppState.makingOffer[contactKey] = false;
+                }
+            },
+
+            setupChannel: (pc, ch, contactKey) => {
+                ch.binaryType = "arraybuffer";
+                ch.bufferedAmountLowThreshold = BUFFER_LOW_WATER;
+                pc.chatChannel = ch;
+
                 ch.onopen = () => {
-                    WebRTC.updateStatus(contactKey, 'connected');
-                    // Envia mensagem de handshake com o nickname
+                    WebRTC.updateStatus(contactKey, "connected");
                     ch.send(JSON.stringify({
-                        type: 'peer_info',
+                        type: "peer_info",
                         nick: AppState.myNick,
                         key: AppState.myKey
                     }));
+                    // Drena fila outbox de mensagens escritas antes do canal abrir!
+                    const chat = AppState.chats.find(c => c.key === contactKey);
+                    if (chat && chat.outbox.length > 0) {
+                        while (chat.outbox.length > 0 && ch.readyState === "open") {
+                            const pendingMsg = chat.outbox.shift();
+                            try {
+                                ch.send(JSON.stringify(pendingMsg));
+                                pendingMsg.delivery = "sent";
+                                MessageHandler.updateDeliveryUi(pendingMsg.id, "sent");
+                            } catch (_) {
+                                chat.outbox.unshift(pendingMsg);
+                                break;
+                            }
+                        }
+                    }
                 };
-                ch.onclose = () => WebRTC.updateStatus(contactKey, 'disconnected');
-                ch.onmessage = e => {
+
+                ch.onclose = () => {
+                    WebRTC.updateStatus(contactKey, "disconnected");
+                };
+
+                ch.onmessage = (e) => {
+                    // Frame binário de arquivo/imagem/áudio
+                    if (e.data instanceof ArrayBuffer) {
+                        FileTransfer.receiveBinaryFrame(contactKey, e.data);
+                        return;
+                    }
+                    if (typeof e.data !== "string") return;
                     try {
                         const msg = JSON.parse(e.data);
-                        if (msg.type === 'peer_info') {
-                            const chat = AppState.chats.find(c => c.key === contactKey);
-                            if (chat && msg.nick) {
-                                chat.nick = msg.nick;
-                                renderChats();
-                                if (AppState.activeChat && AppState.activeChat.key === contactKey) {
-                                    document.getElementById('chat-title-info').textContent = chat.nick;
-                                }
-                                Toast.show('P2P Conectado', `${chat.nick} entrou no chat!`, 'success');
-                            }
+                        if (msg.type === "peer_info") {
+                            const safeNick = String(msg.nick || "Contato").trim().slice(0, 24) || "Contato";
+                            const chat = ensureChatEntry(contactKey, safeNick);
+                            Toast.show("P2P Conectado", `${chat.nick} está online em conexão direta!`, "success");
+                            return;
+                        }
+                        if (msg.type === "ack" && msg.msgId) {
+                            MessageHandler.markDelivered(contactKey, msg.msgId);
+                            return;
+                        }
+                        if (msg.type === "typing") {
+                            MessageHandler.showRemoteTyping(contactKey);
+                            return;
+                        }
+                        if (msg.type === "burn") {
+                            MessageHandler.clearChatHistory(contactKey, false, "O contato destruiu o histórico desta conversa.");
+                            return;
+                        }
+                        if (msg.type === "file_meta") {
+                            FileTransfer.receiveMeta(contactKey, msg);
+                            return;
+                        }
+                        if (msg.type === "file_eof") {
+                            FileTransfer.finishReceive(contactKey, msg.fileId);
+                            return;
+                        }
+                        // Compatibilidade reversa caso receba chunk legado Base64
+                        if (msg.type === "file_chunk") {
+                            FileTransfer.receiveLegacyChunk(contactKey, msg);
                             return;
                         }
                         MessageHandler.receive(contactKey, msg);
                     } catch (err) {
-                        console.error('Falha ao processar mensagem recebida:', err);
+                        console.error("Erro ao processar pacote DataChannel:", err);
                     }
                 };
             },
-            sendMsg: (contactKey, msg) => {
+
+            sendJson: (contactKey, obj) => {
                 const pc = AppState.peerConnections[contactKey];
-                if (pc && pc.chatChannel && pc.chatChannel.readyState === 'open') {
-                    pc.chatChannel.send(JSON.stringify(msg));
-                    return true;
+                if (pc && pc.chatChannel && pc.chatChannel.readyState === "open") {
+                    try {
+                        pc.chatChannel.send(JSON.stringify(obj));
+                        return true;
+                    } catch (_) {
+                        return false;
+                    }
                 }
                 return false;
             },
-            updateStatus: (contactKey, state) => {
-                const el = document.querySelector(`[data-chat-key="${contactKey}"] .status-dot`);
-                const isOnline = state === 'connected';
-                if (el) el.className = `status-dot ${isOnline ? 'online' : 'offline'}`;
 
-                if (AppState.activeChat && AppState.activeChat.key === contactKey) {
-                    const peerDot = document.getElementById('peer-status-dot');
-                    const peerText = document.getElementById('peer-status-text');
-                    const peerStatusBox = document.getElementById('chat-peer-status');
-                    peerStatusBox.classList.remove('hidden');
+            updateStatus: (contactKey, state) => {
+                const pc = AppState.peerConnections[contactKey];
+                const isOnline = state === "connected" || pc?.chatChannel?.readyState === "open";
+
+                const items = document.querySelectorAll("#contact-list .contact-item");
+                items.forEach(item => {
+                    if (item.dataset.chatKey === contactKey) {
+                        const dot = item.querySelector(".status-dot");
+                        if (dot) dot.className = `status-dot ${isOnline ? "online" : "offline"}`;
+                    }
+                });
+
+                if (AppState.activeChat?.key === contactKey) {
+                    const peerDot = document.getElementById("peer-status-dot");
+                    const peerText = document.getElementById("peer-status-text");
+                    const controls = document.getElementById("chat-peer-controls");
+                    controls.classList.remove("hidden");
                     if (isOnline) {
-                        peerDot.className = 'status-dot online';
-                        peerText.textContent = 'P2P Direto Ativo';
-                        peerText.style.color = 'var(--success)';
+                        peerDot.className = "status-dot online";
+                        peerText.textContent = "P2P Direto";
+                        peerText.style.color = "var(--success)";
                     } else {
-                        peerDot.className = 'status-dot offline';
-                        peerText.textContent = 'Aguardando / Desconectado';
-                        peerText.style.color = 'var(--text-muted)';
+                        peerDot.className = "status-dot offline";
+                        peerText.textContent = state === "connecting" ? "Conectando..." : "Aguardando";
+                        peerText.style.color = "var(--text-secondary)";
+                        document.getElementById("sas-badge").classList.add("hidden");
                     }
                 }
             }
         };
 
-        const AudioManager = {
-            start: async () => {
-                if (!AppState.activeChat) return Toast.show('Aviso', 'Selecione um chat', 'warning');
+        /* ---------- Transferência Binária de Arquivos, Imagens e Voz (ArrayBuffer + Blob URL) ---------- */
+        const FileTransfer = {
+            sendBlob: async (blob, fileName, category) => {
+                if (!AppState.activeChat) return;
                 const contactKey = AppState.activeChat.key;
                 const pc = AppState.peerConnections[contactKey];
-                if (!pc || !pc.chatChannel || pc.chatChannel.readyState !== 'open') {
-                    return Toast.show('Aguarde', 'Conexão P2P com o contato ainda não está ativa', 'warning');
+                const channel = pc?.chatChannel;
+
+                if (!channel || channel.readyState !== "open") {
+                    Toast.show("Aguarde a conexão", "Conecte-se ao par P2P antes de enviar arquivos ou áudio.", "warning");
+                    WebRTC.call(contactKey);
+                    return;
+                }
+                if (blob.size > MAX_FILE_BYTES) {
+                    Toast.show("Arquivo muito grande", "O limite por envio P2P no chat é de 100 MB.", "error");
+                    return;
+                }
+                if (blob.size === 0) return;
+
+                const fileId = Utils.generateId16(); // Exatos 16 caracteres ASCII p/ cabeçalho binário fixo
+                const safeName = String(fileName || "arquivo").slice(0, 140);
+                const mimeType = blob.type || "application/octet-stream";
+                const totalChunks = Math.ceil(blob.size / BINARY_CHUNK_BYTES);
+
+                channel.send(JSON.stringify({
+                    type: "file_meta",
+                    fileId,
+                    fileName: safeName,
+                    mimeType,
+                    size: blob.size,
+                    totalChunks,
+                    category: category || (mimeType.startsWith("image/") ? "image" : mimeType.startsWith("audio/") ? "audio" : "file"),
+                    senderNick: AppState.myNick
+                }));
+
+                const progressBubble = MessageHandler.renderProgressBubble(fileId, safeName, "sent");
+                const headerBytes = new TextEncoder().encode(fileId); // 16 bytes fixos
+
+                let offset = 0;
+                try {
+                    while (offset < blob.size) {
+                        if (channel.readyState !== "open") throw new Error("Canal fechado");
+
+                        if (channel.bufferedAmount > BUFFER_HIGH_WATER) {
+                            await new Promise((resolve, reject) => {
+                                let done = false;
+                                const finish = (err) => {
+                                    if (done) return;
+                                    done = true;
+                                    channel.onbufferedamountlow = null;
+                                    clearTimeout(t);
+                                    if (err) reject(err);
+                                    else resolve();
+                                };
+                                const t = setTimeout(() => {
+                                    if (channel.readyState !== "open") finish(new Error("Canal fechado"));
+                                    else finish();
+                                }, 3000);
+                                channel.onbufferedamountlow = () => finish();
+                            });
+                        }
+
+                        const slice = blob.slice(offset, offset + BINARY_CHUNK_BYTES);
+                        const chunkBuf = new Uint8Array(await slice.arrayBuffer());
+                        const packet = new Uint8Array(16 + chunkBuf.byteLength);
+                        packet.set(headerBytes, 0);
+                        packet.set(chunkBuf, 16);
+
+                        channel.send(packet.buffer);
+                        offset += chunkBuf.byteLength;
+                        MessageHandler.updateProgressBubble(fileId, Math.round((offset / blob.size) * 100));
+                    }
+
+                    channel.send(JSON.stringify({ type: "file_eof", fileId }));
+                    progressBubble?.remove();
+
+                    const localUrl = URL.createObjectURL(blob);
+                    const chat = AppState.chats.find(c => c.key === contactKey);
+                    if (chat) chat.blobUrls.push(localUrl);
+
+                    const finalMsg = {
+                        id: fileId,
+                        from: AppState.myKey,
+                        senderNick: AppState.myNick,
+                        type: category || (mimeType.startsWith("image/") ? "image" : mimeType.startsWith("audio/") ? "audio" : "file"),
+                        blobUrl: localUrl,
+                        fileName: safeName,
+                        fileSize: blob.size,
+                        mimeType,
+                        delivery: "sent",
+                        timestamp: Date.now()
+                    };
+                    MessageHandler.saveAndRender(contactKey, finalMsg, "sent");
+                } catch (err) {
+                    progressBubble?.remove();
+                    console.error("Falha na transmissão binária:", err);
+                    Toast.show("Envio interrompido", "A conexão P2P oscilou durante o envio.", "error");
+                }
+            },
+
+            receiveMeta: (contactKey, meta) => {
+                const size = Number(meta.size) || 0;
+                const fileId = String(meta.fileId || "");
+                if (fileId.length !== 16 || size <= 0 || size > MAX_FILE_BYTES) return;
+
+                AppState.incomingFiles[fileId] = {
+                    contactKey,
+                    fileName: String(meta.fileName || "arquivo").slice(0, 140),
+                    mimeType: String(meta.mimeType || "application/octet-stream").slice(0, 80),
+                    category: meta.category || "file",
+                    senderNick: String(meta.senderNick || "Contato").slice(0, 24),
+                    expectedSize: size,
+                    receivedBytes: 0,
+                    chunks: []
+                };
+
+                if (AppState.activeChat?.key === contactKey) {
+                    MessageHandler.renderProgressBubble(fileId, AppState.incomingFiles[fileId].fileName, "received");
+                }
+            },
+
+            receiveBinaryFrame: (contactKey, buffer) => {
+                if (buffer.byteLength <= 16) return;
+                const fileId = new TextDecoder().decode(new Uint8Array(buffer, 0, 16));
+                const rec = AppState.incomingFiles[fileId];
+                if (!rec || rec.contactKey !== contactKey) return;
+
+                const payload = buffer.slice(16);
+                if (rec.receivedBytes + payload.byteLength > MAX_FILE_BYTES + BINARY_CHUNK_BYTES) {
+                    delete AppState.incomingFiles[fileId];
+                    return;
+                }
+                rec.chunks.push(payload);
+                rec.receivedBytes += payload.byteLength;
+                const pct = Math.min(100, Math.round((rec.receivedBytes / rec.expectedSize) * 100));
+                MessageHandler.updateProgressBubble(fileId, pct);
+            },
+
+            finishReceive: (contactKey, fileId) => {
+                const rec = AppState.incomingFiles[fileId];
+                if (!rec || rec.contactKey !== contactKey) return;
+                delete AppState.incomingFiles[fileId];
+                document.getElementById(`prog-${fileId}`)?.remove();
+
+                const safeMime = /^(image|audio|video|application|text)\/[a-z0-9.+-]+$/i.test(rec.mimeType)
+                    ? rec.mimeType
+                    : "application/octet-stream";
+                const blob = new Blob(rec.chunks, { type: safeMime });
+                const blobUrl = URL.createObjectURL(blob);
+
+                const chat = ensureChatEntry(contactKey, rec.senderNick);
+                chat.blobUrls.push(blobUrl);
+
+                const resolvedType =
+                    rec.category === "audio" || safeMime.startsWith("audio/") ? "audio" :
+                    rec.category === "image" || safeMime.startsWith("image/") ? "image" :
+                    "file";
+
+                const finalMsg = {
+                    id: fileId,
+                    from: contactKey,
+                    senderNick: chat.nick || rec.senderNick,
+                    type: resolvedType,
+                    blobUrl,
+                    fileName: rec.fileName,
+                    fileSize: blob.size,
+                    mimeType: safeMime,
+                    timestamp: Date.now()
+                };
+
+                MessageHandler.saveAndRender(contactKey, finalMsg, "received");
+                WebRTC.sendJson(contactKey, { type: "ack", msgId: fileId });
+            },
+
+            receiveLegacyChunk: (contactKey, msg) => {
+                const total = Number(msg.totalChunks) || 0;
+                const idx = Number(msg.chunkIndex);
+                if (!msg.fileId || total <= 0 || total > 2000 || idx < 0 || idx >= total || typeof msg.data !== "string" || msg.data.length > 32768) {
+                    return;
+                }
+                if (!AppState.incomingFiles[msg.fileId]) {
+                    AppState.incomingFiles[msg.fileId] = { chunks: new Array(total), received: 0 };
+                }
+                const rec = AppState.incomingFiles[msg.fileId];
+                if (!rec.chunks[idx]) {
+                    rec.chunks[idx] = msg.data;
+                    rec.received++;
+                }
+                if (rec.received === total) {
+                    const dataUrl = rec.chunks.join("");
+                    delete AppState.incomingFiles[msg.fileId];
+                    if (!/^data:(audio|video|image|application|text)\/[a-z0-9.+-]+;base64,/i.test(dataUrl)) return;
+                    const chat = ensureChatEntry(contactKey);
+                    MessageHandler.saveAndRender(contactKey, {
+                        id: String(msg.fileId),
+                        from: contactKey,
+                        senderNick: chat.nick,
+                        type: msg.fileType === "audio" ? "audio" : "file",
+                        blobUrl: dataUrl,
+                        fileName: String(msg.fileName || "arquivo").slice(0, 120),
+                        timestamp: Date.now()
+                    }, "received");
+                }
+            }
+        };
+
+        /* ---------- Gravação de Áudio Confiável (Click-to-Record + Timer + Cancelar) ---------- */
+        const AudioManager = {
+            start: async () => {
+                if (!AppState.activeChat) {
+                    return Toast.show("Aviso", "Selecione uma conversa primeiro.", "warning");
+                }
+                if (AppState.mediaRecorder && AppState.mediaRecorder.state !== "inactive") {
+                    return;
+                }
+                const contactKey = AppState.activeChat.key;
+                const ch = AppState.peerConnections[contactKey]?.chatChannel;
+                if (!ch || ch.readyState !== "open") {
+                    WebRTC.call(contactKey);
+                    return Toast.show("Aguarde", "A conexão P2P com o contato ainda está abrindo.", "warning");
                 }
 
                 try {
                     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    
-                    // Seleciona um mimeType suportado pelo navegador (Safari, Chrome, Firefox)
-                    let mimeType = 'audio/webm';
-                    if (!MediaRecorder.isTypeSupported('audio/webm')) {
-                        if (MediaRecorder.isTypeSupported('audio/mp4')) mimeType = 'audio/mp4';
-                        else if (MediaRecorder.isTypeSupported('audio/ogg')) mimeType = 'audio/ogg';
-                        else mimeType = '';
+                    AppState.mediaStream = stream;
+
+                    let mimeType = "";
+                    for (const candidate of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]) {
+                        if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(candidate)) {
+                            mimeType = candidate;
+                            break;
+                        }
                     }
 
-                    AppState.mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+                    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+                    AppState.mediaRecorder = recorder;
                     AppState.audioChunks = [];
-                    
-                    AppState.mediaRecorder.ondataavailable = e => {
+                    AppState.recCanceled = false;
+                    AppState.recStartTs = Date.now();
+
+                    recorder.ondataavailable = (e) => {
                         if (e.data && e.data.size > 0) AppState.audioChunks.push(e.data);
                     };
-                    
-                    AppState.mediaRecorder.onstop = () => {
-                        const finalType = AppState.mediaRecorder.mimeType || 'audio/webm';
-                        const ext = finalType.includes('mp4') ? 'mp4' : (finalType.includes('ogg') ? 'ogg' : 'webm');
+
+                    recorder.onstop = () => {
+                        AudioManager.cleanupStream();
+                        if (AppState.recCanceled || Date.now() - AppState.recStartTs < 350 || AppState.audioChunks.length === 0) {
+                            return;
+                        }
+                        const finalType = recorder.mimeType || "audio/webm";
+                        const ext = finalType.includes("mp4") ? "m4a" : finalType.includes("ogg") ? "ogg" : "webm";
                         const blob = new Blob(AppState.audioChunks, { type: finalType });
-                        
-                        const reader = new FileReader();
-                        reader.onload = e => FileUploader.sendBase64(e.target.result, 'audio', `Audio_${Date.now()}.${ext}`);
-                        reader.readAsDataURL(blob);
+                        FileTransfer.sendBlob(blob, `Voz_${Utils.formatTime(Date.now()).replace(":", "h")}.${ext}`, "audio");
                     };
 
-                    AppState.mediaRecorder.start();
-                    document.getElementById('record-btn').style.color = 'var(--danger)';
-                    Toast.show('Gravando...', 'Solte o botão para enviar o áudio', 'info');
-                } catch(e) {
-                    console.error('Erro ao acessar microfone:', e);
-                    Toast.show('Erro', 'Sem permissão ou sem microfone disponível', 'error');
+                    recorder.start(250);
+                    document.getElementById("recording-bar").classList.remove("hidden");
+                    document.getElementById("rec-timer").textContent = "0:00";
+                    if (AppState.recTimerId) clearInterval(AppState.recTimerId);
+                    AppState.recTimerId = setInterval(() => {
+                        const sec = Math.floor((Date.now() - AppState.recStartTs) / 1000);
+                        const m = Math.floor(sec / 60);
+                        const s = String(sec % 60).padStart(2, "0");
+                        document.getElementById("rec-timer").textContent = `${m}:${s}`;
+                    }, 500);
+                } catch (err) {
+                    AudioManager.cleanupStream();
+                    Toast.show("Microfone indisponível", "Verifique a permissão de microfone do navegador.", "error");
                 }
             },
-            stop: () => {
-                if (AppState.mediaRecorder && AppState.mediaRecorder.state !== 'inactive') {
-                    AppState.mediaRecorder.stop();
-                    AppState.mediaRecorder.stream.getTracks().forEach(t => t.stop());
-                    document.getElementById('record-btn').style.color = 'var(--text-secondary)';
+
+            finish: (cancel = false) => {
+                AppState.recCanceled = Boolean(cancel);
+                if (AppState.mediaRecorder && AppState.mediaRecorder.state !== "inactive") {
+                    try { AppState.mediaRecorder.stop(); } catch (_) { AudioManager.cleanupStream(); }
+                } else {
+                    AudioManager.cleanupStream();
                 }
+            },
+
+            cleanupStream: () => {
+                if (AppState.recTimerId) {
+                    clearInterval(AppState.recTimerId);
+                    AppState.recTimerId = null;
+                }
+                if (AppState.mediaStream) {
+                    try { AppState.mediaStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+                    AppState.mediaStream = null;
+                }
+                document.getElementById("recording-bar")?.classList.add("hidden");
             }
         };
 
-        const FileUploader = {
-            chunkSize: 16384, // 16KB por chunk (seguro para RTCDataChannel)
-            sendBase64: async (base64Data, type, fileName) => {
-                if (!AppState.activeChat) return;
-                const contactKey = AppState.activeChat.key;
-                const pc = AppState.peerConnections[contactKey];
-                
-                if (!pc || !pc.chatChannel || pc.chatChannel.readyState !== 'open') {
-                    Toast.show('Erro no Envio', 'O canal P2P não está conectado no momento.', 'error');
-                    return;
-                }
-
-                const channel = pc.chatChannel;
-                const fileId = Utils.generateKey();
-                const totalChunks = Math.ceil(base64Data.length / FileUploader.chunkSize);
-                Toast.show('Enviando...', `Transferindo ${fileName || 'arquivo'} via P2P...`, 'info');
-
-                // Envia os pedaços controlando o buffer do canal WebRTC
-                for (let i = 0; i < totalChunks; i++) {
-                    const chunk = base64Data.slice(i * FileUploader.chunkSize, (i + 1) * FileUploader.chunkSize);
-                    const msg = {
-                        type: 'file_chunk',
-                        fileId,
-                        chunkIndex: i,
-                        totalChunks,
-                        data: chunk,
-                        fileName,
-                        fileType: type,
-                        from: AppState.myKey
-                    };
-
-                    // Se o buffer estiver acumulando dados, espera esvaziar para não derrubar a conexão
-                    while (channel.bufferedAmount > 512 * 1024) {
-                        await new Promise(r => setTimeout(r, 20));
-                    }
-
-                    try {
-                        channel.send(JSON.stringify(msg));
-                    } catch (err) {
-                        console.error('Erro ao enviar chunk via DataChannel:', err);
-                        Toast.show('Falha', 'Erro na transmissão de dados P2P', 'error');
-                        return;
-                    }
-
-                    if (i % 5 === 0) {
-                        await new Promise(r => setTimeout(r, 5));
-                    }
-                }
-
-                const finalMsg = {
-                    id: fileId,
-                    from: AppState.myKey,
-                    senderNick: AppState.myNick,
-                    type,
-                    content: base64Data,
-                    fileName,
-                    timestamp: Date.now()
-                };
-                MessageHandler.saveAndRender(contactKey, finalMsg, 'sent');
-                Toast.show('Enviado', `${fileName || 'Arquivo'} enviado com sucesso!`, 'success');
-            },
-            receiveChunk: (contactKey, msg) => {
-                if (!AppState.incomingFiles[msg.fileId]) {
-                    AppState.incomingFiles[msg.fileId] = { 
-                        chunks: new Array(msg.totalChunks), 
-                        received: 0 
-                    };
-                }
-                const fileRec = AppState.incomingFiles[msg.fileId];
-                
-                if (!fileRec.chunks[msg.chunkIndex]) {
-                    fileRec.chunks[msg.chunkIndex] = msg.data;
-                    fileRec.received++;
-                }
-
-                if (fileRec.received === msg.totalChunks) {
-                    const finalMsg = {
-                        id: msg.fileId,
-                        from: msg.from,
-                        senderNick: (AppState.chats.find(c => c.key === contactKey)?.nick) || 'Contato',
-                        type: msg.fileType,
-                        content: fileRec.chunks.join(''),
-                        fileName: msg.fileName,
-                        timestamp: Date.now()
-                    };
-                    delete AppState.incomingFiles[msg.fileId];
-                    MessageHandler.saveAndRender(contactKey, finalMsg, 'received');
-                    Toast.show('Recebido', `${msg.fileName || 'Arquivo'} recebido com sucesso!`, 'success');
-                }
-            }
-        };
-
+        /* ---------- Mensagens, Confirmação de Entrega, Typing & Burn ---------- */
         const MessageHandler = {
             sendText: (txt) => {
                 if (!AppState.activeChat) return;
+                const contactKey = AppState.activeChat.key;
                 const msg = {
                     id: Utils.generateKey(),
                     from: AppState.myKey,
                     senderNick: AppState.myNick,
-                    type: 'text',
+                    type: "text",
                     content: txt,
+                    delivery: "queued",
                     timestamp: Date.now()
                 };
-                const sent = WebRTC.sendMsg(AppState.activeChat.key, msg);
-                if (!sent) {
-                    Toast.show('Aviso', 'Tentando reconectar ao par P2P...', 'warning');
-                    WebRTC.call(AppState.activeChat.key);
-                }
-                MessageHandler.saveAndRender(AppState.activeChat.key, msg, 'sent');
-            },
-            receive: (contactKey, msg) => {
-                if (msg.type === 'file_chunk') {
-                    return FileUploader.receiveChunk(contactKey, msg);
-                }
-                MessageHandler.saveAndRender(contactKey, msg, 'received');
-            },
-            saveAndRender: (contactKey, msg, dir) => {
-                const chat = AppState.chats.find(c => c.key === contactKey);
-                if (chat) {
-                    if (!chat.messages) chat.messages = [];
-                    chat.messages.push(msg);
-                }
-                if (AppState.activeChat && AppState.activeChat.key === contactKey) {
-                    MessageHandler.render(msg, dir);
-                }
-            },
-            render: (msg, dir) => {
-                const box = document.getElementById('messages');
-                if (box.querySelector('.empty-chat')) box.innerHTML = '';
 
-                const div = document.createElement('div');
+                const sentNow = WebRTC.sendJson(contactKey, msg);
+                if (sentNow) {
+                    msg.delivery = "sent";
+                } else {
+                    // Guarda na fila outbox para entregar assim que o canal WebRTC abrir!
+                    AppState.activeChat.outbox.push(msg);
+                    WebRTC.call(contactKey);
+                }
+                MessageHandler.saveAndRender(contactKey, msg, "sent");
+            },
+
+            receive: (contactKey, rawMsg) => {
+                if (!rawMsg || typeof rawMsg !== "object") return;
+                const safeSender = String(rawMsg.senderNick || "Contato").slice(0, 24);
+                const chat = ensureChatEntry(contactKey, safeSender);
+
+                const msg = {
+                    id: String(rawMsg.id || Utils.generateKey()).slice(0, 48),
+                    from: contactKey,
+                    senderNick: chat.nick || safeSender,
+                    type: "text",
+                    content: String(rawMsg.content || "").slice(0, 8000),
+                    timestamp: Date.now()
+                };
+
+                // Limpa indicador de digitando ao receber a mensagem
+                chat.typingUntil = 0;
+                MessageHandler.refreshTypingUi(contactKey);
+
+                MessageHandler.saveAndRender(contactKey, msg, "received");
+                if (rawMsg.id) {
+                    WebRTC.sendJson(contactKey, { type: "ack", msgId: rawMsg.id });
+                }
+            },
+
+            saveAndRender: (contactKey, msg, dir) => {
+                const chat = ensureChatEntry(contactKey, dir === "received" ? msg.senderNick : undefined);
+                chat.messages.push(msg);
+
+                const isActive = AppState.activeChat?.key === contactKey;
+                if (isActive) {
+                    MessageHandler.render(msg, dir);
+                } else if (dir === "received") {
+                    chat.unread = (chat.unread || 0) + 1;
+                    Toast.show(chat.nick || "Nova mensagem", msg.type === "text" ? msg.content.slice(0, 60) : "Enviou um anexo", "info");
+                }
+                renderChats();
+            },
+
+            markDelivered: (contactKey, msgId) => {
+                const chat = AppState.chats.find(c => c.key === contactKey);
+                const found = chat?.messages.find(m => m.id === msgId);
+                if (found) found.delivery = "delivered";
+                MessageHandler.updateDeliveryUi(msgId, "delivered");
+            },
+
+            updateDeliveryUi: (msgId, state) => {
+                const el = document.getElementById(`dlv-${msgId}`);
+                if (!el) return;
+                el.textContent = state === "delivered" ? "✓✓" : state === "sent" ? "✓" : "⏳";
+                el.title = state === "delivered" ? "Entregue no navegador do contato" : state === "sent" ? "Enviado" : "Na fila aguardando conexão P2P";
+            },
+
+            notifyTyping: () => {
+                if (!AppState.activeChat) return;
+                const key = AppState.activeChat.key;
+                const now = Date.now();
+                if (now - (AppState.lastTypingSent[key] || 0) < 1800) return;
+                AppState.lastTypingSent[key] = now;
+                WebRTC.sendJson(key, { type: "typing" });
+            },
+
+            showRemoteTyping: (contactKey) => {
+                const chat = AppState.chats.find(c => c.key === contactKey);
+                if (!chat) return;
+                chat.typingUntil = Date.now() + 3200;
+                MessageHandler.refreshTypingUi(contactKey);
+                clearTimeout(AppState.typingTimers[contactKey]);
+                AppState.typingTimers[contactKey] = setTimeout(() => {
+                    MessageHandler.refreshTypingUi(contactKey);
+                }, 3300);
+            },
+
+            refreshTypingUi: (contactKey) => {
+                const chat = AppState.chats.find(c => c.key === contactKey);
+                if (!chat) return;
+                const isTyping = chat.typingUntil > Date.now();
+                if (AppState.activeChat?.key === contactKey) {
+                    const sub = document.getElementById("chat-sub-info");
+                    if (isTyping) {
+                        sub.textContent = "digitando...";
+                        sub.classList.add("typing");
+                    } else {
+                        sub.textContent = `Chave: ${chat.key}`;
+                        sub.classList.remove("typing");
+                    }
+                }
+                renderChats();
+            },
+
+            renderProgressBubble: (fileId, fileName, dir) => {
+                const box = document.getElementById("messages");
+                if (box.querySelector(".empty-chat")) box.innerHTML = "";
+                const div = document.createElement("div");
+                div.className = `message ${dir}`;
+                div.id = `prog-${fileId}`;
+
+                const wrap = document.createElement("div");
+                wrap.className = "transfer-progress";
+
+                const label = document.createElement("div");
+                label.style.fontSize = "12px";
+                label.style.fontWeight = "600";
+                label.textContent = `${dir === "sent" ? "Enviando" : "Recebendo"} ${fileName}...`;
+
+                const bar = document.createElement("div");
+                bar.className = "transfer-bar";
+                const fill = document.createElement("div");
+                fill.className = "transfer-bar-fill";
+                fill.id = `prog-fill-${fileId}`;
+                bar.appendChild(fill);
+
+                wrap.appendChild(label);
+                wrap.appendChild(bar);
+                div.appendChild(wrap);
+                box.appendChild(div);
+                box.scrollTop = box.scrollHeight;
+                return div;
+            },
+
+            updateProgressBubble: (fileId, pct) => {
+                const fill = document.getElementById(`prog-fill-${fileId}`);
+                if (fill) fill.style.width = `${pct}%`;
+            },
+
+            clearChatHistory: (contactKey, notifyPeer, noticeText) => {
+                const chat = AppState.chats.find(c => c.key === contactKey);
+                if (!chat) return;
+                if (notifyPeer) {
+                    WebRTC.sendJson(contactKey, { type: "burn" });
+                }
+                (chat.blobUrls || []).forEach(u => {
+                    try { URL.revokeObjectURL(u); } catch (_) {}
+                });
+                chat.blobUrls = [];
+                chat.messages = [];
+                chat.outbox = [];
+
+                if (AppState.activeChat?.key === contactKey) {
+                    const box = document.getElementById("messages");
+                    box.innerHTML = "";
+                    const sys = document.createElement("div");
+                    sys.className = "sys-notice";
+                    sys.textContent = noticeText || "Histórico destruído com segurança.";
+                    box.appendChild(sys);
+                }
+                renderChats();
+            },
+
+            render: (msg, dir) => {
+                const box = document.getElementById("messages");
+                if (box.querySelector(".empty-chat")) box.innerHTML = "";
+
+                const div = document.createElement("div");
                 div.className = `message ${dir}`;
 
-                let contentHTML = '';
-                if (msg.type === 'text') {
-                    contentHTML = Utils.escapeHtml(msg.content);
-                } else if (msg.type === 'audio') {
-                    const src = Utils.safeSrc(msg.content);
-                    contentHTML = src
-                        ? `<audio controls src="${Utils.escapeAttr(src)}" style="max-width:220px; height:40px;"></audio>`
-                        : `<em>Áudio indisponível</em>`;
-                } else {
-                    const href = Utils.safeSrc(msg.content);
-                    const nome = Utils.escapeHtml(msg.fileName || 'arquivo');
-                    contentHTML = href
-                        ? `<a href="${Utils.escapeAttr(href)}" download="${Utils.escapeAttr(msg.fileName || 'arquivo')}" style="color:white; text-decoration:underline;"><i class="fas fa-file"></i> Baixar ${nome}</a>`
-                        : `<span><i class="fas fa-file"></i> ${nome}</span>`;
+                if (dir === "received") {
+                    const sender = document.createElement("div");
+                    sender.className = "message-sender";
+                    sender.textContent = msg.senderNick || "Contato";
+                    div.appendChild(sender);
                 }
 
-                const senderLabel = (dir === 'received')
-                    ? `<div class="message-sender">${Utils.escapeHtml(msg.senderNick || 'Contato')}</div>`
-                    : '';
+                const body = document.createElement("div");
+                if (msg.type === "text") {
+                    body.className = "msg-text";
+                    body.textContent = msg.content || "";
+                } else if (msg.type === "image" && msg.blobUrl) {
+                    const img = document.createElement("img");
+                    img.className = "msg-image";
+                    img.src = msg.blobUrl;
+                    img.alt = msg.fileName || "Imagem";
+                    img.onclick = () => window.open(msg.blobUrl, "_blank", "noopener,noreferrer");
+                    body.appendChild(img);
+                } else if (msg.type === "audio" && msg.blobUrl) {
+                    const audio = document.createElement("audio");
+                    audio.controls = true;
+                    audio.src = msg.blobUrl;
+                    audio.style.maxWidth = "240px";
+                    audio.style.height = "38px";
+                    body.appendChild(audio);
+                } else if (msg.blobUrl) {
+                    const card = document.createElement("div");
+                    card.className = "file-card";
 
-                div.innerHTML = `${senderLabel}<div>${contentHTML}</div><div class="message-time">${Utils.formatTime(msg.timestamp)}</div>`;
+                    const ic = document.createElement("i");
+                    ic.className = "fas fa-file-alt";
+
+                    const info = document.createElement("div");
+                    info.className = "file-card-info";
+                    const nameEl = document.createElement("div");
+                    nameEl.className = "file-card-name";
+                    nameEl.textContent = msg.fileName || "arquivo";
+                    const sizeEl = document.createElement("div");
+                    sizeEl.className = "file-card-size";
+                    sizeEl.textContent = msg.fileSize ? Utils.formatBytes(msg.fileSize) : "Arquivo P2P";
+                    info.appendChild(nameEl);
+                    info.appendChild(sizeEl);
+
+                    const dl = document.createElement("a");
+                    dl.className = "file-card-dl";
+                    dl.href = msg.blobUrl;
+                    dl.download = msg.fileName || "arquivo";
+                    dl.textContent = "Baixar";
+
+                    card.appendChild(ic);
+                    card.appendChild(info);
+                    card.appendChild(dl);
+                    body.appendChild(card);
+                }
+                div.appendChild(body);
+
+                const meta = document.createElement("div");
+                meta.className = "message-meta";
+                const timeSpan = document.createElement("span");
+                timeSpan.textContent = Utils.formatTime(msg.timestamp);
+                meta.appendChild(timeSpan);
+
+                if (dir === "sent") {
+                    const dlv = document.createElement("span");
+                    dlv.id = `dlv-${msg.id}`;
+                    const st = msg.delivery || "sent";
+                    dlv.textContent = st === "delivered" ? "✓✓" : st === "sent" ? "✓" : "⏳";
+                    meta.appendChild(dlv);
+                }
+
+                div.appendChild(meta);
                 box.appendChild(div);
                 box.scrollTop = box.scrollHeight;
             }
         };
 
-        const sendMessage = () => {
-            const i = document.getElementById('msg-input');
-            if (i.value.trim()) {
-                MessageHandler.sendText(i.value.trim());
-                i.value = '';
-            }
-        };
+        /* ---------- Lista de Conversas e Conexão ---------- */
+        function renderChats() {
+            const list = document.getElementById("contact-list");
+            list.innerHTML = "";
 
-        const handleKeyPress = (e) => {
-            if (e.key === 'Enter') sendMessage();
-        };
-
-        const handleFileSelect = (e) => {
-            if (e.target.files[0]) {
-                const file = e.target.files[0];
-                const reader = new FileReader();
-                reader.onload = ev => FileUploader.sendBase64(ev.target.result, 'file', file.name);
-                reader.readAsDataURL(file);
-                e.target.value = '';
-            }
-        };
-
-        const renderChats = () => {
-            const list = document.getElementById('contact-list');
-            list.innerHTML = '';
-            
             if (AppState.chats.length === 0) {
-                list.innerHTML = `
-                    <div style="text-align:center; color:var(--text-muted); font-size:13px; padding:30px 15px;">
-                        Nenhuma conversa ainda.<br>Clique em <strong>+</strong> acima para adicionar alguém pela chave!
-                    </div>
-                `;
+                const empty = document.createElement("div");
+                empty.style.cssText = "text-align:center; color:var(--text-muted); font-size:12.5px; padding:28px 14px; line-height:1.5;";
+                empty.textContent = "Nenhuma conversa ativa. Clique no botão + acima para digitar um código rápido ou ler um QR Code!";
+                list.appendChild(empty);
                 return;
             }
 
             AppState.chats.forEach(c => {
-                const div = document.createElement('div');
-                div.className = `contact-item ${AppState.activeChat?.key === c.key ? 'active' : ''}`;
-                div.setAttribute('data-chat-key', c.key);
-                
-                const isOnline = AppState.peerConnections[c.key]?.connectionState === 'connected';
-                
-                div.innerHTML = `
-                    <div class="contact-avatar">${Utils.escapeHtml(Utils.getInitials(c.nick))}</div>
-                    <div class="contact-info">
-                        <div class="contact-name">${Utils.escapeHtml(c.nick || 'Desconhecido')}</div>
-                        <div class="contact-sub">${Utils.escapeHtml(c.key)}</div>
-                    </div>
-                    <div class="status-dot ${isOnline ? 'online' : 'offline'}"></div>
-                `;
-                
-                div.onclick = () => selectChat(c);
+                const div = document.createElement("div");
+                div.className = `contact-item ${AppState.activeChat?.key === c.key ? "active" : ""}`;
+                div.dataset.chatKey = c.key;
+
+                const pc = AppState.peerConnections[c.key];
+                const isOnline = pc?.connectionState === "connected" || pc?.chatChannel?.readyState === "open";
+                const isTyping = c.typingUntil > Date.now();
+                const lastMsg = c.messages[c.messages.length - 1];
+
+                const avatar = document.createElement("div");
+                avatar.className = "contact-avatar";
+                avatar.textContent = Utils.getInitials(c.nick);
+
+                const info = document.createElement("div");
+                info.className = "contact-info";
+
+                const name = document.createElement("div");
+                name.className = "contact-name";
+                name.textContent = c.nick || "Contato";
+
+                const sub = document.createElement("div");
+                sub.className = `contact-sub ${isTyping ? "typing" : ""}`;
+                sub.textContent = isTyping
+                    ? "digitando..."
+                    : lastMsg
+                        ? (lastMsg.type === "text" ? lastMsg.content : `📎 ${lastMsg.fileName || "Anexo"}`)
+                        : c.key;
+
+                info.appendChild(name);
+                info.appendChild(sub);
+
+                const meta = document.createElement("div");
+                meta.className = "contact-meta";
+                const dot = document.createElement("div");
+                dot.className = `status-dot ${isOnline ? "online" : "offline"}`;
+                meta.appendChild(dot);
+
+                if (c.unread > 0) {
+                    const badge = document.createElement("span");
+                    badge.className = "unread-badge";
+                    badge.textContent = c.unread > 99 ? "99+" : String(c.unread);
+                    meta.appendChild(badge);
+                }
+
+                div.appendChild(avatar);
+                div.appendChild(info);
+                div.appendChild(meta);
+                div.onclick = () => selectChat(c, true);
                 list.appendChild(div);
             });
-        };
+        }
 
-        const selectChat = (chat) => {
+        function selectChat(chat, collapseOnMobile = true) {
             AppState.activeChat = chat;
-            document.getElementById('chat-title-info').textContent = chat.nick || 'Contato';
-            document.getElementById('chat-sub-info').textContent = `Chave: ${chat.key}`;
-            
-            // Habilita campos de mensagem
-            document.getElementById('msg-input').disabled = false;
-            document.getElementById('btn-attach').disabled = false;
-            document.getElementById('record-btn').disabled = false;
-            document.getElementById('btn-send').disabled = false;
-            document.getElementById('msg-input').focus();
-            
-            // Renderiza histórico da sessão
-            const box = document.getElementById('messages');
-            box.innerHTML = '';
-            (chat.messages || []).forEach(m => {
-                MessageHandler.render(m, m.from === AppState.myKey ? 'sent' : 'received');
-            });
+            chat.unread = 0;
+
+            document.getElementById("chat-title-info").textContent = chat.nick || "Contato";
+            const sub = document.getElementById("chat-sub-info");
+            sub.textContent = `Chave: ${chat.key}`;
+            sub.classList.remove("typing");
+
+            document.getElementById("msg-input").disabled = false;
+            document.getElementById("btn-attach").disabled = false;
+            document.getElementById("record-btn").disabled = false;
+            document.getElementById("btn-send").disabled = false;
+
+            const sasBadge = document.getElementById("sas-badge");
+            if (chat.sas) {
+                sasBadge.textContent = chat.sas;
+                sasBadge.classList.remove("hidden");
+            } else {
+                sasBadge.classList.add("hidden");
+            }
+
+            const box = document.getElementById("messages");
+            box.innerHTML = "";
+            if (!chat.messages || chat.messages.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "empty-chat";
+                empty.innerHTML = '<i class="fas fa-lock"></i>Conexão direta ponta-a-ponta pronta. As mensagens trafegam direto entre os dois navegadores.';
+                box.appendChild(empty);
+            } else {
+                chat.messages.forEach(m => {
+                    MessageHandler.render(m, m.from === AppState.myKey ? "sent" : "received");
+                });
+            }
 
             WebRTC.updateStatus(chat.key, AppState.peerConnections[chat.key]?.connectionState);
             WebRTC.call(chat.key);
 
-            if (window.innerWidth <= 768) {
-                const sb = document.getElementById('sidebar');
-                sb.classList.add('collapsed');
-                const overlay = document.getElementById('sidebar-overlay');
-                if (overlay) overlay.classList.remove('active');
+            if (collapseOnMobile && window.innerWidth <= 768) {
+                toggleSidebar(false);
+            }
+            if (window.innerWidth > 768) {
+                document.getElementById("msg-input").focus();
             }
             renderChats();
-        };
+        }
 
-        // Adiciona contato inserindo apenas a Chave
-        const createChatByKey = () => {
-            const keyInput = document.getElementById('contact-key').value.trim();
-            if (!keyInput) {
-                return Toast.show('Erro', 'Insira a chave do contato', 'error');
-            }
-            if (keyInput === AppState.myKey) {
-                return Toast.show('Aviso', 'Essa é a sua própria chave!', 'warning');
+        async function connectFromRawInput(rawValue) {
+            const parsed = Utils.parseInviteInput(rawValue);
+            if (!parsed) {
+                Toast.show("Convite inválido", "Informe um código de 6 dígitos (ex: K7M-9P2), um link ou uma chave gh_...", "error");
+                return false;
             }
 
-            let chat = AppState.chats.find(c => c.key === keyInput);
-            if (!chat) {
-                chat = {
-                    key: keyInput,
-                    nick: 'Carregando...',
-                    messages: []
-                };
-                AppState.chats.push(chat);
+            let targetKey = parsed.key;
+            let targetSecret = parsed.secret || null;
+
+            if (parsed.kind === "code") {
+                if (parsed.code === AppState.myShortCode) {
+                    Toast.show("Aviso", "Esse é o seu próprio código rápido!", "warning");
+                    return false;
+                }
+                Toast.show("Resolvendo código...", `Buscando ${Utils.formatShortCode(parsed.code)}...`, "info");
+                const resolved = await Signaling.resolveShortCode(parsed.code);
+                if (!resolved) {
+                    Toast.show("Código não encontrado", "Verifique se os 6 caracteres estão corretos e se a outra pessoa está com a sessão aberta.", "error");
+                    return false;
+                }
+                const reparsed = Utils.parseInviteInput(resolved);
+                if (!reparsed || reparsed.kind !== "direct") {
+                    Toast.show("Erro", "Destino retornado pelo código é inválido.", "error");
+                    return false;
+                }
+                targetKey = reparsed.key;
+                targetSecret = reparsed.secret || null;
             }
 
-            closeModal('new-chat-modal');
+            if (targetKey === AppState.myKey) {
+                Toast.show("Aviso", "Essa é a sua própria chave de sessão!", "warning");
+                return false;
+            }
+
+            const chat = ensureChatEntry(targetKey, "Conectando...", targetSecret);
+            closeModal("new-chat-modal");
+            selectChat(chat, true);
+            Toast.show("Conectando...", "Negociando canal P2P direto...", "info");
+            return true;
+        }
+
+        async function handleStartSession() {
+            const nickVal = document.getElementById("user-nick").value.trim();
+            const peerVal = document.getElementById("initial-peer-input").value.trim();
+
+            AppState.myNick = nickVal ? nickVal.slice(0, 24) : `Ghost_${Math.floor(100 + Math.random() * 900)}`;
+            AppState.myKey = Utils.generateKey();
+            AppState.mySecret = Utils.generateSecret();
+            AppState.myShortCode = Utils.generateShortCode();
+
+            document.getElementById("display-my-nick").textContent = AppState.myNick;
+            document.getElementById("sidebar-short-code").textContent = Utils.formatShortCode(AppState.myShortCode);
+
+            document.getElementById("auth-screen").style.display = "none";
+            document.getElementById("auth-top-bar").classList.add("hidden");
+            document.getElementById("app-container").style.display = "block";
+
+            // Limpa ?connect= da barra de endereços para não reconectar em F5 acidental
+            if (isHttpOrigin && window.location.search.includes("connect=")) {
+                try { window.history.replaceState(null, "", window.location.pathname); } catch (_) {}
+            }
+
+            toggleSidebar(true);
             renderChats();
-            selectChat(chat);
-            Toast.show('Conectando...', 'Buscando contato na rede P2P...', 'info');
-        };
+            await Signaling.registerSession();
 
-        document.addEventListener('DOMContentLoaded', () => {
+            const targetToConnect = peerVal || AppState.pendingUrlInvite;
+            if (targetToConnect) {
+                await connectFromRawInput(targetToConnect);
+            } else {
+                Toast.show("Sessão Pronta", `Seu código rápido é ${Utils.formatShortCode(AppState.myShortCode)}`, "success");
+            }
+        }
+
+        function sendMessage() {
+            const input = document.getElementById("msg-input");
+            const txt = input.value.trim();
+            if (!txt) return;
+            MessageHandler.sendText(txt);
+            input.value = "";
+        }
+
+        /* ---------- Inicialização de Rede (ICE + TURN opcional + Firebase + Fallback HTTP) ---------- */
+        async function loadIceServers() {
+            if (!isHttpOrigin) return;
             try {
-                firebase.initializeApp(FIREBASE_CONFIG);
-                db = firebase.database();
-                
-                db.ref('.info/connected').on('value', snap => {
-                    const p = document.getElementById('connection-panel');
-                    if (snap.val() === true) {
-                        firebaseInitialized = true;
-                        document.getElementById('loading-overlay').classList.add('hidden');
-                        p.className = 'connection-panel success';
-                        p.innerHTML = '<div class="status-dot"></div><i class="fas fa-check"></i> Rede P2P Pronta';
-                        if (AppState.myKey) {
-                            FirebaseSignaling.registerUser(AppState.myKey);
-                        }
-                    }
-                }, (error) => {
-                    console.error("Firebase connection error:", error);
-                    const p = document.getElementById('connection-panel');
-                    p.className = 'connection-panel error';
-                    p.innerHTML = '<div class="status-dot"></div><i class="fas fa-times"></i> Erro de Rede';
-                    document.getElementById('loading-overlay').classList.add('hidden');
-                });
-            } catch(e) {
-                console.error("Erro na inicialização:", e);
+                const res = await fetch("/api/ghostchat/ice", { cache: "no-store" });
+                if (!res.ok) return;
+                const json = await res.json();
+                if (Array.isArray(json?.iceServers) && json.iceServers.length > 0) {
+                    AppState.webrtcConfig = { iceServers: json.iceServers };
+                    AppState.hasTurn = Boolean(json.hasTurn);
+                }
+                apiRelayAvailable = true;
+            } catch (_) {
+                // Modo estático/standalone (ex: Docx): segue com STUN embutido
             }
+        }
+
+        function initSignalingNetwork() {
+            let settled = false;
+            const markReady = (modeText, kind = "success") => {
+                settled = true;
+                document.getElementById("loading-overlay").classList.add("hidden");
+                setNetworkUi(kind, modeText);
+            };
+
+            // Timeout de segurança: se o Firebase for bloqueado por firewall corporativo, cai para o Relay HTTP
+            const fbWatchdog = setTimeout(() => {
+                if (!settled) {
+                    if (apiRelayAvailable) {
+                        markReady(AppState.hasTurn ? "Relay HTTP + TURN" : "Relay HTTP Ativo", "success");
+                        Signaling.syncPollingState();
+                    } else {
+                        markReady("Modo Local / Aguardando Rede", "warning");
+                    }
+                }
+            }, 4200);
+
+            try {
+                if (typeof firebase !== "undefined" && firebase.initializeApp) {
+                    if (!firebase.apps?.length) {
+                        firebase.initializeApp(FIREBASE_CONFIG);
+                    }
+                    db = firebase.database();
+                    db.ref(".info/connected").on("value", (snap) => {
+                        if (snap.val() === true) {
+                            fbConnected = true;
+                            clearTimeout(fbWatchdog);
+                            markReady(AppState.hasTurn ? "P2P + TURN Pronto" : "Rede P2P Pronta", "success");
+                            Signaling.syncPollingState();
+                            if (AppState.myKey) {
+                                Signaling.registerSession();
+                            }
+                        } else {
+                            fbConnected = false;
+                            Signaling.syncPollingState();
+                            if (apiRelayAvailable) {
+                                setNetworkUi("success", "Relay HTTP Ativo");
+                            }
+                        }
+                    }, () => {
+                        fbConnected = false;
+                        Signaling.syncPollingState();
+                        if (apiRelayAvailable) {
+                            markReady("Relay HTTP Ativo", "success");
+                        } else {
+                            markReady("Erro de Sinalização", "error");
+                        }
+                    });
+                } else {
+                    clearTimeout(fbWatchdog);
+                    if (apiRelayAvailable) {
+                        markReady("Relay HTTP Ativo", "success");
+                    } else {
+                        markReady("Sem servidor de sinalização", "error");
+                    }
+                }
+            } catch (e) {
+                console.error("Erro na inicialização da rede:", e);
+                clearTimeout(fbWatchdog);
+                markReady(apiRelayAvailable ? "Relay HTTP Ativo" : "Erro de Rede", apiRelayAvailable ? "success" : "error");
+            }
+        }
+
+        /* ---------- Eventos de DOM ---------- */
+        document.addEventListener("DOMContentLoaded", async () => {
+            // Detecta convite automático via ?connect=...
+            const params = new URLSearchParams(window.location.search);
+            const connectParam = params.get("connect");
+            if (connectParam && Utils.parseInviteInput(connectParam)) {
+                AppState.pendingUrlInvite = connectParam;
+                document.getElementById("initial-peer-input").value = connectParam;
+                const hint = document.getElementById("auth-hint-box");
+                hint.classList.add("invite-ready");
+                hint.innerHTML = '<i class="fas fa-link" style="margin-right:6px;"></i><strong>Convite P2P detectado!</strong> Digite seu apelido abaixo e clique em Iniciar para conectar automaticamente.';
+            }
+
+            document.getElementById("btn-start-session").onclick = handleStartSession;
+            document.getElementById("user-nick").onkeydown = (e) => { if (e.key === "Enter") handleStartSession(); };
+            document.getElementById("initial-peer-input").onkeydown = (e) => { if (e.key === "Enter") handleStartSession(); };
+
+            document.getElementById("btn-toggle-sidebar").onclick = () => toggleSidebar();
+            document.getElementById("btn-close-sidebar").onclick = () => toggleSidebar(false);
+            document.getElementById("sidebar-overlay").onclick = () => toggleSidebar(false);
+
+            document.getElementById("btn-open-new-chat").onclick = openNewChatModal;
+            document.getElementById("btn-open-my-key").onclick = openMyKeyModal;
+            document.getElementById("btn-show-qr").onclick = openMyKeyModal;
+
+            document.getElementById("box-copy-shortcode").onclick = () =>
+                Utils.copyToClipboard(Utils.formatShortCode(AppState.myShortCode), "Código rápido copiado!");
+            document.getElementById("btn-copy-link").onclick = () =>
+                Utils.copyToClipboard(Utils.myInviteUrl(), "Link de convite copiado!");
+            document.getElementById("btn-modal-copy-link").onclick = () =>
+                Utils.copyToClipboard(Utils.myInviteUrl(), "Link de convite copiado!");
+            document.getElementById("btn-modal-copy-key").onclick = () =>
+                Utils.copyToClipboard(Utils.myInviteToken(), "Chave criptografada copiada!");
+
+            document.querySelectorAll("[data-close-modal]").forEach(btn => {
+                btn.onclick = () => closeModal(btn.dataset.closeModal);
+            });
+
+            document.getElementById("btn-start-qr-scan").onclick = () => QrScanner.start();
+            document.getElementById("btn-stop-qr-scan").onclick = () => QrScanner.stop();
+            document.getElementById("btn-confirm-connect").onclick = () => {
+                connectFromRawInput(document.getElementById("contact-key").value);
+            };
+            document.getElementById("contact-key").onkeydown = (e) => {
+                if (e.key === "Enter") connectFromRawInput(e.target.value);
+            };
+
+            document.getElementById("btn-send").onclick = sendMessage;
+            const msgInput = document.getElementById("msg-input");
+            msgInput.onkeydown = (e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                }
+            };
+            msgInput.oninput = () => MessageHandler.notifyTyping();
+
+            document.getElementById("btn-attach").onclick = () => document.getElementById("hidden-file").click();
+            document.getElementById("hidden-file").onchange = (e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                    const cat = file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "file";
+                    FileTransfer.sendBlob(file, file.name, cat);
+                }
+                e.target.value = "";
+            };
+
+            document.getElementById("record-btn").onclick = () => AudioManager.start();
+            document.getElementById("btn-cancel-rec").onclick = () => AudioManager.finish(true);
+            document.getElementById("btn-send-rec").onclick = () => AudioManager.finish(false);
+
+            document.getElementById("btn-reconnect-peer").onclick = () => {
+                if (!AppState.activeChat) return;
+                Toast.show("Reconectando", "Renegociando conexão P2P...", "info");
+                WebRTC.call(AppState.activeChat.key, true);
+            };
+
+            document.getElementById("btn-burn-chat").onclick = () => {
+                if (!AppState.activeChat) return;
+                if (window.confirm("Destruir todas as mensagens desta conversa nos dois aparelhos?")) {
+                    MessageHandler.clearChatHistory(AppState.activeChat.key, true, "Conversa destruída nos dois lados.");
+                }
+            };
+
+            window.addEventListener("beforeunload", () => {
+                QrScanner.stop();
+                AudioManager.cleanupStream();
+                if (AppState.myKey && isHttpOrigin && apiRelayAvailable && navigator.sendBeacon) {
+                    try {
+                        navigator.sendBeacon(
+                            "/api/ghostchat/signal",
+                            new Blob([JSON.stringify({ action: "cleanup", key: AppState.myKey })], { type: "application/json" })
+                        );
+                    } catch (_) {}
+                }
+            });
+
+            await loadIceServers();
+            initSignalingNetwork();
         });
+    })();
     </script>
 </body>
 </html>

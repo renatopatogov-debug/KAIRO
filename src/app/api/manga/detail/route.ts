@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { mangaDetail } from "@/lib/mangadex";
 import { findKakaSlug, kakaChapters } from "@/lib/kakamanga";
 import { enrichManga } from "@/lib/anilist";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) {
     return NextResponse.json(
       { error: "Parâmetro 'id' (UUID do mangá) inválido" },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -86,11 +86,16 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers:
+        data.chapters.length > 0
+          ? edgeCacheHeaders(300, 1800, "id|lang|source")
+          : NO_STORE_HEADERS,
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Erro inesperado" },
-      { status: 502 },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
 }

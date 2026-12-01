@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 import { fetchSkipTimes, SKIP_TTL_MS } from "@/lib/aniskip";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   const ep = parseInt(searchParams.get("ep") ?? "", 10);
   const length = parseFloat(searchParams.get("length") ?? "");
   if (!malId || !ep) {
-    return NextResponse.json({ skip: null });
+    return NextResponse.json({ skip: null }, { headers: NO_STORE_HEADERS });
   }
   try {
     const skip = await cached(
@@ -25,8 +25,11 @@ export async function GET(req: Request) {
       SKIP_TTL_MS,
       () => fetchSkipTimes(malId, ep, Number.isFinite(length) ? length : undefined),
     );
-    return NextResponse.json({ skip });
+    return NextResponse.json(
+      { skip },
+      { headers: edgeCacheHeaders(86400, 604800, "malId|ep|length", 3600) },
+    );
   } catch {
-    return NextResponse.json({ skip: null });
+    return NextResponse.json({ skip: null }, { headers: NO_STORE_HEADERS });
   }
 }

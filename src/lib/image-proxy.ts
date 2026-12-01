@@ -1,6 +1,30 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Bloqueia hotlink externo (sites de terceiros embutindo nossos proxies /api/img,
+ * /api/hls, /api/manga/*), preservando requests same-origin mesmo com
+ * referrerPolicy="no-referrer" (onde Sec-Fetch-Site continua "same-origin").
+ */
+export function isCrossSiteHotlink(req: NextRequest): boolean {
+  const secSite = (req.headers.get("sec-fetch-site") ?? "").toLowerCase();
+  if (secSite === "cross-site") return true;
+
+  const referer = req.headers.get("referer");
+  if (referer) {
+    try {
+      const refHost = new URL(referer).hostname.toLowerCase();
+      const ownHost = req.nextUrl.hostname.toLowerCase();
+      if (refHost && ownHost && refHost !== ownHost) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function isHttpUrl(raw: string): boolean {
   try {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 import { enrichAnime } from "@/lib/anilist";
 import {
   fetchAniZipMapping,
@@ -14,8 +14,6 @@ export const dynamic = "force-dynamic";
  * GET /api/anilist/enrich?name=...&nameEn=...
  * Enriquecimento de um anime: dados do AniList (nota, gêneros, banner HD,
  * trailer, idMal) + título pt-BR e episódios localizados do ani.zip.
- * Falhas de enrich devolvem { media: null, anizip: null } com 200 —
- * a página de detalhe funciona sem enriquecimento.
  */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -24,7 +22,7 @@ export async function GET(req: Request) {
   if (!name && !nameEn) {
     return NextResponse.json(
       { error: "Informe name ou nameEn" },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -40,7 +38,11 @@ export async function GET(req: Request) {
       }
       return { media, anizip, titlePtBr };
     });
-    return NextResponse.json(result);
+    return NextResponse.json(result, {
+      headers: result.media
+        ? edgeCacheHeaders(3600, 43200, "name|nameEn", 300)
+        : NO_STORE_HEADERS,
+    });
   } catch (e) {
     return NextResponse.json(
       {
@@ -49,7 +51,7 @@ export async function GET(req: Request) {
         titlePtBr: null,
         error: e instanceof Error ? e.message : "Erro enrich",
       },
-      { status: 200 },
+      { status: 200, headers: NO_STORE_HEADERS },
     );
   }
 }

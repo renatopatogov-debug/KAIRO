@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchSearchAnimes } from "@/lib/otakulogia";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +12,10 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(50, Math.max(1, Number(sp.get("limit") ?? 20) || 20));
 
   if (!q) {
-    return NextResponse.json({ error: "Parâmetro 'q' é obrigatório" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Parâmetro 'q' é obrigatório" },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
   }
 
   try {
@@ -21,11 +24,13 @@ export async function GET(req: NextRequest) {
       10 * 60 * 1000,
       () => fetchSearchAnimes(q, offset, limit),
     );
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers: edgeCacheHeaders(300, 1800, "q|offset|limit"),
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Erro inesperado" },
-      { status: 502 },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
 }

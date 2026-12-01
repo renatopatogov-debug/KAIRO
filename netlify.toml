@@ -19,17 +19,125 @@
 [functions]
   node_bundler = "esbuild"
 
-# APIs dinâmicas (JSON / streams): nunca prender no CDN do Netlify.
-# Escopado por rota para NÃO sobrescrever os headers dinâmicos de cache das capas e páginas de mangá.
+# Headers globais de segurança HTTP
 [[headers]]
-  for = "/api/anilist/*"
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"
+    Permissions-Policy = "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
+
+# Rotas GET idempotentes de catálogo/enriquecimento: Netlify-Vary isola a chave de query,
+# enquanto cada Function define seu TTL (stale-while-revalidate em 200 e no-store em erros).
+[[headers]]
+  for = "/api/anilist/trending"
+  [headers.values]
+    Netlify-Vary = "query=limit"
+
+[[headers]]
+  for = "/api/anilist/enrich"
+  [headers.values]
+    Netlify-Vary = "query=name|nameEn"
+
+[[headers]]
+  for = "/api/anilist/recs"
+  [headers.values]
+    Netlify-Vary = "query=name|nameEn"
+
+[[headers]]
+  for = "/api/anime/latest"
+  [headers.values]
+    Netlify-Vary = "query=offset|limit|audioType"
+
+[[headers]]
+  for = "/api/anime/category"
+  [headers.values]
+    Netlify-Vary = "query=categoryId|offset|limit|audioType"
+
+[[headers]]
+  for = "/api/anime/detail"
+  [headers.values]
+    Netlify-Vary = "query=cid|tid"
+
+[[headers]]
+  for = "/api/anime/search"
+  [headers.values]
+    Netlify-Vary = "query=q|offset|limit"
+
+[[headers]]
+  for = "/api/manga/popular"
+  [headers.values]
+    Netlify-Vary = "query=offset|limit|status|demographic|sort"
+
+[[headers]]
+  for = "/api/manga/search"
+  [headers.values]
+    Netlify-Vary = "query=q|offset|limit|status|demographic|sort"
+
+[[headers]]
+  for = "/api/manga/detail"
+  [headers.values]
+    Netlify-Vary = "query=id|lang|source"
+
+[[headers]]
+  for = "/api/manga/chapters"
+  [headers.values]
+    Netlify-Vary = "query=id|lang"
+
+[[headers]]
+  for = "/api/manga/recommendations"
+  [headers.values]
+    Netlify-Vary = "query=id"
+
+[[headers]]
+  for = "/api/skip-times"
+  [headers.values]
+    Netlify-Vary = "query=malId|ep|length"
+
+[[headers]]
+  for = "/api/arcade/acervo"
+  [headers.values]
+    Netlify-Vary = "query=refresh"
+
+# Rotas POST, streams assinados temporários e sinalização P2P: nunca cachear no CDN
+[[headers]]
+  for = "/api/anilist/batch"
   [headers.values]
     Cache-Control = "private, no-cache, no-store, must-revalidate"
     Netlify-CDN-Cache-Control = "no-store"
     CDN-Cache-Control = "no-store"
 
 [[headers]]
-  for = "/api/anime/*"
+  for = "/api/anime/fallback-*"
+  [headers.values]
+    Cache-Control = "private, no-cache, no-store, must-revalidate"
+    Netlify-CDN-Cache-Control = "no-store"
+    CDN-Cache-Control = "no-store"
+
+[[headers]]
+  for = "/api/anime/sfhd-*"
+  [headers.values]
+    Cache-Control = "private, no-cache, no-store, must-revalidate"
+    Netlify-CDN-Cache-Control = "no-store"
+    CDN-Cache-Control = "no-store"
+
+[[headers]]
+  for = "/api/anime/tomato-*"
+  [headers.values]
+    Cache-Control = "private, no-cache, no-store, must-revalidate"
+    Netlify-CDN-Cache-Control = "no-store"
+    CDN-Cache-Control = "no-store"
+
+[[headers]]
+  for = "/api/ghostchat/*"
+  [headers.values]
+    Cache-Control = "private, no-cache, no-store, must-revalidate"
+    Netlify-CDN-Cache-Control = "no-store"
+    CDN-Cache-Control = "no-store"
+
+[[headers]]
+  for = "/api/p2p/*"
   [headers.values]
     Cache-Control = "private, no-cache, no-store, must-revalidate"
     Netlify-CDN-Cache-Control = "no-store"
@@ -52,49 +160,7 @@
     Netlify-Vary = "query=u"
 
 [[headers]]
-  for = "/api/skip-times"
-  [headers.values]
-    Cache-Control = "private, no-cache, no-store, must-revalidate"
-    Netlify-CDN-Cache-Control = "no-store"
-    CDN-Cache-Control = "no-store"
-
-[[headers]]
-  for = "/api/manga/chapters"
-  [headers.values]
-    Cache-Control = "private, no-cache, no-store, must-revalidate"
-    Netlify-CDN-Cache-Control = "no-store"
-    CDN-Cache-Control = "no-store"
-
-[[headers]]
-  for = "/api/manga/detail"
-  [headers.values]
-    Cache-Control = "private, no-cache, no-store, must-revalidate"
-    Netlify-CDN-Cache-Control = "no-store"
-    CDN-Cache-Control = "no-store"
-
-[[headers]]
   for = "/api/manga/pages"
-  [headers.values]
-    Cache-Control = "private, no-cache, no-store, must-revalidate"
-    Netlify-CDN-Cache-Control = "no-store"
-    CDN-Cache-Control = "no-store"
-
-[[headers]]
-  for = "/api/manga/popular"
-  [headers.values]
-    Cache-Control = "private, no-cache, no-store, must-revalidate"
-    Netlify-CDN-Cache-Control = "no-store"
-    CDN-Cache-Control = "no-store"
-
-[[headers]]
-  for = "/api/manga/recommendations"
-  [headers.values]
-    Cache-Control = "private, no-cache, no-store, must-revalidate"
-    Netlify-CDN-Cache-Control = "no-store"
-    CDN-Cache-Control = "no-store"
-
-[[headers]]
-  for = "/api/manga/search"
   [headers.values]
     Cache-Control = "private, no-cache, no-store, must-revalidate"
     Netlify-CDN-Cache-Control = "no-store"

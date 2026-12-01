@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAnimesByCategory } from "@/lib/otakulogia";
-import { cached } from "@/lib/cache";
+import { cached, edgeCacheHeaders, NO_STORE_HEADERS } from "@/lib/cache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   if (!categoryId) {
     return NextResponse.json(
       { error: "Parâmetro 'categoryId' é obrigatório" },
-      { status: 400 },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -25,11 +25,13 @@ export async function GET(req: NextRequest) {
       10 * 60 * 1000,
       () => fetchAnimesByCategory(categoryId, offset, limit, audioType),
     );
-    return NextResponse.json(data);
+    return NextResponse.json(data, {
+      headers: edgeCacheHeaders(300, 1800, "categoryId|offset|limit|audioType"),
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Erro inesperado" },
-      { status: 502 },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
 }

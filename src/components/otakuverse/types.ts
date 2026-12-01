@@ -4,7 +4,7 @@ export type StackItem =
   | { t: "home" }
   | { t: "animes" }
   | { t: "mangas" }
-  | { t: "favorites" }
+  | { t: "favorites"; sync?: string }
   | { t: "downloads" }
   | { t: "arcade" }
   | { t: "search"; q: string }

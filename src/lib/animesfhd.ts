@@ -50,7 +50,7 @@ function parseSfhdJson<T>(text: string): T {
   ) as T;
 }
 
-async function sfhdJson<T>(path: string, timeoutMs = 15_000): Promise<T> {
+async function sfhdJson<T>(path: string, timeoutMs = 7_000): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: {
       "User-Agent": UA,
@@ -464,7 +464,7 @@ export async function sfhdSubtitleVtt(episodeId: string): Promise<string | null>
       const res = await fetch(subUrl, {
         headers: { "User-Agent": UA, Referer: `${BASE}/` },
         cache: "no-store",
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(7_500),
       });
       if (!res.ok) return null;
       const text = await res.text();

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { BookOpen, History, Play, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useWatchHistory, watchPercent, type WatchEntry } from "@/lib/local-store";
+import { ConfirmDialog } from "./confirm-dialog";
 import { Poster } from "./cards";
 import type { Nav } from "./types";
 
@@ -164,7 +165,9 @@ function ContinueCard({
               ? "Continuar leitura"
               : "Continuar episódio"}
           {pct != null && entry.duration > 0
-            ? ` · ${formatTime(entry.position)} / ${formatTime(entry.duration)}`
+            ? isManga
+              ? ` · Pág. ${Math.max(1, Math.round(entry.position))} / ${Math.round(entry.duration)}`
+              : ` · ${formatTime(entry.position)} / ${formatTime(entry.duration)}`
             : ""}
         </p>
       </button>
@@ -184,6 +187,7 @@ function ContinueCard({
 
 export function ContinueWatching({ nav }: { nav: Nav }) {
   const { entries, clear } = useWatchHistory();
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   if (entries.length === 0) return null;
 
@@ -197,10 +201,7 @@ export function ContinueWatching({ nav }: { nav: Nav }) {
           Continuar assistindo
         </h2>
         <button
-          onClick={() => {
-            if (window.confirm("Limpar todo o histórico de continuidade?"))
-              clear();
-          }}
+          onClick={() => setConfirmClearOpen(true)}
           className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-rose-300"
           aria-label="Limpar histórico"
         >
@@ -212,6 +213,14 @@ export function ContinueWatching({ nav }: { nav: Nav }) {
           <ContinueCard key={e.key} entry={e} nav={nav} />
         ))}
       </div>
+      <ConfirmDialog
+        open={confirmClearOpen}
+        onOpenChange={setConfirmClearOpen}
+        title="Limpar todo o histórico?"
+        description="Todos os episódios e capítulos salvos na faixa 'Continuar assistindo' serão removidos."
+        confirmLabel="Limpar tudo"
+        onConfirm={() => clear()}
+      />
     </section>
   );
 }

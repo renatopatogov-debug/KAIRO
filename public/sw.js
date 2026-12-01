@@ -14,13 +14,13 @@
 // Os caches otv-downloads-v1 e otv-api-v1 sobrevivem a updates do SW
 // (só o cache de estáticos é limpo por versão).
 
-const CACHE = "otv-v8";
+const CACHE = "otv-v9";
 const DL_CACHE = "otv-downloads-v5";
 const API_CACHE = "otv-api-v5";
-const ARCADE_CACHE = "otv-arcade-v1";
+const ARCADE_CACHE = "otv-arcade-v2";
 const API_CACHE_LIMIT = 80;
 
-const API_JSON = /^\/api\/(manga|anime|anilist)\/(?!cover\/|page\/)/;
+const API_JSON = /^\/api\/(manga|anime|anilist|arcade)\/(?!cover\/|page\/)/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

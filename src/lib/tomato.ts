@@ -131,7 +131,7 @@ async function tomatoRequest<T>(
         headers: getHeaders(TOMATO_TOKEN, isPost),
         body: isPost && options.body ? JSON.stringify(options.body) : undefined,
         cache: "no-store",
-        signal: AbortSignal.timeout(9_000),
+        signal: AbortSignal.timeout(4_500),
       });
 
       if (!res.ok) {

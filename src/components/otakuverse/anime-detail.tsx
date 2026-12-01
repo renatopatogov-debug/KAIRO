@@ -37,7 +37,9 @@ import type { AnimeCatalogDetail, EpisodeInfo } from "@/lib/otakulogia";
 import type { TomatoMatchItem } from "@/lib/tomato";
 import {
   type AudioPref,
+  getSeriesPlayerPref,
   isWatched,
+  setSeriesPlayerPref,
   usePreferredAudio,
   useWatchHistory,
   watchPercent,
@@ -124,18 +126,44 @@ function AnimeDetailContent({
     };
   }, [seasons, seasonIdx, audioPref]);
 
+  const seriesPrefKey = `ol:${anime.upstreamCid}`;
   const [epSelection, setEpSelection] = useState<
     | { kind: "picked"; ep: EpisodeInfo; startAt: number }
     | { kind: "cleared" }
     | null
   >(null);
   const [playerControl, setPlayerControl] = useState<{
-    epId: string;
     mode: PlayerMode;
     quality: VideoQuality;
-  }>({ epId: "", mode: "primary", quality: "HD" });
+  }>(() => {
+    const saved = getSeriesPlayerPref(seriesPrefKey);
+    return {
+      mode: saved?.mode ?? "primary",
+      quality: saved?.quality ?? "HD",
+    };
+  });
   const [trailerOpen, setTrailerOpen] = useState(false);
   const playerRef = useRef<HTMLDivElement>(null);
+
+  const handleQualityChange = useCallback(
+    (q: VideoQuality, persist = false) => {
+      setPlayerControl({ mode: "primary", quality: q });
+      if (persist) {
+        setSeriesPlayerPref(seriesPrefKey, { mode: "primary", quality: q });
+      }
+    },
+    [seriesPrefKey],
+  );
+
+  const handleModeChange = useCallback(
+    (m: PlayerMode, persist = false) => {
+      setPlayerControl((prev) => ({ ...prev, mode: m }));
+      if (persist) {
+        setSeriesPlayerPref(seriesPrefKey, { mode: m });
+      }
+    },
+    [seriesPrefKey],
+  );
 
   /* ----- Biblioteca local (progresso + favoritos + áudio preferido) ----- */
   const { entries: historyEntries } = useWatchHistory();
@@ -197,15 +225,6 @@ function AnimeDetailContent({
     };
   }, [epSelection, epId, episodes, detail.episodes, olEntryFor]);
 
-  const activeQuality: VideoQuality =
-    playing && playerControl.epId === playing.ep.id
-      ? playerControl.quality
-      : "HD";
-  const activeMode: PlayerMode =
-    playing && playerControl.epId === playing.ep.id
-      ? playerControl.mode
-      : "primary";
-
   /* ----- Pontes alternativas (animesfhd + Tomato) ----- */
   const matchTitle = anime.nameEn || anime.name;
   const sfhdMatch = useAsync<{ matches: SfhdMatchItem[] }>(
@@ -237,6 +256,30 @@ function AnimeDetailContent({
   );
   const tomatoPick = tomatoMatch.data?.matches?.[0] ?? null;
 
+  const activeQuality: VideoQuality = playerControl.quality;
+  const activeMode: PlayerMode =
+    playerControl.mode === "tomato" && !tomatoPick && !tomatoMatch.loading
+      ? "primary"
+      : playerControl.mode === "sfhd" && !sfhdPick && !sfhdMatch.loading
+        ? "primary"
+        : playerControl.mode;
+
+  const playingIndex = playing
+    ? episodes.findIndex((e) => e.id === playing.ep.id)
+    : -1;
+  const nextEp =
+    playingIndex >= 0 && playingIndex + 1 < episodes.length
+      ? episodes[playingIndex + 1]
+      : null;
+  const nextEpNum = nextEp
+    ? epNumFromTitle(nextEp.title) ?? nextEp.episodeNumber ?? null
+    : null;
+  const nextEpLabel = nextEp
+    ? nextEpNum != null
+      ? `EP ${nextEpNum}`
+      : nextEp.title ?? "Próximo"
+    : null;
+
   const scrollToPlayer = () => {
     requestAnimationFrame(() =>
       playerRef.current?.scrollIntoView({
@@ -244,6 +287,23 @@ function AnimeDetailContent({
         block: "start",
       }),
     );
+  };
+
+  const selectEpisode = (ep: EpisodeInfo, customStartAt?: number) => {
+    const saved = olEntryFor(ep.id);
+    const resumeAt =
+      customStartAt !== undefined
+        ? customStartAt
+        : saved && !isWatched(saved)
+          ? saved.position
+          : 0;
+    setEpSelection({ kind: "picked", ep, startAt: resumeAt });
+    nav.replaceCurrent({
+      t: "anime-detail",
+      cid: anime.upstreamCid,
+      epId: ep.id,
+    });
+    scrollToPlayer();
   };
 
   return (
@@ -386,18 +446,7 @@ function AnimeDetailContent({
                       const resumeAt = isWatched(lastWatched)
                         ? 0
                         : lastWatched.position;
-                      setEpSelection({ kind: "picked", ep, startAt: resumeAt });
-                      setPlayerControl({
-                        epId: ep.id,
-                        mode: "primary",
-                        quality: "HD",
-                      });
-                      nav.replaceCurrent({
-                        t: "anime-detail",
-                        cid: anime.upstreamCid,
-                        epId: ep.id,
-                      });
-                      scrollToPlayer();
+                      selectEpisode(ep, resumeAt);
                     }
                   }}
                 />
@@ -432,20 +481,10 @@ function AnimeDetailContent({
             audioPref={effectiveAudioPref}
             sfhdPick={sfhdPick}
             tomatoPick={tomatoPick}
-            onQualityChange={(q) =>
-              setPlayerControl({
-                epId: playing.ep.id,
-                mode: "primary",
-                quality: q,
-              })
-            }
-            onModeChange={(m) =>
-              setPlayerControl({
-                epId: playing.ep.id,
-                mode: m,
-                quality: activeQuality,
-              })
-            }
+            nextLabel={nextEpLabel}
+            onNextEpisode={nextEp ? () => selectEpisode(nextEp) : undefined}
+            onQualityChange={handleQualityChange}
+            onModeChange={handleModeChange}
           />
         ) : null}
       </div>
@@ -479,18 +518,7 @@ function AnimeDetailContent({
         anizip={anizip}
         entryFor={olEntryFor}
         showCompactAudioPref={seasons.length <= 1}
-        onSelectEpisode={(ep) => {
-          const saved = olEntryFor(ep.id);
-          const resumeAt = saved && !isWatched(saved) ? saved.position : 0;
-          setEpSelection({ kind: "picked", ep, startAt: resumeAt });
-          setPlayerControl({ epId: ep.id, mode: "primary", quality: "HD" });
-          nav.replaceCurrent({
-            t: "anime-detail",
-            cid: anime.upstreamCid,
-            epId: ep.id,
-          });
-          scrollToPlayer();
-        }}
+        onSelectEpisode={(ep) => selectEpisode(ep)}
       />
 
       {/* Fonte HLS alternativa (animesfhd) casada pelo MAL id — leg/dub */}
@@ -605,15 +633,12 @@ function AnimeDetailContent({
                 onClick={() => {
                   const targetEp = playing?.ep ?? episodes[0];
                   if (!targetEp) return;
+                  handleModeChange("tomato", true);
                   if (!playing || playing.ep.id !== targetEp.id) {
-                    setEpSelection({ kind: "picked", ep: targetEp, startAt: 0 });
+                    selectEpisode(targetEp, 0);
+                  } else {
+                    scrollToPlayer();
                   }
-                  setPlayerControl({
-                    epId: targetEp.id,
-                    mode: "tomato",
-                    quality: activeQuality,
-                  });
-                  scrollToPlayer();
                 }}
                 className="rounded-lg border border-rose-500/50 bg-rose-950/40 px-4 py-2 text-sm font-semibold text-rose-300 transition-colors hover:bg-rose-950/70"
               >
