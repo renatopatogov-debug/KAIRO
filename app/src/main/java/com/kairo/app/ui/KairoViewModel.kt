@@ -177,6 +177,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 if (redirected != _activeTab.value) {
                     _activeTab.value = redirected
                 }
+                // Auto-hydrate catalogs when coming back online if they were empty during offline launch
+                if (!isOffline) {
+                    if (_animeCatalog.value.isEmpty() && !_animeLoading.value) loadAnimeCatalog(resetCategory = false)
+                    if (_animeCategories.value.isEmpty()) loadAnimeCategories()
+                    if (_mangaCatalog.value.isEmpty() && !_mangaLoading.value) loadMangaCatalog()
+                    if (_ytFeed.value.isEmpty() && !_ytLoading.value &&
+                        (googleAuth.state.value.isConnected || store.library.value.followedChannels.isNotEmpty())
+                    ) {
+                        if (googleAuth.state.value.isConnected) syncGoogleAccount() else refreshYouTubeFeeds()
+                    }
+                }
             }
         }
         loadInitialCatalogs()
@@ -226,7 +237,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun onGoogleLoginSuccess(cookieHeader: String) {
         _googleLoginOpen.value = false
         googleAuth.saveSession(cookieHeader) {
-            syncGoogleAccount()
+            viewModelScope.launch { syncGoogleAccount() }
         }
     }
 

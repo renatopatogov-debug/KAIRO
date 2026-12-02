@@ -424,7 +424,10 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                 }
             }
         }
-        return YouTubeSearchResult(videos, channels)
+        return YouTubeSearchResult(
+            videos = videos.distinctBy { it.videoId },
+            channels = channels.distinctBy { it.channelId },
+        )
     }
 
     private suspend fun searchInvidious(query: String, customEndpoint: String): YouTubeSearchResult {
@@ -465,7 +468,10 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                 )
             }
         }
-        return YouTubeSearchResult(videos, channels)
+        return YouTubeSearchResult(
+            videos = videos.distinctBy { it.videoId },
+            channels = channels.distinctBy { it.channelId },
+        )
     }
 
     /* ==================== Channel Feeds (Zero-Algorithm RSS) ==================== */

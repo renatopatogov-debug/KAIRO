@@ -111,10 +111,13 @@ fun GoogleLoginOverlay(
                             u.startsWith("https://m.youtube.com")
                         if (!onYt) return
                         cm.flush()
-                        val ytmCookie = cm.getCookie("https://music.youtube.com").orEmpty()
-                        val ytCookie = cm.getCookie("https://www.youtube.com").orEmpty()
-                        val best = if (SapisidAuth.hasValidGoogleSession(ytmCookie)) ytmCookie else ytCookie
-                        if (SapisidAuth.hasValidGoogleSession(best)) {
+                        val candidates = listOf(
+                            cm.getCookie("https://music.youtube.com").orEmpty(),
+                            cm.getCookie("https://www.youtube.com").orEmpty(),
+                            cm.getCookie("https://youtube.com").orEmpty(),
+                        )
+                        val best = candidates.firstOrNull { SapisidAuth.hasValidGoogleSession(it) }
+                        if (best != null) {
                             completed.value = true
                             onLoginSuccess(best)
                         }
@@ -137,6 +140,10 @@ fun GoogleLoginOverlay(
 
                     loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F")
                 }
+            },
+            onRelease = { webView ->
+                webView.stopLoading()
+                webView.destroy()
             },
         )
     }

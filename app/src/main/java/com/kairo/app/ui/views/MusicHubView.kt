@@ -29,13 +29,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -65,6 +65,7 @@ import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.ui.components.EmptyBox
+import com.kairo.app.ui.components.KairoMiniPlayer
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
@@ -566,6 +567,9 @@ fun MusicPlaylistDetailOverlay(
     onDeleteOfflineTrack: (String) -> Unit,
     onDownloadAllOffline: (List<MusicTrack>) -> Unit,
     onDeleteLocalPlaylist: ((String) -> Unit)?,
+    onOpenMusicPlayer: () -> Unit,
+    onToggleMiniPlay: () -> Unit,
+    onNextMiniTrack: () -> Unit,
     onClose: () -> Unit,
 ) {
     var filterQuery by rememberSaveable(collection.id) { mutableStateOf("") }
@@ -581,13 +585,14 @@ fun MusicPlaylistDetailOverlay(
 
     val allDownloaded = collection.tracks.isNotEmpty() && collection.tracks.all { downloadedIds.contains(it.id) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(KairoColors.Bg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Sticky Top Nav
         Row(
             modifier = Modifier
@@ -771,6 +776,19 @@ fun MusicPlaylistDetailOverlay(
                     )
                 }
             }
+        }
+        }
+
+        if (audioState.hasTrack) {
+            KairoMiniPlayer(
+                audio = audioState,
+                onOpenMusic = onOpenMusicPlayer,
+                onTogglePlay = onToggleMiniPlay,
+                onNext = onNextMiniTrack,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp),
+            )
         }
     }
 }
@@ -1168,7 +1186,7 @@ private fun MusicRichTrackRow(
         )
         if (onAddToPlaylist != null) {
             Icon(
-                imageVector = Icons.Outlined.PlaylistAdd,
+                imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
                 contentDescription = "Adicionar à playlist",
                 tint = KairoColors.Muted,
                 modifier = Modifier

@@ -315,6 +315,9 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                 onDeleteLocalPlaylist = if (col.localPlaylistId != null) {
                     { id -> viewModel.store.deletePlaylist(id) }
                 } else null,
+                onOpenMusicPlayer = { viewModel.openMusicPlayer() },
+                onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
+                onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
                 onClose = { viewModel.closeMusicCollection() },
             )
         }
