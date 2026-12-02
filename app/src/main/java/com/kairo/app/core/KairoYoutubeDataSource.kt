@@ -102,7 +102,12 @@ object YoutubeChunkRangePlanner {
 class KairoYoutubeDataSource(
     private val okHttpClient: OkHttpClient,
     private val defaultHeaders: Map<String, String> = emptyMap(),
+    private val initialTransferListener: TransferListener? = null,
 ) : BaseDataSource(true) {
+
+    init {
+        initialTransferListener?.let { addTransferListener(it) }
+    }
 
     class Factory(
         private val okHttpClient: OkHttpClient,
@@ -116,25 +121,16 @@ class KairoYoutubeDataSource(
         }
 
         override fun createDataSource(): DataSource {
-            val ds = KairoYoutubeDataSource(okHttpClient, defaultHeaders)
-            transferListener?.let { ds.addTransferListener(it) }
-            return ds
+            return KairoYoutubeDataSource(okHttpClient, defaultHeaders, transferListener)
         }
     }
 
     private var currentDataSpec: DataSpec? = null
     private var delegateSource: DataSource? = null
-    private val delegateListeners = ArrayList<TransferListener>()
     private var activeResponse: Response? = null
     private var activeStream: InputStream? = null
     private var responseHeaders: Map<String, List<String>> = emptyMap()
     private var opened = false
-
-    override fun addTransferListener(transferListener: TransferListener) {
-        super.addTransferListener(transferListener)
-        delegateListeners.add(transferListener)
-        delegateSource?.addTransferListener(transferListener)
-    }
 
     private var baseUrl = ""
     private var mergedHeaders: Map<String, String> = emptyMap()
@@ -165,7 +161,7 @@ class KairoYoutubeDataSource(
             val delegate = OkHttpDataSource.Factory(okHttpClient)
                 .setDefaultRequestProperties(combined)
                 .createDataSource()
-            delegateListeners.forEach { delegate.addTransferListener(it) }
+            initialTransferListener?.let { delegate.addTransferListener(it) }
             delegateSource = delegate
             opened = true
             return delegate.open(dataSpec)
