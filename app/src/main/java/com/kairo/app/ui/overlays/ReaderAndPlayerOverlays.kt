@@ -46,7 +46,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -96,7 +95,6 @@ import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.views.KairoActionChip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import java.io.File
 
 /* ============================================================================
@@ -117,7 +115,6 @@ fun ImmersiveMangaReaderOverlay(
 ) {
     val context = LocalContext.current
     val accent = LocalKairoAccent.current
-    val scope = rememberCoroutineScope()
 
     var hudVisible by remember { mutableStateOf(false) }
 
@@ -374,10 +371,11 @@ fun ImmersiveMangaReaderOverlay(
                     }
 
                     if (totalPages > 1) {
+                        val maxIdx = (totalPages - 1).toFloat()
                         Slider(
-                            value = session.currentPage.toFloat(),
-                            onValueChange = { v -> scope.launch { onPageChange(v.toInt()) } },
-                            valueRange = 0f..(totalPages - 1).toFloat(),
+                            value = session.currentPage.toFloat().coerceIn(0f, maxIdx),
+                            onValueChange = { v -> onPageChange(v.toInt()) },
+                            valueRange = 0f..maxIdx,
                             colors = SliderDefaults.colors(
                                 thumbColor = accent,
                                 activeTrackColor = accent,

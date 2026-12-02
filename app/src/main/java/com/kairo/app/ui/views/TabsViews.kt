@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -437,7 +438,7 @@ fun YouTubeTabView(
     onPlayVideo: (YouTubeVideo) -> Unit,
     bottomPaddingDp: Int,
 ) {
-    var subTab by rememberSaveable { mutableStateOf(0) } // 0: Inscritos, 1: Fila, 2: Buscar
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Inscritos, 1: Fila, 2: Buscar
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val accent = LocalKairoAccent.current
@@ -851,7 +852,7 @@ fun MangasTabView(
     onOpenDownloadedChapter: (DownloadedMangaChapter) -> Unit,
     bottomPaddingDp: Int,
 ) {
-    var subTab by rememberSaveable { mutableStateOf(0) } // 0: Catálogo, 1: Lendo / Offline
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Catálogo, 1: Lendo / Offline
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
 
@@ -1015,7 +1016,7 @@ fun MusicTabView(
     onDeletePlaylist: (String) -> Unit,
     bottomPaddingDp: Int,
 ) {
-    var subTab by rememberSaveable { mutableStateOf(0) } // 0: Biblioteca/Offline, 1: Playlists, 2: Buscar
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Biblioteca/Offline, 1: Playlists, 2: Buscar
     var query by rememberSaveable { mutableStateOf("") }
     var newPlaylistName by rememberSaveable { mutableStateOf("") }
     var playlistPickerTrack by remember { mutableStateOf<MusicTrack?>(null) }

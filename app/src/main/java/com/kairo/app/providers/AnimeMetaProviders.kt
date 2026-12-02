@@ -53,6 +53,7 @@ data class AniZipMapping(
 )
 
 object TitleMatcher {
+    private val APOSTROPHES = Regex("['’]")
     private val NON_ALNUM = Regex("[^a-z0-9]+")
     private val COMBINING = Regex("[\\p{InCombiningDiacriticalMarks}]")
     private val BRACKETS = Regex("[\\[\\(][^\\]\\)]*[\\]\\)]")
@@ -64,6 +65,7 @@ object TitleMatcher {
     fun normalize(s: String): String {
         val nfd = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
         return COMBINING.replace(nfd, "")
+            .let { APOSTROPHES.replace(it, "") }
             .let { NON_ALNUM.replace(it, " ") }
             .trim()
     }

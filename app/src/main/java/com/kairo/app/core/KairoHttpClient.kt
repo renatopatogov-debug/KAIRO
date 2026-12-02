@@ -206,10 +206,10 @@ class KairoHttpClient(context: Context) {
         }
     }
 
-    suspend inline fun <T : Any> cached(
+    suspend fun <T : Any> cached(
         key: String,
         ttlMs: Long,
-        crossinline loader: suspend () -> T?,
+        loader: suspend () -> T?,
     ): T? {
         cache.get<T>(key)?.let { return it }
         val loaded = loader() ?: return null

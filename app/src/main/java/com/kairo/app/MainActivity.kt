@@ -382,8 +382,9 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                 onSelectStream = { viewModel.selectVideoStream(it) },
                 onSaveProgress = { pos, dur -> viewModel.saveVideoProgress(pos, dur) },
                 onPlayNextEpisode = { nextEp ->
-                    val anime = session.anime ?: return@VideoPlayerOverlay
-                    viewModel.playAnimeEpisode(anime, nextEp, session.animeEpisodesList)
+                    session.anime?.let { anime ->
+                        viewModel.playAnimeEpisode(anime, nextEp, session.animeEpisodesList)
+                    }
                 },
                 onClose = { viewModel.closeVideoPlayer() },
             )

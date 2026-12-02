@@ -5,6 +5,5 @@
         <item name="android:statusBarColor">@color/kairo_black</item>
         <item name="android:navigationBarColor">@color/kairo_black</item>
         <item name="android:colorBackground">@color/kairo_black</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>
