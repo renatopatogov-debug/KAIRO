@@ -119,24 +119,26 @@ class KairoHttpClient(context: Context) {
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .dns(
-            okhttp3.Dns { hostname ->
-                val lower = hostname.lowercase()
-                val shouldUseDoh = dohEnabled && (
-                    lower.endsWith("mangadex.org") ||
-                        lower.endsWith("mangadex.network") ||
-                        lower.endsWith("2xstorage.com") ||
-                        lower.endsWith("kakamanga.com") ||
-                        lower.endsWith("otakulogia.com") ||
-                        lower.endsWith("animesfhd.net")
-                    )
-                if (shouldUseDoh) {
-                    try {
-                        dohDns.lookup(hostname)
-                    } catch (_: Throwable) {
+            object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val lower = hostname.lowercase()
+                    val shouldUseDoh = dohEnabled && (
+                        lower.endsWith("mangadex.org") ||
+                            lower.endsWith("mangadex.network") ||
+                            lower.endsWith("2xstorage.com") ||
+                            lower.endsWith("kakamanga.com") ||
+                            lower.endsWith("otakulogia.com") ||
+                            lower.endsWith("animesfhd.net")
+                        )
+                    return if (shouldUseDoh) {
+                        try {
+                            dohDns.lookup(hostname)
+                        } catch (_: Throwable) {
+                            okhttp3.Dns.SYSTEM.lookup(hostname)
+                        }
+                    } else {
                         okhttp3.Dns.SYSTEM.lookup(hostname)
                     }
-                } else {
-                    okhttp3.Dns.SYSTEM.lookup(hostname)
                 }
             },
         )
