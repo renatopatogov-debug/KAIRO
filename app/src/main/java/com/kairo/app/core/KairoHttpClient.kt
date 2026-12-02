@@ -118,26 +118,28 @@ class KairoHttpClient(context: Context) {
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
-        .dns { hostname ->
-            val lower = hostname.lowercase()
-            val shouldUseDoh = dohEnabled && (
-                lower.endsWith("mangadex.org") ||
-                    lower.endsWith("mangadex.network") ||
-                    lower.endsWith("2xstorage.com") ||
-                    lower.endsWith("kakamanga.com") ||
-                    lower.endsWith("otakulogia.com") ||
-                    lower.endsWith("animesfhd.net")
-                )
-            if (shouldUseDoh) {
-                try {
-                    dohDns.lookup(hostname)
-                } catch (_: Throwable) {
+        .dns(
+            okhttp3.Dns { hostname ->
+                val lower = hostname.lowercase()
+                val shouldUseDoh = dohEnabled && (
+                    lower.endsWith("mangadex.org") ||
+                        lower.endsWith("mangadex.network") ||
+                        lower.endsWith("2xstorage.com") ||
+                        lower.endsWith("kakamanga.com") ||
+                        lower.endsWith("otakulogia.com") ||
+                        lower.endsWith("animesfhd.net")
+                    )
+                if (shouldUseDoh) {
+                    try {
+                        dohDns.lookup(hostname)
+                    } catch (_: Throwable) {
+                        okhttp3.Dns.SYSTEM.lookup(hostname)
+                    }
+                } else {
                     okhttp3.Dns.SYSTEM.lookup(hostname)
                 }
-            } else {
-                okhttp3.Dns.SYSTEM.lookup(hostname)
-            }
-        }
+            },
+        )
         .addInterceptor(smartHeaderInterceptor)
         .build()
 
