@@ -31,7 +31,9 @@ data class CloudMusicPlaylist(
 
 object MusicPlaylistParser {
     private val LIST_PARAM_REGEX = Regex("[?&]list=([A-Za-z0-9_-]+)")
-    private val RAW_LIST_ID_REGEX = Regex("^(?:VL)?(?:PL|OLAK|RDCLAK|LM|LL)[A-Za-z0-9_-]+$")
+    private val RAW_LIST_ID_REGEX = Regex(
+        "^(?:VL)?(?:(?:LM|LL|WL|SE)|(?:PL|OLAK|RDCLAK|RDAMPL|FL|UU)[A-Za-z0-9_-]+)$",
+    )
 
     fun extractPlaylistBrowseId(input: String): String? {
         val trimmed = input.trim()

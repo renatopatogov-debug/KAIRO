@@ -581,7 +581,7 @@ private fun CoverStage(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        val squareSize = min(maxWidth, maxHeight).coerceAtMost(340.dp)
+        val squareSize = min(this.maxWidth, this.maxHeight).coerceAtMost(340.dp)
         Box(
             modifier = Modifier
                 .size(squareSize)
