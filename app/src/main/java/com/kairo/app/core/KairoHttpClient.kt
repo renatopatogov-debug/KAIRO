@@ -295,7 +295,61 @@ class KairoHttpClient(context: Context) {
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 25_000L,
-    ): ByteArray = executeGetBytes(directOkHttp, url, headers, timeoutMs)
+    ): ByteArray {
+        if (YoutubeChunkRangePlanner.shouldChunkVideoPlayback(url)) {
+            return getBytesChunkedDirect(url, headers, timeoutMs)
+        }
+        return executeGetBytes(directOkHttp, url, headers, timeoutMs)
+    }
+
+    /**
+     * Downloads YouTube `videoplayback` media in 512 KB `&range=` slices so neither
+     * unbounded-GET 403 nor n-parameter throttling slows offline downloads.
+     */
+    suspend fun getBytesChunkedDirect(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 25_000L,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val client = clientFor(directOkHttp, timeoutMs)
+        val out = java.io.ByteArrayOutputStream()
+        var pos = 0L
+        var knownTotal = YoutubeChunkRangePlanner.extractClen(url)
+        var reqNum = 0
+        val resolvedUa = YoutubeChunkRangePlanner.resolveUserAgentForUrl(url, headers)
+
+        while (true) {
+            if (knownTotal > 0L && pos >= knownTotal) break
+            val end = YoutubeChunkRangePlanner.computeChunkEnd(pos, -1L, knownTotal)
+            val chunkUrl = YoutubeChunkRangePlanner.buildChunkUrl(url, pos, end, reqNum++)
+            val rb = Request.Builder().url(chunkUrl).get()
+            headers.forEach { (k, v) ->
+                if (!k.equals("Range", ignoreCase = true)) rb.header(k, v)
+            }
+            if (!resolvedUa.isNullOrBlank() && headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                rb.header("User-Agent", resolvedUa)
+            }
+            val expectedLen = (end - pos + 1L).coerceAtLeast(1L)
+            var got = 0
+            client.newCall(rb.build()).execute().use { res ->
+                if (res.code == 416 && pos > 0L) return@withContext out.toByteArray()
+                if (!res.isSuccessful) {
+                    throw HttpException(res.code, "HTTP ${res.code} em $chunkUrl")
+                }
+                if (knownTotal <= 0L) {
+                    val crTotal = YoutubeChunkRangePlanner.parseContentRangeTotal(res.header("Content-Range"))
+                    if (crTotal > 0L) knownTotal = crTotal
+                }
+                val chunkBytes = res.body?.bytes() ?: ByteArray(0)
+                if (chunkBytes.isEmpty()) return@withContext out.toByteArray()
+                out.write(chunkBytes)
+                got = chunkBytes.size
+                pos += got
+            }
+            if (got < expectedLen) break
+        }
+        out.toByteArray()
+    }
 
     private suspend fun executeGetBytes(
         base: OkHttpClient,

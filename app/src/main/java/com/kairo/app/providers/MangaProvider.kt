@@ -25,6 +25,7 @@ data class MangaDetailData(
     val loadedLang: String,
     val langTotals: Map<String, Int>,
     val recommendations: List<MangaItem> = emptyList(),
+    val kakaAvailableCount: Int? = null,
 )
 
 data class MangaFilter(
@@ -365,6 +366,7 @@ class MangaProvider(
 
     /**
      * Estágio 2 (Background não-bloqueante): completa contadores de todos os idiomas,
+     * sondagem silenciosa de KakaManga quando PT-BR tem poucos capítulos,
      * fallback de capa (AniList/Kitsu se ausente) e recomendações relacionadas.
      */
     suspend fun fetchMangaDetailExtras(detail: MangaDetailData): MangaDetailData = coroutineScope {
@@ -375,11 +377,18 @@ class MangaProvider(
         }
         val totalsTask = async { langTotals(detail.manga.id) }
         val recsTask = async { mangaRecommendations(detail.manga.id, detail.manga) }
+        val kakaProbeTask = if (detail.source == "mangadex" && detail.chapters.size <= 15) {
+            async { runCatching { fetchKakaChaptersForManga(detail.manga).size.takeIf { it > 0 } }.getOrNull() }
+        } else {
+            null
+        }
 
+        val totals = totalsTask.await().ifEmpty { detail.langTotals }
         detail.copy(
             manga = detail.manga.copy(coverUrl = coverTask.await()),
-            langTotals = totalsTask.await().ifEmpty { detail.langTotals },
+            langTotals = totals,
             recommendations = recsTask.await(),
+            kakaAvailableCount = kakaProbeTask?.await() ?: detail.kakaAvailableCount,
         )
     }
 
@@ -406,43 +415,45 @@ class MangaProvider(
     }
 
     private suspend fun fetchKakaChaptersForManga(manga: MangaItem): List<MangaChapter> {
-        val titles = listOfNotNull(manga.altTitleEn, manga.title).distinct()
-        for (title in titles) {
-            val baseSlug = KakaMangaHelper.slugifyTitle(title)
-            if (baseSlug.isEmpty()) continue
-            val candidates = listOf(baseSlug, baseSlug.removeSuffix("-official")).distinct()
-            for (slug in candidates) {
-                val ok = runCatching {
-                    val html = http.getText("$KAKA_BASE/manga/$slug", timeoutMs = 5_000L)
-                    html.contains("window.chapter_data") || html.contains("/api/manga/")
-                }.getOrDefault(false)
-                if (!ok) continue
+        return http.cached("kaka:chapters:${manga.id}", 15 * 60_000L) {
+            val titles = listOfNotNull(manga.altTitleEn, manga.title, manga.altTitlePtBr).distinct()
+            for (title in titles) {
+                val baseSlug = KakaMangaHelper.slugifyTitle(title)
+                if (baseSlug.isEmpty()) continue
+                val candidates = listOf(baseSlug, baseSlug.removeSuffix("-official")).distinct()
+                for (slug in candidates) {
+                    val ok = runCatching {
+                        val html = http.getText("$KAKA_BASE/manga/$slug", timeoutMs = 5_000L)
+                        html.contains("window.chapter_data") || html.contains("/api/manga/")
+                    }.getOrDefault(false)
+                    if (!ok) continue
 
-                val raw = runCatching {
-                    http.getText("$KAKA_BASE/api/manga/$slug/chapters?limit=-1", timeoutMs = 6_500L)
-                }.getOrNull() ?: continue
-                val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
-                val list = (root["data"] as? JsonObject)?.get("chapters") as? JsonArray ?: continue
-                val out = list.mapNotNull { el ->
-                    val c = el as? JsonObject ?: return@mapNotNull null
-                    val chSlug = c["chapter_slug"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val chNum = c["chapter_num"]?.jsonPrimitive?.contentOrNull
-                    val chName = c["chapter_name"]?.jsonPrimitive?.contentOrNull
-                    MangaChapter(
-                        id = "${KakaMangaHelper.KAKA_PREFIX}${slug}__$chSlug",
-                        number = chNum,
-                        title = chName?.takeIf { it != "Chapter $chNum" },
-                        lang = "en",
-                        pagesCount = 0,
-                        group = "KakaManga",
-                        publishAt = c["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        source = "kakamanga",
-                    )
+                    val raw = runCatching {
+                        http.getText("$KAKA_BASE/api/manga/$slug/chapters?limit=-1", timeoutMs = 6_500L)
+                    }.getOrNull() ?: continue
+                    val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
+                    val list = (root["data"] as? JsonObject)?.get("chapters") as? JsonArray ?: continue
+                    val out = list.mapNotNull { el ->
+                        val c = el as? JsonObject ?: return@mapNotNull null
+                        val chSlug = c["chapter_slug"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val chNum = c["chapter_num"]?.jsonPrimitive?.contentOrNull
+                        val chName = c["chapter_name"]?.jsonPrimitive?.contentOrNull
+                        MangaChapter(
+                            id = "${KakaMangaHelper.KAKA_PREFIX}${slug}__$chSlug",
+                            number = chNum,
+                            title = chName?.takeIf { it != "Chapter $chNum" },
+                            lang = "en",
+                            pagesCount = 0,
+                            group = "KakaManga",
+                            publishAt = c["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                            source = "kakamanga",
+                        )
+                    }
+                    if (out.isNotEmpty()) return@cached out
                 }
-                if (out.isNotEmpty()) return out
             }
-        }
-        return emptyList()
+            emptyList()
+        } ?: emptyList()
     }
 
     private suspend fun mangaRecommendations(selfId: String, self: MangaItem): List<MangaItem> {

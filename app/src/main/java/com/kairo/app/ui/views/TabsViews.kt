@@ -437,7 +437,10 @@ fun YouTubeTabView(
     onConnectGoogle: () -> Unit,
     bottomPaddingDp: Int,
 ) {
-    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Inscritos, 1: Histórico, 2: Fila, 3: Buscar
+    // 0: Buscar (first & always accessible via top search bar), 1: Inscritos, 2: Histórico, 3: Fila
+    var subTab by rememberSaveable {
+        mutableIntStateOf(if (googleConnected || library.followedChannels.isNotEmpty()) 1 else 0)
+    }
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val accent = LocalKairoAccent.current
@@ -456,50 +459,65 @@ fun YouTubeTabView(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            KairoSectionHeader(
-                title = "YouTube",
-                meta = if (googleConnected) "conta google conectada" else "sem algoritmo",
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        KairoSectionHeader(
+                            title = "YouTube",
+                            meta = if (googleConnected) "conta google conectada" else "sem algoritmo",
+                        )
+                    }
+                    if (!offlineMode) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KairoColors.Surface)
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                .clickable(onClick = onRefreshFeed),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Atualizar",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                if (!offlineMode) {
+                    KairoSearchBar(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "Buscar vídeos, canais ou colar link...",
+                        onSubmit = {
+                            focus.clearFocus()
+                            subTab = 0
+                            onSearch(query)
+                        },
+                    )
+                }
                 Row(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
+                        "Buscar",
                         "Inscritos",
                         "Histórico",
                         "Fila (${combinedQueue.size})",
-                        "Buscar",
                     ).forEachIndexed { idx, label ->
                         KairoFilterChip(
                             label = label,
                             selected = subTab == idx,
                             onClick = { subTab = idx },
-                        )
-                    }
-                }
-                if (subTab != 3 && !offlineMode) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(KairoColors.Surface)
-                            .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onRefreshFeed),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Atualizar",
-                            tint = KairoColors.Text,
-                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -514,18 +532,7 @@ fun YouTubeTabView(
         }
 
         when (subTab) {
-            3 -> {
-                item {
-                    KairoSearchBar(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = "Buscar vídeos, canais ou colar link...",
-                        onSubmit = {
-                            focus.clearFocus()
-                            onSearch(query)
-                        },
-                    )
-                }
+            0 -> {
                 if (isLoading) {
                     item { LoadingRow("Buscando vídeos...") }
                 }
@@ -560,6 +567,11 @@ fun YouTubeTabView(
                         }
                     }
                 }
+                if (!isLoading && searchResults.isEmpty() && channelResults.isEmpty()) {
+                    item {
+                        EmptyBox("Digite na barra acima para buscar vídeos, canais ou colar um link do YouTube.")
+                    }
+                }
                 items(searchResults, key = { it.videoId }) { video ->
                     val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                     YouTubeVideoCard(
@@ -571,7 +583,7 @@ fun YouTubeTabView(
                 }
             }
 
-            2 -> {
+            3 -> {
                 if (combinedQueue.isEmpty()) {
                     item {
                         EmptyBox("Sua Fila / Assistir Mais Tarde está vazia. Adicione vídeos na busca ou conecte sua Conta Google.")
@@ -588,7 +600,7 @@ fun YouTubeTabView(
                 }
             }
 
-            1 -> {
+            2 -> {
                 if (!googleConnected) {
                     item {
                         Row(

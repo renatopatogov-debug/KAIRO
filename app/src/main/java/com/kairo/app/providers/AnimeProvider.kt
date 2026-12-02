@@ -34,7 +34,47 @@ data class AnimeDetailData(
     val seasons: List<AnimeSeason>,
     val episodes: List<AnimeEpisode>,
     val recommendations: List<AnimeItem> = emptyList(),
+    val selectedSeasonTid: Int? = null,
 )
+
+object AnimeEpisodeNumbering {
+    private val EP_REGEX = Regex("(?:EP\\.?|EPIS[ÓO]DIO)\\s*0*(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
+    private val SHORT_E_REGEX = Regex("\\bE0*(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
+    private val SEASON_NUM_REGEX = Regex("(?:TEMPORADA|\\bT)\\s*0*(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Otakulogia frequentemente grava o total de episódios da temporada em `episodeNumber`
+     * (ex.: todos os 12 episódios de T01 vêm com `episodeNumber = 12`). Extraímos o número
+     * real do título (`T01 EP. 04`, `Episódio 3`) ou usamos o índice sequencial quando repetido.
+     */
+    fun extractEpisodeNumber(
+        title: String?,
+        rawNumber: Int?,
+        fallbackIndex: Int,
+        allRawSame: Boolean,
+    ): Int {
+        val text = title?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            EP_REGEX.findAll(text).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { n ->
+                if (n > 0) return n
+            }
+            SHORT_E_REGEX.findAll(text).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { n ->
+                if (n > 0) return n
+            }
+        }
+        return if (allRawSame || (rawNumber ?: 0) <= 0) fallbackIndex else rawNumber!!
+    }
+
+    fun sortSeasons(seasons: List<AnimeSeason>): List<AnimeSeason> {
+        return seasons.sortedWith(
+            compareBy<AnimeSeason>(
+                { s -> SEASON_NUM_REGEX.find(s.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 999 },
+                { s -> if (s.audioType.equals("DUB", ignoreCase = true) || s.name.contains("Dublado", true)) 1 else 0 },
+                { s -> s.name },
+            ),
+        )
+    }
+}
 
 object SfhdParser {
     private val LARGE_INT_REGEX = Regex("\"([A-Za-z_]\\w*)\":\\s*(\\d{15,})\\b")
@@ -254,6 +294,32 @@ class AnimeProvider(
         } ?: emptyList()
     }
 
+    private suspend fun queryOtakuDetail(cid: Int, tid: Int?): JsonObject? {
+        return http.cached("otk:detail:$cid:${tid ?: 0}", 10 * 60_000L) {
+            runCatching {
+                val data = otakuGql(
+                    """
+                    query Detail(${'$'}upstreamCid: Int!, ${'$'}upstreamTid: Int) {
+                      animeCatalogDetail(upstreamCid: ${'$'}upstreamCid, upstreamTid: ${'$'}upstreamTid) {
+                        anime { $ANIME_FIELDS }
+                        seasons { id upstreamTid name audioType year }
+                        episodes {
+                          id title description episodeNumber thumbnailLarge thumbnailSmall
+                          videoType audioType videoUrl videoUrlFhd videoUrlSd isNew
+                        }
+                      }
+                    }
+                    """.trimIndent(),
+                    buildJsonObject {
+                        put("upstreamCid", cid)
+                        if (tid != null) put("upstreamTid", tid) else put("upstreamTid", JsonNull)
+                    },
+                )
+                data?.get("animeCatalogDetail") as? JsonObject
+            }.getOrNull()
+        }
+    }
+
     /**
      * Estágio 1 (Rápido): carrega catálogo + episódios da Otakulogia e metadados AniList em paralelo.
      * Não bloqueia aguardando ani.zip (1.8MB) nem recomendações.
@@ -267,35 +333,32 @@ class AnimeProvider(
         }
         val cid = item.upstreamCid
         if (cid > 0) {
-            val detailTask = async {
-                http.cached("otk:detail:$cid:${upstreamTid ?: 0}", 10 * 60_000L) {
-                    runCatching {
-                        val data = otakuGql(
-                            """
-                            query Detail(${'$'}upstreamCid: Int!, ${'$'}upstreamTid: Int) {
-                              animeCatalogDetail(upstreamCid: ${'$'}upstreamCid, upstreamTid: ${'$'}upstreamTid) {
-                                anime { $ANIME_FIELDS }
-                                seasons { id upstreamTid name audioType year }
-                                episodes {
-                                  id title description episodeNumber thumbnailLarge thumbnailSmall
-                                  videoType audioType videoUrl videoUrlFhd videoUrlSd isNew
-                                }
-                              }
-                            }
-                            """.trimIndent(),
-                            buildJsonObject {
-                                put("upstreamCid", cid)
-                                if (upstreamTid != null) put("upstreamTid", upstreamTid) else put("upstreamTid", JsonNull)
-                            },
-                        )
-                        data?.get("animeCatalogDetail") as? JsonObject
-                    }.getOrNull()
-                }
-            }
+            val detailTask = async { queryOtakuDetail(cid, upstreamTid) }
             val enrichTask = async { anilist.enrichAnime(item.title, item.titleEn) }
 
-            val detailObj = detailTask.await()
+            val initialObj = detailTask.await()
             val alMedia = enrichTask.await()
+
+            val rawSeasons = (initialObj?.get("seasons") as? JsonArray)?.mapNotNull { el ->
+                val s = el as? JsonObject ?: return@mapNotNull null
+                AnimeSeason(
+                    id = s["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
+                    upstreamTid = s["upstreamTid"]?.jsonPrimitive?.intOrNull ?: 0,
+                    name = s["name"]?.jsonPrimitive?.contentOrNull ?: "Temporada",
+                    audioType = s["audioType"]?.jsonPrimitive?.contentOrNull,
+                    year = s["year"]?.jsonPrimitive?.intOrNull,
+                )
+            } ?: emptyList()
+            val seasons = AnimeEpisodeNumbering.sortSeasons(rawSeasons)
+
+            // When opening a multi-season anime without an explicit season, auto-select
+            // Temporada 01 so episodes don't arrive mixed across all seasons/dubs.
+            val effectiveTid = upstreamTid ?: seasons.firstOrNull { it.upstreamTid > 0 }?.upstreamTid
+            val detailObj = if (upstreamTid == null && seasons.size > 1 && effectiveTid != null) {
+                queryOtakuDetail(cid, effectiveTid) ?: initialObj
+            } else {
+                initialObj
+            }
 
             val baseAnime = (detailObj?.get("anime") as? JsonObject)?.let(::parseOtakulogiaItem) ?: item
             val enrichedAnime = baseAnime.copy(
@@ -308,24 +371,18 @@ class AnimeProvider(
                 anilistId = alMedia?.id ?: baseAnime.anilistId,
             )
 
-            val seasons = (detailObj?.get("seasons") as? JsonArray)?.mapNotNull { el ->
-                val s = el as? JsonObject ?: return@mapNotNull null
-                AnimeSeason(
-                    id = s["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
-                    upstreamTid = s["upstreamTid"]?.jsonPrimitive?.intOrNull ?: 0,
-                    name = s["name"]?.jsonPrimitive?.contentOrNull ?: "Temporada",
-                    audioType = s["audioType"]?.jsonPrimitive?.contentOrNull,
-                    year = s["year"]?.jsonPrimitive?.intOrNull,
-                )
-            } ?: emptyList()
+            val rawEpObjects = (detailObj?.get("episodes") as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
+            val rawNumbersDistinct = rawEpObjects.mapNotNull { it["episodeNumber"]?.jsonPrimitive?.intOrNull }.distinct()
+            val allRawSame = rawEpObjects.size > 1 && rawNumbersDistinct.size <= 1
 
-            val episodes = (detailObj?.get("episodes") as? JsonArray)?.mapNotNull { el ->
-                val e = el as? JsonObject ?: return@mapNotNull null
-                val epNum = e["episodeNumber"]?.jsonPrimitive?.intOrNull ?: 0
+            val episodes = rawEpObjects.mapIndexed { idx, e ->
+                val rawNum = e["episodeNumber"]?.jsonPrimitive?.intOrNull
+                val epTitle = e["title"]?.jsonPrimitive?.contentOrNull
+                val realNum = AnimeEpisodeNumbering.extractEpisodeNumber(epTitle, rawNum, idx + 1, allRawSame)
                 AnimeEpisode(
-                    id = e["id"]?.jsonPrimitive?.contentOrNull ?: "ep_$epNum",
-                    number = epNum,
-                    title = e["title"]?.jsonPrimitive?.contentOrNull,
+                    id = e["id"]?.jsonPrimitive?.contentOrNull ?: "ep_$realNum",
+                    number = realNum,
+                    title = epTitle,
                     description = e["description"]?.jsonPrimitive?.contentOrNull,
                     thumbnailUrl = e["thumbnailLarge"]?.jsonPrimitive?.contentOrNull
                         ?: e["thumbnailSmall"]?.jsonPrimitive?.contentOrNull,
@@ -335,9 +392,14 @@ class AnimeProvider(
                     videoUrlSd = e["videoUrlSd"]?.jsonPrimitive?.contentOrNull,
                     isNew = e["isNew"]?.jsonPrimitive?.booleanOrNull ?: false,
                 )
-            }?.sortedBy { it.number } ?: emptyList()
+            }.sortedBy { it.number }
 
-            return@coroutineScope AnimeDetailData(enrichedAnime, seasons, episodes)
+            return@coroutineScope AnimeDetailData(
+                anime = enrichedAnime,
+                seasons = seasons,
+                episodes = episodes,
+                selectedSeasonTid = effectiveTid ?: seasons.firstOrNull()?.upstreamTid,
+            )
         }
 
         // AniList-only item -> bridge via Otakulogia search or SFHD search
@@ -490,14 +552,38 @@ class AnimeProvider(
             }
         }
 
+        val sfhdSeasons = (page1["versions"] as? JsonArray)?.mapNotNull { el ->
+            val v = el as? JsonObject ?: return@mapNotNull null
+            val sid = v["series_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val seasonLabel = v["season_label"]?.jsonPrimitive?.contentOrNull ?: "Temporada"
+            val part = v["part"]?.jsonPrimitive?.intOrNull ?: 0
+            val audioRaw = v["audio"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val audioShort = if (audioRaw.equals("dublado", ignoreCase = true)) "DUB" else "LEG"
+            val audioTitle = if (audioShort == "DUB") "Dublado" else "Legendado"
+            val partLabel = if (part > 0) " Pt.$part" else ""
+            AnimeSeason(
+                id = "sfhd_$sid",
+                upstreamTid = sid.hashCode(),
+                name = "$seasonLabel$partLabel | $audioTitle",
+                audioType = audioShort,
+                targetSeriesId = sid,
+            )
+        } ?: emptyList()
+
         val anime = fallbackItem.copy(
+            sfhdSeriesId = seriesId,
             title = s?.get("title")?.jsonPrimitive?.contentOrNull ?: fallbackItem.title,
             synopsis = s?.get("description")?.jsonPrimitive?.contentOrNull ?: fallbackItem.synopsis,
             posterUrl = s?.get("cover_image")?.jsonPrimitive?.contentOrNull ?: fallbackItem.posterUrl,
             bannerUrl = s?.get("backdrop_image")?.jsonPrimitive?.contentOrNull ?: fallbackItem.bannerUrl,
             malId = malId ?: fallbackItem.malId,
         )
-        return AnimeDetailData(anime, emptyList(), epMap.values.sortedBy { it.number })
+        return AnimeDetailData(
+            anime = anime,
+            seasons = AnimeEpisodeNumbering.sortSeasons(sfhdSeasons),
+            episodes = epMap.values.sortedBy { it.number },
+            selectedSeasonTid = seriesId.hashCode(),
+        )
     }
 
     private suspend fun sfhdEpisodeStreams(episodeId: String): List<VideoStreamCandidate> {

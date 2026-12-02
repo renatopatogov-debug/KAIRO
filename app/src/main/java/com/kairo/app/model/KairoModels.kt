@@ -140,6 +140,7 @@ data class AnimeSeason(
     val name: String,
     val audioType: String? = null,
     val year: Int? = null,
+    val targetSeriesId: String? = null,
 )
 
 @Serializable

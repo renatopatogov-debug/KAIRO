@@ -35,11 +35,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +55,7 @@ import com.kairo.app.core.GoogleAccountState
 import com.kairo.app.core.StorageStats
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
+import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
@@ -71,6 +77,7 @@ import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.SilkscreenFamily
 import com.kairo.app.ui.views.KairoActionChip
 import com.kairo.app.ui.views.KairoFilterChip
+import com.kairo.app.ui.views.KairoSearchBar
 import com.kairo.app.ui.views.LoadingRow
 
 /* ============================================================================
@@ -359,18 +366,65 @@ private fun SettingGroup(title: String, content: @Composable () -> Unit) {
    ============================================================================ */
 
 @Composable
+private fun ChapterBucketRow(
+    totalCount: Int,
+    bucketSize: Int,
+    selectedBucket: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val numBuckets = (totalCount + bucketSize - 1) / bucketSize
+    if (numBuckets <= 1) return
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        repeat(numBuckets) { bIdx ->
+            val start = bIdx * bucketSize + 1
+            val end = ((bIdx + 1) * bucketSize).coerceAtMost(totalCount)
+            KairoFilterChip(
+                label = "$start–$end",
+                selected = selectedBucket == bIdx,
+                onClick = { onSelect(bIdx) },
+            )
+        }
+    }
+}
+
+@Composable
 fun AnimeDetailOverlay(
     detail: AnimeDetailData,
     isLoading: Boolean,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
-    onSelectSeason: (Int) -> Unit,
+    onSelectSeason: (AnimeSeason) -> Unit,
     onPlayEpisode: (AnimeEpisode) -> Unit,
     onOpenRec: (AnimeItem) -> Unit,
     onClose: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
     val anime = detail.anime
+    var audioFilter by remember(anime.id, detail.selectedSeasonTid) { mutableStateOf<String?>(null) }
+    var ascending by remember(anime.id) { mutableStateOf(true) }
+    var selectedBucket by remember(anime.id, detail.selectedSeasonTid, audioFilter, ascending) { mutableIntStateOf(0) }
+
+    val availableAudios = remember(detail.episodes) {
+        detail.episodes.mapNotNull { it.audioType?.uppercase() }.distinct()
+    }
+    val orderedEpisodes = remember(detail.episodes, audioFilter, ascending) {
+        val base = audioFilter?.let { af ->
+            detail.episodes.filter { it.audioType.equals(af, ignoreCase = true) }
+        } ?: detail.episodes
+        if (ascending) base else base.reversed()
+    }
+    val bucketSize = 50
+    val safeBucket = selectedBucket.coerceIn(0, ((orderedEpisodes.size - 1) / bucketSize).coerceAtLeast(0))
+    val visibleEpisodes = remember(orderedEpisodes, safeBucket) {
+        if (orderedEpisodes.size <= bucketSize) {
+            orderedEpisodes
+        } else {
+            orderedEpisodes.drop(safeBucket * bucketSize).take(bucketSize)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -461,17 +515,22 @@ fun AnimeDetailOverlay(
                 }
             }
 
-            if (detail.seasons.size > 1) {
+            if (detail.seasons.isNotEmpty()) {
                 item {
+                    KairoSectionHeader("Temporadas", "${detail.seasons.size} disponíveis")
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         detail.seasons.forEach { s ->
+                            val isSelected = (detail.selectedSeasonTid != null && s.upstreamTid == detail.selectedSeasonTid) ||
+                                (!s.targetSeriesId.isNullOrBlank() && s.targetSeriesId == anime.sfhdSeriesId) ||
+                                (detail.seasons.size == 1 && detail.selectedSeasonTid == null)
                             KairoFilterChip(
                                 label = s.name,
-                                selected = false,
-                                onClick = { onSelectSeason(s.upstreamTid) },
+                                selected = isSelected,
+                                onClick = { onSelectSeason(s) },
                             )
                         }
                     }
@@ -479,15 +538,52 @@ fun AnimeDetailOverlay(
             }
 
             item {
-                KairoSectionHeader("Episódios", "${detail.episodes.size} disponíveis")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Episódios (${orderedEpisodes.size})",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = KairoColors.Text,
+                        )
+                        if (detail.episodes.size > 1) {
+                            KairoActionChip(if (ascending) "↑ EP. 1" else "↓ RECENTES") {
+                                ascending = !ascending
+                            }
+                        }
+                    }
+                    if (availableAudios.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KairoFilterChip("Todos", selected = audioFilter == null) { audioFilter = null }
+                            availableAudios.forEach { aud ->
+                                KairoFilterChip(aud, selected = audioFilter == aud) {
+                                    audioFilter = if (audioFilter == aud) null else aud
+                                }
+                            }
+                        }
+                    }
+                    if (orderedEpisodes.size > bucketSize) {
+                        ChapterBucketRow(
+                            totalCount = orderedEpisodes.size,
+                            bucketSize = bucketSize,
+                            selectedBucket = safeBucket,
+                            onSelect = { selectedBucket = it },
+                        )
+                    }
+                }
             }
 
             if (isLoading && detail.episodes.isEmpty()) {
                 item { LoadingRow("Carregando episódios e AniList...") }
-            } else if (detail.episodes.isEmpty()) {
+            } else if (visibleEpisodes.isEmpty()) {
                 item { EmptyBox("Nenhum episódio listado nesta fonte.") }
             } else {
-                items(detail.episodes, key = { it.id }) { ep ->
+                items(visibleEpisodes, key = { it.id }) { ep ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -500,8 +596,9 @@ fun AnimeDetailOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            val titlePart = ep.title?.takeIf { it.isNotBlank() }
                             Text(
-                                text = "Episódio ${"%02d".format(ep.number)}" + (ep.title?.let { " · $it" } ?: ""),
+                                text = "Ep. ${"%02d".format(ep.number)}" + (titlePart?.let { " · $it" } ?: ""),
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
@@ -578,8 +675,34 @@ fun MangaDetailOverlay(
     onClose: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val focus = LocalFocusManager.current
     val manga = detail.manga
     val chaptersAsc = remember(detail.chapters) { detail.chapters.reversed() }
+    var sortAsc by remember(manga.id, detail.source, detail.loadedLang) { mutableStateOf(false) }
+    var chapterQuery by remember(manga.id, detail.source, detail.loadedLang) { mutableStateOf("") }
+    var selectedBucket by remember(manga.id, detail.source, detail.loadedLang, sortAsc) { mutableIntStateOf(0) }
+
+    val orderedChapters = remember(detail.chapters, chaptersAsc, sortAsc, chapterQuery) {
+        val base = if (sortAsc) chaptersAsc else detail.chapters
+        val q = chapterQuery.trim()
+        if (q.isEmpty()) {
+            base
+        } else {
+            base.filter { ch ->
+                ch.number?.contains(q, ignoreCase = true) == true ||
+                    ch.title?.contains(q, ignoreCase = true) == true
+            }
+        }
+    }
+    val chBucketSize = 50
+    val safeChBucket = selectedBucket.coerceIn(0, ((orderedChapters.size - 1) / chBucketSize).coerceAtLeast(0))
+    val visibleChapters = remember(orderedChapters, safeChBucket, chapterQuery) {
+        if (chapterQuery.isNotBlank() || orderedChapters.size <= chBucketSize) {
+            orderedChapters
+        } else {
+            orderedChapters.drop(safeChBucket * chBucketSize).take(chBucketSize)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -669,6 +792,8 @@ fun MangaDetailOverlay(
             }
 
             item {
+                KairoSectionHeader("Idioma & Fonte", "trocar catálogo / scan")
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -682,8 +807,9 @@ fun MangaDetailOverlay(
                             onClick = { onSwitchLang(lang) },
                         )
                     }
+                    val kakaLabel = "KakaManga" + (detail.kakaAvailableCount?.let { " ($it)" } ?: " (2ª Fonte)")
                     KairoFilterChip(
-                        label = "KakaManga (2ª Fonte)",
+                        label = kakaLabel,
                         selected = detail.source == "kakamanga",
                         onClick = onSwitchKakaFallback,
                     )
@@ -691,30 +817,55 @@ fun MangaDetailOverlay(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Capítulos (${detail.chapters.size})",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = KairoColors.Text,
-                    )
-                    if (chaptersAsc.isNotEmpty()) {
-                        KairoActionChip("BAIXAR PRÓX. 5", onClick = { onDownloadNext5(chaptersAsc) })
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Capítulos (${orderedChapters.size})",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = KairoColors.Text,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (detail.chapters.size > 1) {
+                                KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
+                                    sortAsc = !sortAsc
+                                }
+                            }
+                            if (chaptersAsc.isNotEmpty()) {
+                                KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
+                            }
+                        }
+                    }
+                    if (detail.chapters.size > 12) {
+                        KairoSearchBar(
+                            value = chapterQuery,
+                            onValueChange = { chapterQuery = it },
+                            placeholder = "Ir para capítulo (ex: 120)...",
+                            onSubmit = { focus.clearFocus() },
+                        )
+                    }
+                    if (chapterQuery.isBlank() && orderedChapters.size > chBucketSize) {
+                        ChapterBucketRow(
+                            totalCount = orderedChapters.size,
+                            bucketSize = chBucketSize,
+                            selectedBucket = safeChBucket,
+                            onSelect = { selectedBucket = it },
+                        )
                     }
                 }
             }
 
             if (isLoading && detail.chapters.isEmpty()) {
                 item { LoadingRow("Carregando capítulos...") }
-            } else if (detail.chapters.isEmpty()) {
-                item { EmptyBox("Nenhum capítulo encontrado neste idioma. Experimente trocar para EN ou KakaManga.") }
+            } else if (visibleChapters.isEmpty()) {
+                item { EmptyBox("Nenhum capítulo encontrado neste filtro/idioma. Experimente trocar para EN ou KakaManga.") }
             } else {
-                items(detail.chapters, key = { it.id }) { ch ->
+                items(visibleChapters, key = { it.id }) { ch ->
                     val isOff = downloadedChapterIds.contains(ch.id)
                     val prog = downloadProgress[ch.id]
                     Row(

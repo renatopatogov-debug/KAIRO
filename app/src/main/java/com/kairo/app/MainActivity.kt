@@ -329,7 +329,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                 isLoading = animeDetailLoading,
                 isFavorite = library.favorites.any { it.id == detail.anime.id },
                 onToggleFavorite = { viewModel.toggleFavoriteAnime(detail.anime) },
-                onSelectSeason = { tid -> viewModel.openAnimeDetail(detail.anime, upstreamTid = tid) },
+                onSelectSeason = { season -> viewModel.selectAnimeSeason(season) },
                 onPlayEpisode = { ep -> viewModel.playAnimeEpisode(detail.anime, ep, detail.episodes) },
                 onOpenRec = { rec -> viewModel.openAnimeDetail(rec) },
                 onClose = { viewModel.closeAnimeDetail() },

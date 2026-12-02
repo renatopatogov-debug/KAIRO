@@ -8,6 +8,7 @@ import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
+import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.FavoriteItem
@@ -431,7 +432,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openAnimeDetail(item: AnimeItem, upstreamTid: Int? = null) {
         _animeDetailLoading.value = true
-        _selectedAnime.value = AnimeDetailData(item, emptyList(), emptyList())
+        val prev = _selectedAnime.value
+        _selectedAnime.value = if (prev != null && prev.anime.id == item.id && upstreamTid != null) {
+            prev.copy(selectedSeasonTid = upstreamTid)
+        } else {
+            AnimeDetailData(item, emptyList(), emptyList(), selectedSeasonTid = upstreamTid)
+        }
         viewModelScope.launch {
             val detail = runCatching { app.animeProvider.fetchAnimeDetail(item, upstreamTid) }.getOrNull()
             if (detail != null) {
@@ -445,6 +451,16 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedAnime.value = enriched
                 }
             }
+        }
+    }
+
+    fun selectAnimeSeason(season: AnimeSeason) {
+        val cur = _selectedAnime.value ?: return
+        val seriesId = season.targetSeriesId
+        if (!seriesId.isNullOrBlank()) {
+            openAnimeDetail(cur.anime.copy(source = "sfhd", sfhdSeriesId = seriesId), upstreamTid = season.upstreamTid)
+        } else {
+            openAnimeDetail(cur.anime, upstreamTid = season.upstreamTid)
         }
     }
 

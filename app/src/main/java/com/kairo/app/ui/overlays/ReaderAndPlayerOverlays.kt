@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -46,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -80,6 +83,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.KairoHttpClient
+import com.kairo.app.core.KairoYoutubeDataSource
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.MangaChapter
@@ -89,6 +93,7 @@ import com.kairo.app.ui.MangaReaderSession
 import com.kairo.app.ui.VideoPlayerSession
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
+import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
@@ -118,6 +123,7 @@ fun ImmersiveMangaReaderOverlay(
     val accent = LocalKairoAccent.current
 
     var hudVisible by remember { mutableStateOf(false) }
+    var chapterDrawerOpen by remember { mutableStateOf(false) }
 
     val pageModels: List<Any> = remember(session.offlineFiles, session.onlinePages) {
         if (session.offlineFiles.isNotEmpty()) session.offlineFiles else session.onlinePages
@@ -278,6 +284,11 @@ fun ImmersiveMangaReaderOverlay(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (session.allChaptersAsc.size > 1) {
+                            KairoActionChip("CAPS (${session.allChaptersAsc.size})") {
+                                chapterDrawerOpen = true
+                            }
+                        }
                         val nextMode = when (readingMode) {
                             MangaReadingMode.WEBTOON -> MangaReadingMode.RTL
                             MangaReadingMode.RTL -> MangaReadingMode.LTR
@@ -410,6 +421,78 @@ fun ImmersiveMangaReaderOverlay(
                 }
             }
         }
+
+        if (chapterDrawerOpen && session.allChaptersAsc.isNotEmpty()) {
+            val chaptersDesc = remember(session.allChaptersAsc) { session.allChaptersAsc.reversed() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(KairoColors.Bg.copy(alpha = 0.82f))
+                    .clickable { chapterDrawerOpen = false },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.68f)
+                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        .background(KairoColors.Bg)
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        .clickable(enabled = false) {}
+                        .navigationBarsPadding()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KairoSectionHeader("Capítulos", "${chaptersDesc.size} disponíveis")
+                        KairoActionChip("FECHAR") { chapterDrawerOpen = false }
+                    }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(chaptersDesc, key = { it.id }) { ch ->
+                            val isCurrent = ch.id == session.chapter.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isCurrent) accent.copy(alpha = 0.16f) else KairoColors.Surface)
+                                    .border(1.dp, if (isCurrent) accent else KairoColors.Line, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        chapterDrawerOpen = false
+                                        onOpenChapter(ch)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = (ch.number?.let { "Cap. $it" } ?: "Capítulo") +
+                                            (ch.title?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""),
+                                        fontFamily = InterFamily,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 13.sp,
+                                        color = KairoColors.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = listOfNotNull(ch.group, ch.lang.uppercase()).joinToString(" · "),
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 10.sp,
+                                        color = KairoColors.Muted,
+                                    )
+                                }
+                                if (isCurrent) KairoBadge("ATUAL", hot = true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -433,6 +516,7 @@ fun VideoPlayerOverlay(
     val accent = LocalKairoAccent.current
 
     var hudVisible by remember { mutableStateOf(true) }
+    var episodeDrawerOpen by remember { mutableStateOf(false) }
     var isLandscape by remember { mutableStateOf(false) }
     var speedIdx by remember { mutableIntStateOf(0) }
     val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
@@ -443,6 +527,9 @@ fun VideoPlayerOverlay(
     var durationMs by remember { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
 
+    val currentSession by rememberUpdatedState(session)
+    val currentOnSelectStream by rememberUpdatedState(onSelectStream)
+    val currentOnRequestFailover by rememberUpdatedState(onRequestFailover)
     val activeCandidate = session.streams.getOrNull(session.selectedStreamIdx)
 
     val exoPlayer = remember {
@@ -495,16 +582,16 @@ fun VideoPlayerOverlay(
         playerError = null
         isBuffering = true
 
-        // YouTube MUST use directOkHttp (system DNS, zero DoH/proxy); Anime uses okHttp
-        val clientToUse = if (session.mediaType == ContinueMediaType.YOUTUBE) {
-            httpClient.directOkHttp
-        } else {
-            httpClient.okHttp
-        }
-        val okFactory = OkHttpDataSource.Factory(clientToUse).apply {
-            if (cand.headers.isNotEmpty()) setDefaultRequestProperties(cand.headers)
-        }
-        val mediaSourceFactory = DefaultMediaSourceFactory(okFactory)
+        // YouTube MUST use directOkHttp + KairoYoutubeDataSource (chunked range + client UA); Anime uses okHttp
+        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
+            if (session.mediaType == ContinueMediaType.YOUTUBE) {
+                KairoYoutubeDataSource.Factory(httpClient.directOkHttp, cand.headers)
+            } else {
+                OkHttpDataSource.Factory(httpClient.okHttp).apply {
+                    if (cand.headers.isNotEmpty()) setDefaultRequestProperties(cand.headers)
+                }
+            }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
         val subConfigs = cand.subtitleVttText?.let { vtt ->
             runCatching {
@@ -557,11 +644,12 @@ fun VideoPlayerOverlay(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val latest = currentSession
                 // Auto failover to next stream if available, or lazily fetch SFHD failover for Anime
-                if (session.selectedStreamIdx + 1 < session.streams.size) {
-                    onSelectStream(session.selectedStreamIdx + 1)
-                } else if (session.mediaType == ContinueMediaType.ANIME && session.streams.none { it.provider == "animesfhd" }) {
-                    onRequestFailover()
+                if (latest.selectedStreamIdx + 1 < latest.streams.size) {
+                    currentOnSelectStream(latest.selectedStreamIdx + 1)
+                } else if (latest.mediaType == ContinueMediaType.ANIME && latest.streams.none { it.provider == "animesfhd" }) {
+                    currentOnRequestFailover()
                 } else {
                     playerError = "Falha na reprodução (${error.errorCodeName})"
                 }
@@ -794,10 +882,91 @@ fun VideoPlayerOverlay(
                                 onSelectStream(nextIdx)
                             }
                         }
+                        // Episode list drawer
+                        if (session.animeEpisodesList.size > 1) {
+                            KairoActionChip("EPISÓDIOS") {
+                                episodeDrawerOpen = true
+                            }
+                        }
                         // Next Episode
                         if (nextEpisode != null) {
                             KairoActionChip("PRÓX EP", accentActive = true) {
                                 onPlayNextEpisode(nextEpisode)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (episodeDrawerOpen && session.animeEpisodesList.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(KairoColors.Bg.copy(alpha = 0.82f))
+                    .clickable { episodeDrawerOpen = false },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.68f)
+                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        .background(KairoColors.Bg)
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        .clickable(enabled = false) {}
+                        .navigationBarsPadding()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KairoSectionHeader("Episódios", "${session.animeEpisodesList.size} disponíveis")
+                        KairoActionChip("FECHAR") { episodeDrawerOpen = false }
+                    }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(session.animeEpisodesList, key = { it.id }) { ep ->
+                            val isCurrent = ep.id == session.animeEpisode?.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isCurrent) accent.copy(alpha = 0.16f) else KairoColors.Surface)
+                                    .border(1.dp, if (isCurrent) accent else KairoColors.Line, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        episodeDrawerOpen = false
+                                        onPlayNextEpisode(ep)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val cleanTitle = ep.title?.takeIf { it.isNotBlank() }
+                                    Text(
+                                        text = if (cleanTitle != null) {
+                                            "Ep. ${"%02d".format(ep.number)} · $cleanTitle"
+                                        } else {
+                                            "Episódio ${"%02d".format(ep.number)}"
+                                        },
+                                        fontFamily = InterFamily,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 13.sp,
+                                        color = KairoColors.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = ep.audioType ?: "HLS",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 10.sp,
+                                        color = KairoColors.Muted,
+                                    )
+                                }
+                                KairoBadge(if (isCurrent) "REPRODUZINDO" else "PLAY", hot = isCurrent)
                             }
                         }
                     }

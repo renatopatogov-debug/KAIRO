@@ -5,14 +5,18 @@ import com.kairo.app.core.KairoDnsPolicy
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.SapisidAuth
+import com.kairo.app.core.YoutubeChunkRangePlanner
+import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.providers.AnimeEpisodeNumbering
 import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.LrcParser
 import com.kairo.app.providers.MusicPlaylistParser
 import com.kairo.app.providers.SfhdParser
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeParser
+import com.kairo.app.providers.YouTubeProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -253,5 +257,52 @@ class KairoCoreAndParsersTest {
             MusicPlaylistParser.extractPlaylistBrowseId("VLLM"),
         )
         assertNull(MusicPlaylistParser.extractPlaylistBrowseId("https://example.com/not-a-playlist"))
+    }
+
+    @Test
+    fun `YoutubeChunkRangePlanner chunks videoplayback URLs and resolves client User-Agent`() {
+        val adaptiveUrl = "https://rr2.googlevideo.com/videoplayback?expire=1&c=VISIONOS&clen=4779174&itag=251"
+        val hlsUrl = "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1/file/index.m3u8"
+        assertTrue(YoutubeChunkRangePlanner.shouldChunkVideoPlayback(adaptiveUrl))
+        assertFalse(YoutubeChunkRangePlanner.shouldChunkVideoPlayback(hlsUrl))
+        assertFalse(YoutubeChunkRangePlanner.shouldChunkVideoPlayback("$adaptiveUrl&range=0-100"))
+
+        assertEquals(4_779_174L, YoutubeChunkRangePlanner.extractClen(adaptiveUrl))
+        assertEquals(4_779_174L, YoutubeChunkRangePlanner.parseContentRangeTotal("bytes 0-524287/4779174"))
+        assertEquals(524_287L, YoutubeChunkRangePlanner.computeChunkEnd(0L, -1L, 4_779_174L))
+        assertEquals(4_779_173L, YoutubeChunkRangePlanner.computeChunkEnd(4_700_000L, -1L, 4_779_174L))
+
+        val chunkUrl = YoutubeChunkRangePlanner.buildChunkUrl(adaptiveUrl, 0L, 524_287L, 3)
+        assertTrue(chunkUrl.contains("&range=0-524287"))
+        assertTrue(chunkUrl.contains("&rn=3"))
+
+        assertEquals(
+            YouTubeProvider.VISIONOS_USER_AGENT,
+            YoutubeChunkRangePlanner.resolveUserAgentForUrl(adaptiveUrl),
+        )
+        assertEquals(
+            YouTubeProvider.ANDROID_USER_AGENT,
+            YoutubeChunkRangePlanner.resolveUserAgentForUrl("https://rr2.googlevideo.com/videoplayback?c=ANDROID&itag=18"),
+        )
+    }
+
+    @Test
+    fun `AnimeEpisodeNumbering recovers true episode numbers when Otakulogia repeats total count`() {
+        // Otakulogia often puts total season episode count (12) on every row
+        assertEquals(1, AnimeEpisodeNumbering.extractEpisodeNumber("T01 EP. 01 - April 1X", 12, 1, allRawSame = true))
+        assertEquals(12, AnimeEpisodeNumbering.extractEpisodeNumber("T01 EP. 12 - Final", 12, 12, allRawSame = true))
+        assertEquals(41, AnimeEpisodeNumbering.extractEpisodeNumber("T02 EP. 41 - Deus", 10, 1, allRawSame = true))
+        assertEquals(4, AnimeEpisodeNumbering.extractEpisodeNumber("Episódio 4", 50, 4, allRawSame = true))
+        assertEquals(3, AnimeEpisodeNumbering.extractEpisodeNumber("Prólogo Especial", 50, 3, allRawSame = true))
+
+        val sorted = AnimeEpisodeNumbering.sortSeasons(
+            listOf(
+                AnimeSeason("s5", 1134, "Temporada 05 | Legendado", "LEG"),
+                AnimeSeason("s1d", 2574, "Temporada 01 | Dublado", "DUB"),
+                AnimeSeason("s1l", 2573, "Temporada 01 | Legendado", "LEG"),
+                AnimeSeason("ova", 9000, "Especiais - OVAs | Legendado", "LEG"),
+            ),
+        )
+        assertEquals(listOf("s1l", "s1d", "s5", "ova"), sorted.map { it.id })
     }
 }
