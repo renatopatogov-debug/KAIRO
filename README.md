@@ -1,50 +1,50 @@
-# OtakuVerse
+# KAIRO
 
-Hub pessoal desenvolvido para reunir **animes**, **mangás** e um **arcade de jogos e utilitários P2P** em uma única interface PWA rápida, responsiva e *local-first*.
+> A evolução nativa do **OtakuVerse** — mesmo DNA, novo corpo. Repo de desenvolvimento da fase "app real": ponte nativa para conexões diretas do dispositivo, fontes que banem IP de datacenter (MangaPlus), player de música/vídeo e a infraestrutura híbrida que sustenta tudo.
 
-**Acesse online:** [otakuversehub.netlify.app](https://otakuversehub.netlify.app)
-
----
-
-## O que tem no projeto
-
-- **Animes:**
-  - Catálogo completo, busca unificada e filtros por gênero/áudio (**LEG** / **DUB**).
-  - Enriquecimento automático com notas do AniList, títulos localizados em pt-BR (`ani.zip`), trailer e recomendações diretas.
-  - Player com failover entre **Otakulogia (SD/HD/FHD)**, **Tomato (1080p FHD)** e **animesfhd (HLS via `hls.js`)**, pular abertura/encerramento (AniSkip — atalho `S`), velocidade (`1x`–`2x`), PiP, atalhos de teclado (`Espaço`/`K`, `J`/`L` ou `←`/`→`, `F`, `M`), duplo-toque lateral no celular, botão **Próximo EP** com autoplay opcional (5s) e memória de fonte por obra.
-  - Fontes alternativas de busca/player com isolamento em `sandbox` contra pop-ups no embed secundário.
-- **Mangás:**
-  - Catálogo popular e busca avançada (MangaDex) com filtros combináveis de **Status**, **Demografia** e **Ordenação**, mais fallback de capítulos via KakaManga.
-  - Leitor com modos **Webtoon (vertical contínuo)**, **Mangá (RTL)** e **Ocidental (LTR)**, ajuste de largura, **Modo Foco / Imersivo** (`H`), retomada na **página exata** lida (`Pág. X / Y`), barra deslizante de página e prefetch inteligente das próximas páginas/capítulo.
-  - **Downloads offline** individuais ou em lote (*"Baixar próximos 5"*) com proteção de persistência (`navigator.storage.persist()`) no PWA.
-- **Biblioteca, Busca Instantânea & Sync P2P:**
-  - Busca instantânea (`Ctrl+K` ou `/`) com sugestões ao vivo de animes/mangás e buscas recentes.
-  - Temas **Escuro**, **Preto Puro AMOLED** e **Claro** e Bottom Tab Bar nativa no mobile.
-  - Sem conta ou login: **Exportar / Importar `.json`** e **Sync QR / P2P** para espelhar favoritos e histórico entre PC e celular via WebRTC criptografado com AES-GCM-256.
-  - OpenGraph e cards dinâmicos (`generateMetadata`) ao compartilhar links de obras no WhatsApp, Discord ou Telegram.
-- **Arcade & Laboratório (Offline-ready + Modo Teatro):**
-  - **GhostChat:** chat P2P criptografado ponta a ponta com código curto de 6 dígitos, câmera QR, verificação visual DTLS (SAS emojis), troca de áudio/arquivos até 100 MB e relay híbrido (`/api/ghostchat/*` + ICE/TURN dinâmico).
-  - **Pure P2P Share:** envio direto de múltiplos arquivos via WebRTC + `showSaveFilePicker` / File System Access com barra de velocidade, ETA, wake-lock e relay `/api/p2p/signal`.
-  - **Jogos & Acervo:** `Roguelike RPG V2`, `Roguelike Clássico`, `Spyfall`, `Sueca`, `NEXUS` e `Acervo Print & Play` (via proxy server-side `/api/arcade/acervo` sem expor chaves no HTML), abrindo na aba atual, em nova aba ou em **Modo Teatro** integrado.
+**Repositório de produção (PWA estável):** [OtakuVerse-netlify-src](https://github.com/renatopatogov-debug/OtakuVerse-netlify-src) → otakuversehub.netlify.app
+**Este repo:** aqui o erro é permitido. Nada do que quebrar aqui derruba o site.
 
 ---
 
-## Stack & Arquitetura
+## Missão
 
-- **Framework:** Next.js 16 (App Router + `next/dynamic`) + React 19 + TypeScript estrito
-- **Estilização & UI:** Tailwind CSS v4 + Radix Dialog + `lucide-react`
-- **Performance & Infraestrutura:**
-  - Cache em Borda na CDN Netlify (`stale-while-revalidate` + `Netlify-Vary`), Service Worker v9 e cache L1/L2 opcional (`Upstash Redis REST` / `Netlify Blobs`)
-  - Timeouts upstream calibrados (`<= 6.5s`), proteção anti-hotlink e headers HTTP de segurança em [netlify.toml](netlify.toml)
-- **Hospedagem & CI:** Netlify (`@netlify/plugin-nextjs`) + GitHub Actions ([ci.yml](.github/workflows/ci.yml))
+Transformar o PWA OtakuVerse em um app Android de verdade, adotando a arquitetura híbrida:
 
----
+| Camada | Responsabilidade |
+|---|---|
+| **Web (TWA/WebView)** | UI única, hot-update instantâneo, Cache API offline |
+| **Ponte nativa (JS → Kotlin)** | HTTP sem CORS saindo do IP residencial do usuário |
+| **Proxy Netlify** | Segredos (`TOMATO_TOKEN`, `GDRIVE_API_KEY`), HLS rewriting e plano B |
+| **Cliente** | Estado local (`localStorage` + Cache API), sempre |
 
-## Executando localmente
+Fontes que banem datacenter (MangaPlus, Sakura, comix.to) passam a ir **direto do celular**; o que tem chave ou rewriting pesado fica no proxy.
+
+## O que o KAIRO herdou do OtakuVerse
+
+- **Animes:** failover Otakulogia → Tomato (1080p FHD) → animesfhd (HLS), AniSkip, PiP, autoplay do próximo EP
+- **Mangás:** MangaDex + fallback KakaManga, leitor Webtoon/RTL/LTR, retomada na página exata, downloads offline com persistência
+- **P2P:** GhostChat (chat E2E + arquivos) e Pure P2P Share, sinalização própria + TURN dinâmico
+- **Biblioteca local-first:** favoritos/histórico em `localStorage`, export `.json`, sync QR/P2P (AES-GCM-256)
+- **Arcade:** Roguelike, Spyfall, Sueca, NEXUS, Acervo Print & Play
+
+## Roadmap
+
+- **Fase 0 — Semente:** import do código OtakuVerse + docs (este momento)
+- **Fase 1 — Casca nativa + ponte:** WebView/Capacitor, `NativeHttp`, `smartFetch()` com roteamento por fonte, pilot MangaPlus
+- **Fase 2 — Player Música & Vídeo:** Media3/ExoPlayer + NewPipe Extractor, background com Foreground Service, SponsorBlock
+- **Fase 3 — Consolidar:** MangaDex direto com fallback, limpeza do legado, releases via GitHub
+
+Detalhes e critérios de aceite: [docs/ROADMAP.md](docs/ROADMAP.md)
+Inventário completo de APIs: [docs/API_REFERENCE.md](docs/API_REFERENCE.md)
+
+## Rodando (fase atual)
 
 ```bash
 npm install
 npm run dev
 ```
 
-Veja [.env.example](.env.example) caso queira configurar variáveis de ambiente opcionais (`TOMATO_TOKEN`, `GDRIVE_API_KEY`, credenciais `CF_TURN_*` / `TURN_*` para NAT simétrico ou cache L2 distribuído). Para relatos de segurança, consulte [SECURITY.md](SECURITY.md).
+## Distribuição
+
+Via GitHub Releases (APK sideload) — mesma via já usada pelo Bubblewrap. Play Store não está nos planos.
