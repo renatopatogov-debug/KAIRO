@@ -1,10 +1,15 @@
 package com.kairo.app
 
+import com.kairo.app.core.AudioRepeatMode
+import com.kairo.app.core.KairoDnsPolicy
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.OfflineTabPolicy
+import com.kairo.app.core.SapisidAuth
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.KakaMangaHelper
+import com.kairo.app.providers.LrcParser
+import com.kairo.app.providers.MusicPlaylistParser
 import com.kairo.app.providers.SfhdParser
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeParser
@@ -59,13 +64,13 @@ class KairoCoreAndParsersTest {
             offlineMangaCount = 2,
             offlineMusicCount = 1,
         )
-        assertTrue(OfflineTabPolicy.isTabDimmed(true, KairoTab.ANIMES, counts))
-        assertFalse(OfflineTabPolicy.isTabDimmed(true, KairoTab.MANGAS, counts))
+        assertTrue(OfflineTabPolicy.isTabDimmed(true, KairoTab.YOUTUBE, counts))
+        assertFalse(OfflineTabPolicy.isTabDimmed(true, KairoTab.OTAKU, counts))
         assertFalse(OfflineTabPolicy.isTabDimmed(true, KairoTab.HOME, counts))
-        assertFalse(OfflineTabPolicy.isTabDimmed(false, KairoTab.ANIMES, counts))
+        assertFalse(OfflineTabPolicy.isTabDimmed(false, KairoTab.YOUTUBE, counts))
 
         assertEquals(KairoTab.HOME, OfflineTabPolicy.redirectTabIfEmpty(true, KairoTab.YOUTUBE, counts))
-        assertEquals(KairoTab.MANGAS, OfflineTabPolicy.redirectTabIfEmpty(true, KairoTab.MANGAS, counts))
+        assertEquals(KairoTab.OTAKU, OfflineTabPolicy.redirectTabIfEmpty(true, KairoTab.OTAKU, counts))
     }
 
     @Test
@@ -146,5 +151,107 @@ class KairoCoreAndParsersTest {
         assertEquals("Teenage Engineering & UI", videos[0].title)
         assertEquals("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg", videos[0].thumbnailUrl)
         assertEquals("2026-11-28", videos[0].publishedText)
+    }
+
+    @Test
+    fun `KairoDnsPolicy isolates DoH strictly to MangaDex and keeps YouTube and Animes direct`() {
+        // MangaDex uses DoH when enabled
+        assertTrue(KairoDnsPolicy.shouldUseDoh("api.mangadex.org", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("uploads.mangadex.org", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("cmdxd98sb0x3yprd.mangadex.network", dohEnabled = true))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("api.mangadex.org", dohEnabled = false))
+
+        // YouTube / Music / googlevideo MUST ALWAYS be direct
+        assertTrue(KairoDnsPolicy.isStrictDirectHost("music.youtube.com"))
+        assertTrue(KairoDnsPolicy.isStrictDirectHost("youtubei.googleapis.com"))
+        assertTrue(KairoDnsPolicy.isStrictDirectHost("rr2---sn-4g5ednsz.googlevideo.com"))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("music.youtube.com", dohEnabled = true))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("youtubei.googleapis.com", dohEnabled = true))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("rr2---sn-4g5ednsz.googlevideo.com", dohEnabled = true))
+
+        // Non-blocked anime/manga APIs use system DNS directly (no DoH overhead)
+        assertFalse(KairoDnsPolicy.shouldUseDoh("api.otakulogia.com", dohEnabled = true))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("animesfhd.net", dohEnabled = true))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("www.kakamanga.com", dohEnabled = true))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("img-r1.2xstorage.com", dohEnabled = true))
+    }
+
+    @Test
+    fun `LrcParser parses synced timestamps and resolves active line index`() {
+        val lrc = """
+            [00:18.50] O tempo passa devagar
+            [00:38.00] Sem notificacao
+            [01:02.25] So o grave batendo limpo
+        """.trimIndent()
+        val lines = LrcParser.parseSyncedLrc(lrc)
+        assertEquals(3, lines.size)
+        assertEquals(18_500L, lines[0].timeMs)
+        assertEquals(62_250L, lines[2].timeMs)
+        assertEquals(0, LrcParser.activeLineIndex(lines, 20_000L))
+        assertEquals(1, LrcParser.activeLineIndex(lines, 40_000L))
+        assertEquals(2, LrcParser.activeLineIndex(lines, 90_000L))
+    }
+
+    @Test
+    fun `MediaSessionCoordinator handles repeat shuffle sleep timer and queue jump`() {
+        val coord = MediaSessionCoordinator()
+        val tracks = listOf(
+            MusicTrack("1", "Track 1", "A"),
+            MusicTrack("2", "Track 2", "B"),
+            MusicTrack("3", "Track 3", "C"),
+        )
+        coord.setQueueAndPlay(tracks, 0)
+        coord.selectQueueIndex(2)
+        assertEquals("3", coord.state.currentTrack?.id)
+
+        coord.toggleShuffle()
+        assertTrue(coord.state.shuffleEnabled)
+        coord.nextTrack { 0 }
+        assertEquals("1", coord.state.currentTrack?.id)
+
+        assertEquals(AudioRepeatMode.OFF, coord.state.repeatMode)
+        coord.cycleRepeatMode()
+        assertEquals(AudioRepeatMode.ALL, coord.state.repeatMode)
+        coord.cycleRepeatMode()
+        assertEquals(AudioRepeatMode.ONE, coord.state.repeatMode)
+        coord.cycleRepeatMode()
+        assertEquals(AudioRepeatMode.OFF, coord.state.repeatMode)
+
+        coord.setSleepTimer(15, 1000L)
+        assertEquals(15, coord.state.sleepTimerMinutes)
+        assertEquals(901_000L, coord.state.sleepTimerEndsAtMs)
+    }
+
+    @Test
+    fun `SapisidAuth extracts SAPISID and computes deterministic SAPISIDHASH header`() {
+        val cookie = "SID=abc; SAPISID=test_sapisid_value/123; HSID=xyz"
+        assertTrue(SapisidAuth.hasValidGoogleSession(cookie))
+        assertEquals("test_sapisid_value/123", SapisidAuth.extractSapisid(cookie))
+
+        val headers = SapisidAuth.buildAuthHeaders(cookie, "https://music.youtube.com", epochSeconds = 1700000000L)
+        assertEquals(cookie, headers["Cookie"])
+        assertEquals("https://music.youtube.com", headers["X-Origin"])
+        val auth = headers["Authorization"].orEmpty()
+        assertTrue(auth.startsWith("SAPISIDHASH 1700000000_"))
+        assertEquals("SAPISIDHASH 1700000000_".length + 40, auth.length)
+
+        assertFalse(SapisidAuth.hasValidGoogleSession("PREF=tz=America.Sao_Paulo"))
+    }
+
+    @Test
+    fun `MusicPlaylistParser extracts browseId from YT Music URLs and raw IDs`() {
+        assertEquals(
+            "VLPL1234567890abcdef",
+            MusicPlaylistParser.extractPlaylistBrowseId("https://music.youtube.com/playlist?list=PL1234567890abcdef"),
+        )
+        assertEquals(
+            "VLOLAK5uy_abc123",
+            MusicPlaylistParser.extractPlaylistBrowseId("https://www.youtube.com/playlist?list=OLAK5uy_abc123&si=xyz"),
+        )
+        assertEquals(
+            "VLLM",
+            MusicPlaylistParser.extractPlaylistBrowseId("VLLM"),
+        )
+        assertNull(MusicPlaylistParser.extractPlaylistBrowseId("https://example.com/not-a-playlist"))
     }
 }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,7 +25,7 @@ val KairoJson = Json {
     encodeDefaults = true
 }
 
-class TtlMemoryCache(private val maxEntries: Int = 250) {
+class TtlMemoryCache(private val maxEntries: Int = 300) {
     private data class Entry(val value: Any, val expiresAtMs: Long)
     private val map = ConcurrentHashMap<String, Entry>()
 
@@ -49,16 +50,55 @@ class TtlMemoryCache(private val maxEntries: Int = 250) {
         map[key] = Entry(value, System.currentTimeMillis() + ttlMs)
     }
 
+    fun remove(key: String) {
+        map.remove(key)
+    }
+
     fun clear() = map.clear()
+}
+
+/**
+ * Pure DNS routing policy (unit-tested on JVM).
+ *
+ * - YouTube / YT Music / googlevideo.com MUST NEVER pass through DoH, proxies, or Cloudflare
+ *   because stream URLs are IP/geo-bound to the device's direct network context (Metrolist/Vivi rule).
+ * - Only MangaDex domains (`mangadex.org`, `mangadex.network`) suffer Brazilian ISP DNS blocks
+ *   and need Cloudflare DoH. All other APIs (Otakulogia, AnimesFHD, KakaManga, AniList, etc.)
+ *   resolve directly via Android system DNS for lowest latency.
+ */
+object KairoDnsPolicy {
+    fun isStrictDirectHost(hostname: String): Boolean {
+        val lower = hostname.lowercase()
+        return lower == "youtube.com" ||
+            lower.endsWith(".youtube.com") ||
+            lower == "youtu.be" ||
+            lower.endsWith(".youtu.be") ||
+            lower.endsWith("googlevideo.com") ||
+            lower.endsWith("youtubei.googleapis.com") ||
+            lower.endsWith("ytimg.com") ||
+            lower.endsWith("ggpht.com") ||
+            lower.endsWith("googleusercontent.com")
+    }
+
+    fun shouldUseDoh(hostname: String, dohEnabled: Boolean): Boolean {
+        if (!dohEnabled) return false
+        val lower = hostname.lowercase()
+        if (isStrictDirectHost(lower)) return false
+        return lower == "mangadex.org" ||
+            lower.endsWith(".mangadex.org") ||
+            lower == "mangadex.network" ||
+            lower.endsWith(".mangadex.network")
+    }
 }
 
 class KairoHttpClient(context: Context) {
 
     companion object {
         const val BROWSER_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         const val KAIRO_UA = "KAIRO-Android/1.0"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        private const val DNS_CACHE_TTL_MS = 10 * 60_000L
     }
 
     val cache = TtlMemoryCache()
@@ -66,9 +106,15 @@ class KairoHttpClient(context: Context) {
     @Volatile
     var dohEnabled: Boolean = true
 
+    private data class CachedDns(val addresses: List<InetAddress>, val expiresAtMs: Long)
+    private val dohCache = ConcurrentHashMap<String, CachedDns>()
+
+    private val sharedPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+
     private val bootstrapClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectionPool(sharedPool)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
     private val dohDns = DnsOverHttps.Builder()
@@ -90,7 +136,6 @@ class KairoHttpClient(context: Context) {
         if (req.header("User-Agent") == null) {
             val ua = when {
                 host.endsWith("mangadex.org") || host.endsWith("mangadex.network") -> KAIRO_UA
-                host.contains("tomatoanimes") || host.contains("betomato") -> "okhttp/4.11.0"
                 else -> BROWSER_UA
             }
             builder.header("User-Agent", ua)
@@ -112,31 +157,50 @@ class KairoHttpClient(context: Context) {
         chain.proceed(builder.build())
     }
 
+    /**
+     * Direct OkHttpClient with Android system DNS only (zero DoH, zero Cloudflare, zero Referer injection).
+     * Used exclusively for YouTube InnerTube, YouTube Music, googlevideo.com streams, and LRCLIB.
+     */
+    val directOkHttp: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(sharedPool)
+        .dns(okhttp3.Dns.SYSTEM)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    /**
+     * General OkHttpClient with selective Cloudflare DoH ONLY for ISP-blocked MangaDex domains
+     * (cached 10 min in memory to eliminate repeated DoH overhead).
+     */
     val okHttp: OkHttpClient = OkHttpClient.Builder()
-        .cache(Cache(File(context.cacheDir, "http_cache"), 30L * 1024L * 1024L))
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .connectionPool(sharedPool)
+        .cache(Cache(File(context.cacheDir, "http_cache"), 40L * 1024L * 1024L))
+        .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .dns(
             object : okhttp3.Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    val lower = hostname.lowercase()
-                    val shouldUseDoh = dohEnabled && (
-                        lower.endsWith("mangadex.org") ||
-                            lower.endsWith("mangadex.network") ||
-                            lower.endsWith("2xstorage.com") ||
-                            lower.endsWith("kakamanga.com") ||
-                            lower.endsWith("otakulogia.com") ||
-                            lower.endsWith("animesfhd.net")
-                        )
-                    return if (shouldUseDoh) {
-                        try {
-                            dohDns.lookup(hostname)
-                        } catch (_: Throwable) {
+                    if (!KairoDnsPolicy.shouldUseDoh(hostname, dohEnabled)) {
+                        return okhttp3.Dns.SYSTEM.lookup(hostname)
+                    }
+                    val key = hostname.lowercase()
+                    val now = System.currentTimeMillis()
+                    dohCache[key]?.takeIf { it.expiresAtMs > now && it.addresses.isNotEmpty() }?.let {
+                        return it.addresses
+                    }
+                    return try {
+                        val resolved = dohDns.lookup(hostname)
+                        if (resolved.isNotEmpty()) {
+                            dohCache[key] = CachedDns(resolved, now + DNS_CACHE_TTL_MS)
+                            resolved
+                        } else {
                             okhttp3.Dns.SYSTEM.lookup(hostname)
                         }
-                    } else {
+                    } catch (_: Throwable) {
                         okhttp3.Dns.SYSTEM.lookup(hostname)
                     }
                 }
@@ -145,16 +209,36 @@ class KairoHttpClient(context: Context) {
         .addInterceptor(smartHeaderInterceptor)
         .build()
 
+    private fun clientFor(base: OkHttpClient, timeoutMs: Long): OkHttpClient {
+        return if (timeoutMs != 15_000L) {
+            base.newBuilder()
+                .connectTimeout(timeoutMs.coerceAtMost(8_000L), TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            base
+        }
+    }
+
     suspend fun getText(
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 8_500L,
+    ): String = executeGetText(okHttp, url, headers, timeoutMs)
+
+    suspend fun getTextDirect(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000L,
+    ): String = executeGetText(directOkHttp, url, headers, timeoutMs)
+
+    private suspend fun executeGetText(
+        base: OkHttpClient,
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long,
     ): String = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs != 15_000L) {
-            okHttp.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        } else {
-            okHttp
-        }
+        val client = clientFor(base, timeoutMs)
         val rb = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> rb.header(k, v) }
         client.newCall(rb.build()).execute().use { res ->
@@ -170,12 +254,23 @@ class KairoHttpClient(context: Context) {
         bodyJson: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 8_500L,
+    ): String = executePostJson(okHttp, url, bodyJson, headers, timeoutMs)
+
+    suspend fun postJsonDirect(
+        url: String,
+        bodyJson: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000L,
+    ): String = executePostJson(directOkHttp, url, bodyJson, headers, timeoutMs)
+
+    private suspend fun executePostJson(
+        base: OkHttpClient,
+        url: String,
+        bodyJson: String,
+        headers: Map<String, String>,
+        timeoutMs: Long,
     ): String = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs != 15_000L) {
-            okHttp.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        } else {
-            okHttp
-        }
+        val client = clientFor(base, timeoutMs)
         val rb = Request.Builder()
             .url(url)
             .post(bodyJson.toRequestBody(JSON_MEDIA))
@@ -194,8 +289,21 @@ class KairoHttpClient(context: Context) {
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 12_000L,
+    ): ByteArray = executeGetBytes(okHttp, url, headers, timeoutMs)
+
+    suspend fun getBytesDirect(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 25_000L,
+    ): ByteArray = executeGetBytes(directOkHttp, url, headers, timeoutMs)
+
+    private suspend fun executeGetBytes(
+        base: OkHttpClient,
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long,
     ): ByteArray = withContext(Dispatchers.IO) {
-        val client = okHttp.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        val client = clientFor(base, timeoutMs)
         val rb = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> rb.header(k, v) }
         client.newCall(rb.build()).execute().use { res ->

@@ -4,8 +4,12 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import okio.Path.Companion.toOkioPath
+import com.kairo.app.core.GoogleAuthManager
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoStore
 import com.kairo.app.core.MediaManager
@@ -22,6 +26,8 @@ import kotlinx.coroutines.launch
 class KairoApplication : Application(), SingletonImageLoader.Factory {
 
     lateinit var httpClient: KairoHttpClient
+        private set
+    lateinit var googleAuth: GoogleAuthManager
         private set
     lateinit var store: KairoStore
         private set
@@ -43,6 +49,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         httpClient = KairoHttpClient(this)
+        googleAuth = GoogleAuthManager(this, httpClient)
         store = KairoStore(this)
         animeProvider = AnimeProvider(httpClient)
         mangaProvider = MangaProvider(httpClient)
@@ -62,6 +69,17 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(context)
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { httpClient.okHttp }))
+            }
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .build()
             }
             .crossfade(true)
             .build()

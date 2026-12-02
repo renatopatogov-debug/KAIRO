@@ -2,16 +2,93 @@ package com.kairo.app.providers
 
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
+import com.kairo.app.core.SapisidAuth
 import com.kairo.app.model.MusicTrack
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
+
+data class LyricLine(
+    val timeMs: Long,
+    val text: String,
+)
+
+data class CloudMusicPlaylist(
+    val id: String,
+    val browseId: String,
+    val title: String,
+    val subtitle: String = "YT MUSIC",
+    val artworkUrl: String? = null,
+    val isAccountPlaylist: Boolean = true,
+)
+
+object MusicPlaylistParser {
+    private val LIST_PARAM_REGEX = Regex("[?&]list=([A-Za-z0-9_-]+)")
+    private val RAW_LIST_ID_REGEX = Regex("^(?:VL)?(?:PL|OLAK|RDCLAK|LM|LL)[A-Za-z0-9_-]+$")
+
+    fun extractPlaylistBrowseId(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        val fromUrl = LIST_PARAM_REGEX.find(trimmed)?.groupValues?.get(1)
+        val rawId = fromUrl ?: trimmed.takeIf { RAW_LIST_ID_REGEX.matches(it) } ?: return null
+        return if (rawId.startsWith("VL")) rawId else "VL$rawId"
+    }
+}
+
+object LrcParser {
+    private val LINE_REGEX = Regex("^\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]\\s*(.*)$")
+
+    fun parseSyncedLrc(raw: String?): List<LyricLine> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<LyricLine>()
+        for (line in raw.lineSequence()) {
+            val m = LINE_REGEX.matchEntire(line.trim()) ?: continue
+            val min = m.groupValues[1].toLongOrNull() ?: continue
+            val sec = m.groupValues[2].toLongOrNull() ?: continue
+            val fracStr = m.groupValues[3]
+            val ms = when (fracStr.length) {
+                0 -> 0L
+                1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+                2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+                else -> (fracStr.take(3).toLongOrNull() ?: 0L)
+            }
+            val text = m.groupValues[4].trim()
+            if (text.isNotEmpty()) {
+                out.add(LyricLine(timeMs = min * 60_000L + sec * 1000L + ms, text = text))
+            }
+        }
+        return out.sortedBy { it.timeMs }
+    }
+
+    fun parsePlainLyrics(raw: String?): List<LyricLine> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { LyricLine(timeMs = -1L, text = it) }
+            .toList()
+    }
+
+    fun activeLineIndex(lines: List<LyricLine>, positionMs: Long): Int {
+        if (lines.isEmpty() || lines.first().timeMs < 0L) return -1
+        var active = 0
+        for (i in lines.indices) {
+            if (positionMs >= lines[i].timeMs) {
+                active = i
+            } else {
+                break
+            }
+        }
+        return active
+    }
+}
 
 class MusicProvider(
     private val http: KairoHttpClient,
@@ -19,16 +96,27 @@ class MusicProvider(
 ) {
     companion object {
         private const val YTM_API = "https://music.youtube.com/youtubei/v1"
+        private const val YTM_CLIENT_VERSION = "1.20250310.01.00"
         private const val YTM_SONGS_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
+        private const val LRCLIB_API = "https://lrclib.net/api"
     }
 
-    private fun webRemixContext(): JsonObject = buildJsonObject {
+    private fun webRemixContext(visitorData: String?): JsonObject = buildJsonObject {
         put("client", buildJsonObject {
             put("clientName", "WEB_REMIX")
-            put("clientVersion", "1.20241118.01.00")
+            put("clientVersion", YTM_CLIENT_VERSION)
             put("hl", "pt")
             put("gl", "BR")
+            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
         })
+    }
+
+    private fun isUsableCustomEndpoint(endpoint: String): Boolean {
+        val base = endpoint.trim().trimEnd('/')
+        if (!base.startsWith("http")) return false
+        // Skip dead legacy placeholder if user hasn't configured a real server
+        if (base == "http://localhost:8000/api/music") return false
+        return true
     }
 
     suspend fun searchMusic(
@@ -40,13 +128,13 @@ class MusicProvider(
         if (q.isEmpty()) return emptyList()
 
         // 1. Optional Custom Backend (Metrolist / Vivi / FastAPI self-hosted)
-        val base = customMusicEndpoint.trim().trimEnd('/')
-        if (base.startsWith("http")) {
+        if (isUsableCustomEndpoint(customMusicEndpoint)) {
+            val base = customMusicEndpoint.trim().trimEnd('/')
             val custom = runCatching { searchCustomBackend(q, base) }.getOrDefault(emptyList())
             if (custom.isNotEmpty()) return custom
         }
 
-        // 2. Built-in YT Music InnerTube WEB_REMIX
+        // 2. Built-in YT Music InnerTube WEB_REMIX (Direct, zero DoH/proxy)
         val ytm = runCatching { searchYtMusicInnerTube(q) }.getOrDefault(emptyList())
         if (ytm.isNotEmpty()) return ytm
 
@@ -66,8 +154,7 @@ class MusicProvider(
 
     private suspend fun searchCustomBackend(query: String, baseUrl: String): List<MusicTrack> {
         val enc = URLEncoder.encode(query, "UTF-8")
-        // Fast timeout (2.0s) so offline/missing localhost never stalls UI
-        val raw = http.getText("$baseUrl/search?q=$enc", timeoutMs = 2_000L)
+        val raw = http.getTextDirect("$baseUrl/search?q=$enc", timeoutMs = 1_800L)
         val root = KairoJson.parseToJsonElement(raw)
         val arr = when (root) {
             is JsonArray -> root
@@ -103,20 +190,27 @@ class MusicProvider(
     }
 
     private suspend fun searchYtMusicInnerTube(query: String): List<MusicTrack> {
+        val visitor = youtube.getVisitorData()
         val body = buildJsonObject {
-            put("context", webRemixContext())
+            put("context", webRemixContext(visitor))
             put("query", query)
             put("params", YTM_SONGS_PARAMS)
         }.toString()
 
-        val raw = http.postJson(
+        val hdrs = LinkedHashMap<String, String>().apply {
+            put("User-Agent", KairoHttpClient.BROWSER_UA)
+            put("Origin", "https://music.youtube.com")
+            put("Referer", "https://music.youtube.com/")
+            put("X-YouTube-Client-Name", "67")
+            put("X-YouTube-Client-Version", YTM_CLIENT_VERSION)
+            if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+        }
+
+        val raw = http.postJsonDirect(
             "$YTM_API/search?prettyPrint=false",
             body,
-            headers = mapOf(
-                "Origin" to "https://music.youtube.com",
-                "Referer" to "https://music.youtube.com/",
-            ),
-            timeoutMs = 7_500L,
+            headers = hdrs,
+            timeoutMs = 7_000L,
         )
         val root = KairoJson.parseToJsonElement(raw).jsonObject
         val out = ArrayList<MusicTrack>()
@@ -131,6 +225,12 @@ class MusicProvider(
         return runs.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
             .joinToString("")
             .takeIf { it.isNotBlank() }
+    }
+
+    private fun upgradeThumbResolution(url: String?): String? {
+        if (url.isNullOrBlank()) return url
+        // Upgrade googleusercontent thumbnails from tiny 60x60/120x120 to crisp 544x544 square album art
+        return url.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w544-h544-l90-rj")
     }
 
     private fun collectMusicItems(el: JsonElement, out: MutableList<MusicTrack>) {
@@ -154,12 +254,14 @@ class MusicProvider(
                     val meta = readFlexText(cols.getOrNull(1)).orEmpty()
                     val parts = meta.split("•").map { it.trim() }.filter { it.isNotEmpty() }
                     val artist = parts.firstOrNull() ?: "YT Music"
+                    val album = if (parts.size >= 3) parts[1] else null
                     val duration = parts.lastOrNull()?.takeIf { it.contains(":") } ?: "03:30"
-                    val thumb = (((item["thumbnail"] as? JsonObject)
+                    val rawThumb = (((item["thumbnail"] as? JsonObject)
                         ?.get("musicThumbnailRenderer") as? JsonObject)
                         ?.get("thumbnail") as? JsonObject)
                         ?.get("thumbnails")?.let { (it as? JsonArray)?.lastOrNull() }
                         ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+                    val thumb = upgradeThumbResolution(rawThumb)
                         ?: videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
 
                     if (!videoId.isNullOrBlank() && !title.isNullOrBlank()) {
@@ -168,6 +270,7 @@ class MusicProvider(
                                 id = videoId,
                                 title = title,
                                 artist = artist,
+                                album = album,
                                 durationText = duration,
                                 artworkUrl = thumb,
                                 source = "ytmusic",
@@ -183,22 +286,238 @@ class MusicProvider(
         }
     }
 
-    suspend fun resolveAudioStreamUrl(
+    suspend fun resolveAudioStream(
         trackId: String,
         customMusicEndpoint: String,
-        customYtEndpoint: String = "https://pipedapi.kavin.rocks",
-    ): String? {
-        val base = customMusicEndpoint.trim().trimEnd('/')
-        if (base.startsWith("http")) {
+        customYtEndpoint: String = "",
+    ): ResolvedAudioStream? {
+        if (isUsableCustomEndpoint(customMusicEndpoint)) {
+            val base = customMusicEndpoint.trim().trimEnd('/')
             val customUrl = runCatching {
-                val raw = http.getText("$base/stream/$trackId", timeoutMs = 2_000L)
+                val raw = http.getTextDirect("$base/stream/$trackId", timeoutMs = 1_800L)
                 val obj = KairoJson.parseToJsonElement(raw).jsonObject
                 obj["streamUrl"]?.jsonPrimitive?.contentOrNull
                     ?: obj["url"]?.jsonPrimitive?.contentOrNull
                     ?: obj["audioUrl"]?.jsonPrimitive?.contentOrNull
             }.getOrNull()
-            if (!customUrl.isNullOrBlank()) return customUrl
+            if (!customUrl.isNullOrBlank()) {
+                return ResolvedAudioStream(
+                    url = customUrl,
+                    codec = "CUSTOM",
+                    bitrateKbps = 0,
+                    sourceLabel = "KAIRO AUDIO · SERVER",
+                )
+            }
         }
-        return youtube.resolveAudioOnlyUrl(trackId, customYtEndpoint)
+        return youtube.resolveAudioStream(trackId, customYtEndpoint)
+    }
+
+    suspend fun resolveAudioStreamUrl(
+        trackId: String,
+        customMusicEndpoint: String,
+        customYtEndpoint: String = "",
+    ): String? {
+        return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint)?.url
+    }
+
+    fun invalidateAudioCache(trackId: String) {
+        youtube.invalidateAudioCache(trackId)
+    }
+
+    /* ==================== Conta Google & Importação de Playlists (YT Music WEB_REMIX) ==================== */
+
+    private suspend fun ytmBrowse(browseId: String, cookieHeader: String? = null): JsonObject? {
+        val visitor = youtube.getVisitorData()
+        val body = buildJsonObject {
+            put("context", webRemixContext(visitor))
+            put("browseId", browseId)
+        }.toString()
+
+        val hdrs = LinkedHashMap<String, String>().apply {
+            if (!cookieHeader.isNullOrBlank() && SapisidAuth.hasValidGoogleSession(cookieHeader)) {
+                putAll(SapisidAuth.buildAuthHeaders(cookieHeader, "https://music.youtube.com"))
+            } else {
+                put("Origin", "https://music.youtube.com")
+                put("Referer", "https://music.youtube.com/")
+            }
+            put("User-Agent", KairoHttpClient.BROWSER_UA)
+            put("X-YouTube-Client-Name", "67")
+            put("X-YouTube-Client-Version", YTM_CLIENT_VERSION)
+            if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+        }
+
+        val raw = runCatching {
+            http.postJsonDirect(
+                "$YTM_API/browse?prettyPrint=false",
+                body,
+                headers = hdrs,
+                timeoutMs = 8_000L,
+            )
+        }.getOrNull() ?: return null
+        return runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
+
+    suspend fun fetchAccountPlaylists(cookieHeader: String): List<CloudMusicPlaylist> {
+        if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return emptyList()
+        val root = ytmBrowse("FEmusic_liked_playlists", cookieHeader) ?: return emptyList()
+        val out = ArrayList<CloudMusicPlaylist>()
+        collectCloudPlaylists(root, out)
+        return out.distinctBy { it.browseId }.take(30)
+    }
+
+    suspend fun fetchAccountLikedSongs(cookieHeader: String): List<MusicTrack> {
+        if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return emptyList()
+        return fetchPlaylistTracks("VLLM", cookieHeader).second
+    }
+
+    /**
+     * Busca título + faixas de qualquer playlist do YT Music / YouTube (por URL ou browseId).
+     * Funciona autenticado (playlists privadas/curtidas) e também sem login para playlists públicas!
+     */
+    suspend fun fetchPlaylistTracks(
+        browseIdOrUrl: String,
+        cookieHeader: String? = null,
+    ): Pair<String?, List<MusicTrack>> {
+        val browseId = MusicPlaylistParser.extractPlaylistBrowseId(browseIdOrUrl)
+            ?: browseIdOrUrl.trim().takeIf { it.startsWith("VL") || it.startsWith("FE") }
+            ?: return null to emptyList()
+
+        val root = ytmBrowse(browseId, cookieHeader) ?: return null to emptyList()
+        val title = extractHeaderTitle(root)
+        val out = ArrayList<MusicTrack>()
+        collectMusicItems(root, out)
+        return title to out.distinctBy { it.id }.take(120)
+    }
+
+    private fun extractHeaderTitle(el: JsonElement): String? {
+        return when (el) {
+            is JsonObject -> {
+                val hdr = (el["musicDetailHeaderRenderer"] as? JsonObject)
+                    ?: (el["musicResponsiveHeaderRenderer"] as? JsonObject)
+                    ?: (el["musicEditablePlaylistDetailHeaderRenderer"] as? JsonObject)
+                        ?.get("header")?.let { (it as? JsonObject)?.get("musicResponsiveHeaderRenderer") as? JsonObject }
+                if (hdr != null) {
+                    val runs = (hdr["title"] as? JsonObject)?.get("runs") as? JsonArray
+                    val t = runs?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                        ?.joinToString("")?.trim()
+                    if (!t.isNullOrBlank()) return t
+                }
+                for (v in el.values) {
+                    extractHeaderTitle(v)?.let { return it }
+                }
+                null
+            }
+            is JsonArray -> {
+                for (v in el) {
+                    extractHeaderTitle(v)?.let { return it }
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun collectCloudPlaylists(el: JsonElement, out: MutableList<CloudMusicPlaylist>) {
+        when (el) {
+            is JsonObject -> {
+                (el["musicTwoRowItemRenderer"] as? JsonObject)?.let { item ->
+                    val browseId = ((item["navigationEndpoint"] as? JsonObject)
+                        ?.get("browseEndpoint") as? JsonObject)
+                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    val titleRuns = (item["title"] as? JsonObject)?.get("runs") as? JsonArray
+                    val title = titleRuns?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                        ?.joinToString("")?.trim()
+                    val subRuns = (item["subtitle"] as? JsonObject)?.get("runs") as? JsonArray
+                    val sub = subRuns?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                        ?.joinToString("")?.trim().orEmpty()
+                    val rawThumb = (((item["thumbnailRenderer"] as? JsonObject)
+                        ?.get("musicThumbnailRenderer") as? JsonObject)
+                        ?.get("thumbnail") as? JsonObject)
+                        ?.get("thumbnails")?.let { (it as? JsonArray)?.lastOrNull() }
+                        ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+                    val thumb = upgradeThumbResolution(rawThumb)
+
+                    if (!browseId.isNullOrBlank() &&
+                        !title.isNullOrBlank() &&
+                        (browseId.startsWith("VL") || browseId == "FEmusic_liked_videos") &&
+                        browseId != "VLSE"
+                    ) {
+                        out.add(
+                            CloudMusicPlaylist(
+                                id = "ytm_$browseId",
+                                browseId = browseId,
+                                title = title,
+                                subtitle = sub.ifBlank { "YT MUSIC" },
+                                artworkUrl = thumb,
+                                isAccountPlaylist = true,
+                            ),
+                        )
+                    }
+                    return
+                }
+                el.values.forEach { collectCloudPlaylists(it, out) }
+            }
+            is JsonArray -> el.forEach { collectCloudPlaylists(it, out) }
+            else -> Unit
+        }
+    }
+
+    /**
+     * Busca letras sincronizadas (formato LRC) via LRCLIB (aberto, ~360ms, sem API key).
+     * Limpa ruídos comuns do YouTube como "(Official Video)", "(Audio)", "[Lyrics]".
+     */
+    suspend fun fetchSyncedLyrics(title: String, artist: String): List<LyricLine> {
+        val cleanTitle = title
+            .replace(Regex("\\s*[(\\[](?:official|audio|video|lyric|lyrics|mv|hd|4k|feat\\.?[^)\\]]*|ft\\.?[^)\\]]*)[)\\]]", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val cleanArtist = artist
+            .replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "")
+            .split(",", "&", "feat.", "ft.")
+            .firstOrNull()?.trim().orEmpty()
+
+        if (cleanTitle.isBlank()) return emptyList()
+        val cacheKey = "lrc:${cleanArtist.lowercase()}:${cleanTitle.lowercase()}"
+        return http.cached(cacheKey, 24 * 3600_000L) {
+            val encTitle = URLEncoder.encode(cleanTitle, "UTF-8")
+            val encArtist = URLEncoder.encode(cleanArtist, "UTF-8")
+            // 1. Exact match via /api/get
+            val directRaw = runCatching {
+                http.getTextDirect(
+                    "$LRCLIB_API/get?artist_name=$encArtist&track_name=$encTitle",
+                    headers = mapOf("User-Agent" to KairoHttpClient.KAIRO_UA),
+                    timeoutMs = 4_500L,
+                )
+            }.getOrNull()
+            if (!directRaw.isNullOrBlank()) {
+                val parsed = parseLrclibObject(directRaw)
+                if (parsed.isNotEmpty()) return@cached parsed
+            }
+            // 2. Fallback fuzzy search via /api/search
+            val searchQ = URLEncoder.encode("$cleanArtist $cleanTitle".trim(), "UTF-8")
+            val searchRaw = runCatching {
+                http.getTextDirect(
+                    "$LRCLIB_API/search?q=$searchQ",
+                    headers = mapOf("User-Agent" to KairoHttpClient.KAIRO_UA),
+                    timeoutMs = 4_500L,
+                )
+            }.getOrNull() ?: return@cached emptyList()
+            val arr = runCatching { KairoJson.parseToJsonElement(searchRaw).jsonArray }.getOrNull()
+                ?: return@cached emptyList()
+            for (el in arr) {
+                val obj = el as? JsonObject ?: continue
+                val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
+                val lines = LrcParser.parseSyncedLrc(synced)
+                if (lines.isNotEmpty()) return@cached lines
+            }
+            val firstPlain = (arr.firstOrNull() as? JsonObject)?.get("plainLyrics")?.jsonPrimitive?.contentOrNull
+            LrcParser.parsePlainLyrics(firstPlain)
+        } ?: emptyList()
+    }
+
+    private fun parseLrclibObject(raw: String): List<LyricLine> {
+        val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val synced = LrcParser.parseSyncedLrc(obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull)
+        if (synced.isNotEmpty()) return synced
+        return LrcParser.parsePlainLyrics(obj["plainLyrics"]?.jsonPrimitive?.contentOrNull)
     }
 }

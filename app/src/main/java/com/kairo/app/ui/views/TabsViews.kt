@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,11 +33,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -71,6 +65,7 @@ import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedMangaChapter
+import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
@@ -103,7 +98,7 @@ fun HomeTabView(
     onResumeContinue: (ContinueItem) -> Unit,
     onOpenOfflineManga: (DownloadedMangaChapter) -> Unit,
     onPlayTrack: (List<MusicTrack>, Int) -> Unit,
-    onOpenTabCatalog: () -> Unit,
+    onOpenFavorite: (FavoriteItem) -> Unit,
     bottomPaddingDp: Int,
 ) {
     val accent = LocalKairoAccent.current
@@ -148,7 +143,7 @@ fun HomeTabView(
         item {
             KairoSectionHeader(
                 title = if (offlineMode) "Disponível Offline" else "Continuar de onde parou",
-                meta = "toque duplo na aba = busca",
+                meta = if (offlineMode) "armazenamento local" else "${continueVisible.size} recentes",
             )
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -307,7 +302,7 @@ fun HomeTabView(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface)
                                 .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
-                                .clickable { onOpenTabCatalog() },
+                                .clickable { onOpenFavorite(fav) },
                         ) {
                             Column {
                                 Box(
@@ -418,15 +413,18 @@ private fun ContinueResumeCard(
 }
 
 /* ============================================================================
-   2. YOUTUBE TAB (Zero Algoritmo · Inscritos RSS + Fila + Busca/Adapter)
+   2. YOUTUBE TAB (Conta Google + RSS Inscritos + Histórico + Fila + Busca)
    ============================================================================ */
 
 @Composable
 fun YouTubeTabView(
     listState: LazyListState,
     offlineMode: Boolean,
+    googleConnected: Boolean,
     library: KairoLibrarySnapshot,
     feed: List<YouTubeVideo>,
+    accountHistory: List<YouTubeVideo>,
+    accountWatchLater: List<YouTubeVideo>,
     searchResults: List<YouTubeVideo>,
     channelResults: List<FollowedChannel>,
     isLoading: Boolean,
@@ -436,12 +434,20 @@ fun YouTubeTabView(
     onToggleQueue: (YouTubeVideo) -> Unit,
     onRefreshFeed: () -> Unit,
     onPlayVideo: (YouTubeVideo) -> Unit,
+    onConnectGoogle: () -> Unit,
     bottomPaddingDp: Int,
 ) {
-    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Inscritos, 1: Fila, 2: Buscar
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Inscritos, 1: Histórico, 2: Fila, 3: Buscar
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val accent = LocalKairoAccent.current
+
+    val combinedHistory = remember(accountHistory, library.youtubeHistory) {
+        (accountHistory + library.youtubeHistory).distinctBy { it.videoId }
+    }
+    val combinedQueue = remember(library.youtubeQueue, accountWatchLater) {
+        (library.youtubeQueue + accountWatchLater).distinctBy { it.videoId }
+    }
 
     LazyColumn(
         state = listState,
@@ -452,19 +458,34 @@ fun YouTubeTabView(
         item {
             KairoSectionHeader(
                 title = "YouTube",
-                meta = "sem algoritmo · adapter nativo",
+                meta = if (googleConnected) "conta google conectada" else "sem algoritmo",
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Inscritos", "Fila (${library.youtubeQueue.size})", "Buscar").forEachIndexed { idx, label ->
-                    KairoFilterChip(
-                        label = label,
-                        selected = subTab == idx,
-                        onClick = { subTab = idx },
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "Inscritos",
+                        "Histórico",
+                        "Fila (${combinedQueue.size})",
+                        "Buscar",
+                    ).forEachIndexed { idx, label ->
+                        KairoFilterChip(
+                            label = label,
+                            selected = subTab == idx,
+                            onClick = { subTab = idx },
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                if (subTab == 0 && !offlineMode) {
+                if (subTab != 3 && !offlineMode) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -476,7 +497,7 @@ fun YouTubeTabView(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Atualizar inscritos",
+                            contentDescription = "Atualizar",
                             tint = KairoColors.Text,
                             modifier = Modifier.size(16.dp),
                         )
@@ -487,130 +508,113 @@ fun YouTubeTabView(
 
         if (offlineMode) {
             item {
-                EmptyBox("Streaming de vídeos do YouTube requer conexão. Desative o Modo Offline no topo para assistir ou buscar.")
+                EmptyBox("Vídeos do YouTube requerem conexão. Desative o interruptor offline no topo para assistir ou buscar.")
             }
             return@LazyColumn
         }
 
-        if (subTab == 2) {
-            item {
-                KairoSearchBar(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "Buscar vídeos, canais ou colar URL...",
-                    onSubmit = {
-                        focus.clearFocus()
-                        onSearch(query)
-                    },
-                )
-            }
-            if (isLoading) {
-                item { LoadingRow("Consultando InnerTube / Piped...") }
-            }
-            if (channelResults.isNotEmpty()) {
+        when (subTab) {
+            3 -> {
                 item {
-                    KairoSectionHeader("Canais Encontrados", "${channelResults.size}")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        channelResults.forEach { ch ->
-                            val isFollowed = library.followedChannels.any { it.channelId == ch.channelId }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(KairoColors.Surface)
-                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(ch.name, fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = KairoColors.Text)
-                                    Text(ch.handle ?: ch.channelId, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                    KairoSearchBar(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "Buscar vídeos, canais ou colar link...",
+                        onSubmit = {
+                            focus.clearFocus()
+                            onSearch(query)
+                        },
+                    )
+                }
+                if (isLoading) {
+                    item { LoadingRow("Buscando vídeos...") }
+                }
+                if (channelResults.isNotEmpty()) {
+                    item {
+                        KairoSectionHeader("Canais Encontrados", "${channelResults.size}")
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            channelResults.forEach { ch ->
+                                val isFollowed = library.followedChannels.any { it.channelId == ch.channelId }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(KairoColors.Surface)
+                                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ch.name, fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = KairoColors.Text)
+                                        Text(ch.handle ?: ch.channelId, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                    }
+                                    KairoActionChip(
+                                        label = if (isFollowed) "SEGUINDO" else "+ SEGUIR",
+                                        accentActive = isFollowed,
+                                        onClick = { onToggleFollow(ch) },
+                                    )
                                 }
-                                KairoActionChip(
-                                    label = if (isFollowed) "SEGUINDO" else "+ SEGUIR",
-                                    accentActive = isFollowed,
-                                    onClick = { onToggleFollow(ch) },
-                                )
                             }
                         }
                     }
                 }
-            }
-            items(searchResults, key = { it.videoId }) { video ->
-                val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
-                YouTubeVideoCard(
-                    video = video,
-                    inQueue = inQueue,
-                    onPlay = { onPlayVideo(video) },
-                    onToggleQueue = { onToggleQueue(video) },
-                )
-            }
-        } else if (subTab == 1) {
-            if (library.youtubeQueue.isEmpty()) {
-                item {
-                    EmptyBox("Sua Fila pessoal está vazia. Adicione vídeos pela aba Buscar para assistir no seu ritmo.")
-                }
-            } else {
-                items(library.youtubeQueue, key = { it.videoId }) { video ->
+                items(searchResults, key = { it.videoId }) { video ->
+                    val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                     YouTubeVideoCard(
                         video = video,
-                        inQueue = true,
+                        inQueue = inQueue,
                         onPlay = { onPlayVideo(video) },
                         onToggleQueue = { onToggleQueue(video) },
                     )
                 }
             }
-        } else {
-            // Inscritos (RSS Atom)
-            if (library.followedChannels.isEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        EmptyBox("Nenhum canal acompanhado ainda. Busque um canal na aba Buscar ou cole o link/ID (UC...) abaixo:")
-                        var chInput by remember { mutableStateOf("") }
-                        KairoSearchBar(
-                            value = chInput,
-                            onValueChange = { chInput = it },
-                            placeholder = "Nome, @handle ou URL do canal...",
-                            onSubmit = {
-                                focus.clearFocus()
-                                onFollowInput(chInput)
-                                chInput = ""
-                            },
+
+            2 -> {
+                if (combinedQueue.isEmpty()) {
+                    item {
+                        EmptyBox("Sua Fila / Assistir Mais Tarde está vazia. Adicione vídeos na busca ou conecte sua Conta Google.")
+                    }
+                } else {
+                    items(combinedQueue, key = { it.videoId }) { video ->
+                        YouTubeVideoCard(
+                            video = video,
+                            inQueue = true,
+                            onPlay = { onPlayVideo(video) },
+                            onToggleQueue = { onToggleQueue(video) },
                         )
                     }
                 }
-            } else {
-                item {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        library.followedChannels.forEach { ch ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(KairoColors.Surface)
-                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                                    .clickable { onToggleFollow(ch) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(ch.name, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Text)
-                                Text("×", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accent)
+            }
+
+            1 -> {
+                if (!googleConnected) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(KairoColors.Surface)
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                .clickable(onClick = onConnectGoogle)
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Histórico da Conta Google", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = KairoColors.Text)
+                                Text("Conecte para trazer seu histórico do YouTube", fontFamily = InterFamily, fontSize = 11.sp, color = KairoColors.Muted)
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            KairoActionChip("CONECTAR", onClick = onConnectGoogle)
                         }
                     }
                 }
-                if (isLoading) {
-                    item { LoadingRow("Sincronizando feeds RSS dos canais...") }
-                }
-                if (feed.isEmpty() && !isLoading) {
-                    item { EmptyBox("Sem vídeos recentes nos feeds RSS. Toque em Atualizar.") }
+                if (combinedHistory.isEmpty()) {
+                    item { EmptyBox("Nenhum vídeo no histórico ainda.") }
                 } else {
-                    items(feed, key = { it.videoId }) { video ->
+                    items(combinedHistory, key = { it.videoId }) { video ->
                         val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                         YouTubeVideoCard(
                             video = video,
@@ -618,6 +622,87 @@ fun YouTubeTabView(
                             onPlay = { onPlayVideo(video) },
                             onToggleQueue = { onToggleQueue(video) },
                         )
+                    }
+                }
+            }
+
+            else -> {
+                // Inscritos (Conta Google + canais RSS locais)
+                if (!googleConnected && library.followedChannels.isEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(KairoColors.Surface)
+                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onConnectGoogle)
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Conectar Conta Google", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = KairoColors.Text)
+                                    Text("Sincronize inscrições, histórico e Assistir Mais Tarde", fontFamily = InterFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                KairoActionChip("ENTRAR", accentActive = true, onClick = onConnectGoogle)
+                            }
+                            EmptyBox("Ou acompanhe canais sem login colando o nome, @handle ou link abaixo:")
+                            var chInput by remember { mutableStateOf("") }
+                            KairoSearchBar(
+                                value = chInput,
+                                onValueChange = { chInput = it },
+                                placeholder = "Nome, @handle ou URL do canal...",
+                                onSubmit = {
+                                    focus.clearFocus()
+                                    onFollowInput(chInput)
+                                    chInput = ""
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    if (library.followedChannels.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                library.followedChannels.forEach { ch ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(KairoColors.Surface)
+                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                            .clickable { onToggleFollow(ch) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(ch.name, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Text)
+                                        Text("×", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (isLoading) {
+                        item { LoadingRow("Sincronizando inscrições...") }
+                    }
+                    if (feed.isEmpty() && !isLoading) {
+                        item { EmptyBox("Nenhum vídeo recente encontrado. Toque em Atualizar.") }
+                    } else {
+                        items(feed, key = { it.videoId }) { video ->
+                            val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
+                            YouTubeVideoCard(
+                                video = video,
+                                inQueue = inQueue,
+                                onPlay = { onPlayVideo(video) },
+                                onToggleQueue = { onToggleQueue(video) },
+                            )
+                        }
                     }
                 }
             }
@@ -722,8 +807,110 @@ private fun YouTubeVideoCard(
 }
 
 /* ============================================================================
-   3. ANIMES TAB (Otakulogia + AniList + animesfhd + Filtros Dub/Leg & Gênero)
+   3. OTAKU HUB TAB (Tela Integrada: ANIMES | MANGÁS em seletor segmentado)
    ============================================================================ */
+
+@Composable
+fun OtakuHubTabView(
+    animeGridState: LazyGridState,
+    mangaGridState: LazyGridState,
+    offlineMode: Boolean,
+    settings: KairoSettings,
+    library: KairoLibrarySnapshot,
+    animes: List<AnimeItem>,
+    animeCategories: List<AnimeCategory>,
+    selectedAnimeCategoryId: String?,
+    animeLoading: Boolean,
+    mangas: List<MangaItem>,
+    mangaFilter: MangaFilter,
+    mangaLoading: Boolean,
+    onSelectAudioPref: (AnimeAudioPref) -> Unit,
+    onSelectAnimeCategory: (String?) -> Unit,
+    onSearchAnimes: (String) -> Unit,
+    onOpenAnime: (AnimeItem) -> Unit,
+    onMangaFilterChange: (MangaFilter) -> Unit,
+    onSearchMangas: (String) -> Unit,
+    onOpenManga: (MangaItem) -> Unit,
+    onOpenDownloadedChapter: (DownloadedMangaChapter) -> Unit,
+    bottomPaddingDp: Int,
+) {
+    // 0: Animes, 1: Mangás (default to Mangás automatically when offline if chapters are downloaded)
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    val effectiveSection = if (offlineMode) 1 else section
+    val accent = LocalKairoAccent.current
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Unified Segmented Switcher: [ ANIMES | MANGÁS ]
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(KairoColors.Surface)
+                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf("ANIMES", "MANGÁS").forEachIndexed { idx, label ->
+                val active = effectiveSection == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (active) accent.copy(alpha = 0.18f) else Color.Transparent)
+                        .border(
+                            1.dp,
+                            if (active) accent else Color.Transparent,
+                            RoundedCornerShape(7.dp),
+                        )
+                        .clickable(enabled = !offlineMode || idx == 1) { section = idx },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
+                        color = if (active) KairoColors.Text else KairoColors.Muted,
+                    )
+                }
+            }
+        }
+
+        if (effectiveSection == 0) {
+            AnimesTabView(
+                gridState = animeGridState,
+                offlineMode = offlineMode,
+                settings = settings,
+                animes = animes,
+                categories = animeCategories,
+                selectedCategoryId = selectedAnimeCategoryId,
+                isLoading = animeLoading,
+                onSelectAudioPref = onSelectAudioPref,
+                onSelectCategory = onSelectAnimeCategory,
+                onSearch = onSearchAnimes,
+                onOpenAnime = onOpenAnime,
+                bottomPaddingDp = bottomPaddingDp,
+            )
+        } else {
+            MangasTabView(
+                gridState = mangaGridState,
+                offlineMode = offlineMode,
+                library = library,
+                catalog = mangas,
+                filter = mangaFilter,
+                isLoading = mangaLoading,
+                onFilterChange = onMangaFilterChange,
+                onSearch = onSearchMangas,
+                onOpenManga = onOpenManga,
+                onOpenDownloadedChapter = onOpenDownloadedChapter,
+                bottomPaddingDp = bottomPaddingDp,
+            )
+        }
+    }
+}
 
 @Composable
 fun AnimesTabView(
@@ -755,13 +942,13 @@ fun AnimesTabView(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 KairoSectionHeader(
                     title = "Animes",
-                    meta = "Otakulogia + AniList + HLS",
+                    meta = "catálogo em tempo real",
                 )
                 if (!offlineMode) {
                     KairoSearchBar(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = "Buscar animes (Otakulogia + SFHD)...",
+                        placeholder = "Buscar animes...",
                         onSubmit = {
                             focus.clearFocus()
                             onSearch(query)
@@ -892,7 +1079,7 @@ fun MangasTabView(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 KairoSectionHeader(
                     title = "Mangás",
-                    meta = if (offlineMode) "offline · armazenamento local" else "MangaDex + KakaManga",
+                    meta = if (offlineMode) "armazenamento local" else "catálogo & leitura",
                 )
                 if (!offlineMode) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -903,7 +1090,7 @@ fun MangasTabView(
                         KairoSearchBar(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = "Buscar mangás no MangaDex...",
+                            placeholder = "Buscar mangás...",
                             onSubmit = {
                                 focus.clearFocus()
                                 onSearch(query)
@@ -994,233 +1181,6 @@ fun MangasTabView(
 }
 
 /* ============================================================================
-   5. MUSIC TAB (Playlists, Salvas, Buscar Metrolist / Vivi / InnerTube)
-   ============================================================================ */
-
-@Composable
-fun MusicTabView(
-    listState: LazyListState,
-    offlineMode: Boolean,
-    library: KairoLibrarySnapshot,
-    searchResults: List<MusicTrack>,
-    audioState: AudioSessionState,
-    downloadingIds: Set<String>,
-    isLoading: Boolean,
-    onSearch: (String) -> Unit,
-    onPlayTracks: (List<MusicTrack>, Int) -> Unit,
-    onToggleLike: (MusicTrack) -> Unit,
-    onDownloadTrack: (MusicTrack) -> Unit,
-    onDeleteOfflineTrack: (String) -> Unit,
-    onCreatePlaylist: (String) -> Unit,
-    onAddToPlaylist: (String, MusicTrack) -> Unit,
-    onDeletePlaylist: (String) -> Unit,
-    bottomPaddingDp: Int,
-) {
-    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Biblioteca/Offline, 1: Playlists, 2: Buscar
-    var query by rememberSaveable { mutableStateOf("") }
-    var newPlaylistName by rememberSaveable { mutableStateOf("") }
-    var playlistPickerTrack by remember { mutableStateOf<MusicTrack?>(null) }
-    val focus = LocalFocusManager.current
-
-    val offlineTracks = remember(library.downloadedAudio) {
-        library.downloadedAudio.map { d ->
-            MusicTrack(
-                id = d.trackId,
-                title = d.title,
-                artist = d.artist,
-                durationText = d.durationText,
-                artworkUrl = d.artworkUrl,
-                source = "offline",
-            )
-        }
-    }
-
-    val displayedLibrary = remember(library.savedTracks, offlineTracks, offlineMode) {
-        if (offlineMode) offlineTracks else library.savedTracks
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPaddingDp.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            KairoSectionHeader(
-                title = "Música",
-                meta = "Metrolist / Vivi / InnerTube",
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            if (!offlineMode) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KairoFilterChip("Biblioteca (${displayedLibrary.size})", selected = subTab == 0) { subTab = 0 }
-                    KairoFilterChip("Playlists (${library.playlists.size})", selected = subTab == 1) { subTab = 1 }
-                    KairoFilterChip("Buscar", selected = subTab == 2) { subTab = 2 }
-                }
-            }
-        }
-
-        if (offlineMode || subTab == 0) {
-            if (displayedLibrary.isEmpty()) {
-                item {
-                    EmptyBox(
-                        if (offlineMode) {
-                            "Nenhuma faixa baixada offline."
-                        } else {
-                            "Sua biblioteca está vazia. Vá em Buscar para tocar ou baixar faixas."
-                        },
-                    )
-                }
-            } else {
-                itemsIndexed(displayedLibrary, key = { _, t -> t.id }) { idx, track ->
-                    val isOff = library.downloadedAudio.any { it.trackId == track.id }
-                    TrackRowDetailed(
-                        index = idx + 1,
-                        track = track,
-                        isCurrent = audioState.currentTrack?.id == track.id,
-                        isOffline = isOff,
-                        isDownloading = downloadingIds.contains(track.id),
-                        onPlay = { onPlayTracks(displayedLibrary, idx) },
-                        onToggleLike = { onToggleLike(track) },
-                        onDownloadOrDelete = {
-                            if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
-                        },
-                        onAddToPlaylist = if (!offlineMode && library.playlists.isNotEmpty()) {
-                            { playlistPickerTrack = track }
-                        } else null,
-                    )
-                }
-            }
-        } else if (subTab == 1) {
-            item {
-                KairoSearchBar(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = "Nome da nova playlist...",
-                    onSubmit = {
-                        focus.clearFocus()
-                        onCreatePlaylist(newPlaylistName)
-                        newPlaylistName = ""
-                    },
-                )
-            }
-            if (library.playlists.isEmpty()) {
-                item { EmptyBox("Crie uma playlist acima para organizar suas faixas favoritas.") }
-            } else {
-                items(library.playlists, key = { it.id }) { pl ->
-                    val tracks = pl.trackIds.mapNotNull { tid -> library.savedTracks.find { it.id == tid } }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(KairoColors.Surface)
-                            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
-                            .clickable(enabled = tracks.isNotEmpty()) { onPlayTracks(tracks, 0) }
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                Text(pl.name, fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = KairoColors.Text)
-                                Text("${tracks.size} faixas · toque para tocar", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
-                            }
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Remover playlist",
-                                tint = KairoColors.Muted,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clickable { onDeletePlaylist(pl.id) },
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            item {
-                KairoSearchBar(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "Buscar músicas, artistas, OSTs...",
-                    onSubmit = {
-                        focus.clearFocus()
-                        onSearch(query)
-                    },
-                )
-            }
-            if (isLoading) {
-                item { LoadingRow("Buscando em YT Music / Endpoint configurado...") }
-            } else if (searchResults.isEmpty() && query.isNotBlank()) {
-                item { EmptyBox("Nenhum resultado encontrado para \"$query\".") }
-            } else {
-                itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
-                    val isOff = library.downloadedAudio.any { it.trackId == track.id }
-                    TrackRowDetailed(
-                        index = idx + 1,
-                        track = track,
-                        isCurrent = audioState.currentTrack?.id == track.id,
-                        isOffline = isOff,
-                        isDownloading = downloadingIds.contains(track.id),
-                        onPlay = { onPlayTracks(searchResults, idx) },
-                        onToggleLike = { onToggleLike(track) },
-                        onDownloadOrDelete = {
-                            if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
-                        },
-                        onAddToPlaylist = if (library.playlists.isNotEmpty()) {
-                            { playlistPickerTrack = track }
-                        } else null,
-                    )
-                }
-            }
-        }
-    }
-
-    // Playlist picker inline dialog
-    playlistPickerTrack?.let { track ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.8f))
-                .clickable { playlistPickerTrack = null },
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(0.86f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(KairoColors.Surface)
-                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Adicionar à Playlist", fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = KairoColors.Text)
-                Text(track.title, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted, maxLines = 1)
-                library.playlists.forEach { pl ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(KairoColors.Surface2)
-                            .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                            .clickable {
-                                onAddToPlaylist(pl.id, track)
-                                playlistPickerTrack = null
-                            }
-                            .padding(12.dp),
-                    ) {
-                        Text(pl.name, fontFamily = InterFamily, fontSize = 14.sp, color = KairoColors.Text)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ============================================================================
    Shared Tab Controls
    ============================================================================ */
 
@@ -1277,89 +1237,6 @@ fun TrackRowItem(
             fontSize = 11.sp,
             color = KairoColors.Muted,
         )
-    }
-}
-
-@Composable
-private fun TrackRowDetailed(
-    index: Int,
-    track: MusicTrack,
-    isCurrent: Boolean,
-    isOffline: Boolean,
-    isDownloading: Boolean,
-    onPlay: () -> Unit,
-    onToggleLike: () -> Unit,
-    onDownloadOrDelete: () -> Unit,
-    onAddToPlaylist: (() -> Unit)?,
-) {
-    val accent = LocalKairoAccent.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isCurrent) accent.copy(alpha = 0.14f) else KairoColors.Surface)
-            .border(1.dp, if (isCurrent) accent else KairoColors.Line, RoundedCornerShape(10.dp))
-            .clickable(onClick = onPlay)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = "%02d".format(index),
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-            fontSize = 12.sp,
-            color = if (isCurrent) accent else KairoColors.Muted,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                color = KairoColors.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${track.artist} · ${track.durationText}" + if (isOffline) " · Offline" else "",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
-                color = KairoColors.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Icon(
-            imageVector = if (track.isLiked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = "Curtir",
-            tint = if (track.isLiked) accent else KairoColors.Muted,
-            modifier = Modifier
-                .size(22.dp)
-                .clickable(onClick = onToggleLike),
-        )
-        if (onAddToPlaylist != null) {
-            Icon(
-                imageVector = Icons.Outlined.PlaylistAdd,
-                contentDescription = "Playlist",
-                tint = KairoColors.Muted,
-                modifier = Modifier
-                    .size(22.dp)
-                    .clickable(onClick = onAddToPlaylist),
-            )
-        }
-        if (isDownloading) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
-        } else {
-            Icon(
-                imageVector = if (isOffline) Icons.Outlined.Check else Icons.Outlined.Download,
-                contentDescription = "Offline",
-                tint = if (isOffline) KairoColors.SavedGreen else KairoColors.Muted,
-                modifier = Modifier
-                    .size(22.dp)
-                    .clickable(onClick = onDownloadOrDelete),
-            )
-        }
     }
 }
 

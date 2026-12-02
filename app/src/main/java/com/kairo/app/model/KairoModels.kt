@@ -5,8 +5,7 @@ import kotlinx.serialization.Serializable
 enum class KairoTab(val label: String) {
     HOME("Início"),
     YOUTUBE("YouTube"),
-    ANIMES("Animes"),
-    MANGAS("Mangás"),
+    OTAKU("Animes/Mangás"),
     MUSIC("Música"),
 }
 
@@ -32,10 +31,10 @@ enum class AnimeAudioPref(val label: String, val apiValue: String?) {
 
 @Serializable
 enum class YouTubeProviderMode(val label: String) {
-    AUTO("Auto (InnerTube + Piped)"),
+    AUTO("Auto (InnerTube Direto)"),
     INNERTUBE("InnerTube Nativo"),
-    PIPED("Piped API"),
-    INVIDIOUS("Invidious API"),
+    PIPED("Piped Custom"),
+    INVIDIOUS("Invidious Custom"),
 }
 
 @Serializable
@@ -261,9 +260,9 @@ data class DownloadedAudioTrack(
 @Serializable
 data class KairoSettings(
     val accent: KairoAccent = KairoAccent.RED,
-    val youtubeEndpoint: String = "https://pipedapi.kavin.rocks",
+    val youtubeEndpoint: String = "",
     val youtubeMode: YouTubeProviderMode = YouTubeProviderMode.AUTO,
-    val musicEndpoint: String = "http://localhost:8000/api/music",
+    val musicEndpoint: String = "",
     val useDoh: Boolean = true,
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,

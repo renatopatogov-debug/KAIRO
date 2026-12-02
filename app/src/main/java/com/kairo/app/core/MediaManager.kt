@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.random.Random
 
 class MediaManager(
     private val context: Context,
@@ -37,7 +38,9 @@ class MediaManager(
 
     private var controller: MediaController? = null
     private var resolveJob: Job? = null
+    private var lyricsJob: Job? = null
     private var tickerJob: Job? = null
+    private var retriedTrackId: String? = null
 
     init {
         connectService()
@@ -53,7 +56,15 @@ class MediaManager(
             } ?: 0
             coordinator.setQueueAndPlay(tracks, idx)
             coordinator.togglePlayPause() // Start paused on cold launch
+            val track = coordinator.state.currentTrack
+            val isOffline = track != null && lib.downloadedAudio.any { it.trackId == track.id }
+            coordinator.updateStreamInfo(
+                codecLabel = if (isOffline) "LOCAL · OFFLINE" else "OPUS · 160KBPS",
+                sourceLabel = if (isOffline) "KAIRO AUDIO · LOCAL" else "KAIRO AUDIO · DIRECT",
+                isOffline = isOffline,
+            )
             _state.value = coordinator.state.copy(isBuffering = false)
+            if (track != null) loadLyricsFor(track)
         }
     }
 
@@ -71,14 +82,22 @@ class MediaManager(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_ENDED) {
-                            nextTrack()
+                            handleTrackEnded()
                         } else {
                             syncMetrics()
                         }
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        _state.value = coordinator.setError("Falha ao reproduzir áudio: ${error.errorCodeName}")
+                        val curTrack = coordinator.state.currentTrack
+                        // Auto-refresh expired/IP-changed googlevideo URL once before surfacing error
+                        if (curTrack != null && retriedTrackId != curTrack.id && !coordinator.state.isPlayingOfflineFile) {
+                            retriedTrackId = curTrack.id
+                            musicProvider.invalidateAudioCache(curTrack.id)
+                            loadAndStartTrack(curTrack)
+                        } else {
+                            _state.value = coordinator.setError("Falha ao reproduzir áudio: ${error.errorCodeName}")
+                        }
                     }
                 })
                 startTicker()
@@ -86,11 +105,37 @@ class MediaManager(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private fun handleTrackEnded() {
+        when (coordinator.state.repeatMode) {
+            AudioRepeatMode.ONE -> {
+                controller?.seekTo(0L)
+                controller?.play()
+                syncMetrics()
+            }
+            AudioRepeatMode.ALL -> nextTrack()
+            AudioRepeatMode.OFF -> {
+                val st = coordinator.state
+                if (st.shuffleEnabled || st.currentIndex + 1 < st.queue.size) {
+                    nextTrack()
+                } else {
+                    controller?.pause()
+                    controller?.seekTo(0L)
+                    syncMetrics()
+                }
+            }
+        }
+    }
+
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (isActive) {
-                if (controller?.isPlaying == true) {
+                val st = coordinator.state
+                if (st.sleepTimerEndsAtMs > 0L && System.currentTimeMillis() >= st.sleepTimerEndsAtMs) {
+                    controller?.pause()
+                    coordinator.setSleepTimer(0, 0L)
+                    syncMetrics()
+                } else if (controller?.isPlaying == true) {
                     syncMetrics()
                 }
                 delay(500)
@@ -111,10 +156,22 @@ class MediaManager(
 
     fun playTracks(tracks: List<MusicTrack>, startIndex: Int) {
         if (tracks.isEmpty()) return
+        retriedTrackId = null
         _state.value = coordinator.setQueueAndPlay(tracks, startIndex)
         val track = coordinator.state.currentTrack ?: return
         store.saveOrLikeTrack(track, toggleLike = false)
         loadAndStartTrack(track)
+        loadLyricsFor(track)
+    }
+
+    fun playQueueIndex(index: Int) {
+        if (index !in coordinator.state.queue.indices) return
+        retriedTrackId = null
+        _state.value = coordinator.selectQueueIndex(index)
+        val track = coordinator.state.currentTrack ?: return
+        store.setLastAudioTrackId(track.id)
+        loadAndStartTrack(track)
+        loadLyricsFor(track)
     }
 
     fun playSingleTrack(track: MusicTrack) {
@@ -133,8 +190,10 @@ class MediaManager(
         val track = cur.currentTrack ?: return
         val ctrl = controller
         if (ctrl == null || ctrl.mediaItemCount == 0) {
+            retriedTrackId = null
             _state.value = coordinator.setQueueAndPlay(cur.queue, cur.currentIndex)
             loadAndStartTrack(track)
+            if (cur.lyrics.isEmpty() && !cur.lyricsLoading) loadLyricsFor(track)
             return
         }
         if (ctrl.isPlaying) {
@@ -147,23 +206,55 @@ class MediaManager(
 
     fun nextTrack() {
         if (coordinator.state.queue.isEmpty()) return
-        _state.value = coordinator.nextTrack()
+        retriedTrackId = null
+        _state.value = coordinator.nextTrack { size -> Random.nextInt(size) }
         val track = coordinator.state.currentTrack ?: return
         store.setLastAudioTrackId(track.id)
         loadAndStartTrack(track)
+        loadLyricsFor(track)
     }
 
     fun prevTrack() {
+        val ctrl = controller
+        // Standard music player behavior: if > 3s into track, restart current track first
+        if (ctrl != null && ctrl.currentPosition > 3_500L) {
+            ctrl.seekTo(0L)
+            syncMetrics()
+            return
+        }
         if (coordinator.state.queue.isEmpty()) return
+        retriedTrackId = null
         _state.value = coordinator.prevTrack()
         val track = coordinator.state.currentTrack ?: return
         store.setLastAudioTrackId(track.id)
         loadAndStartTrack(track)
+        loadLyricsFor(track)
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        syncMetrics()
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _state.value = coordinator.syncPlaybackMetrics(
+            isPlaying = controller?.isPlaying ?: coordinator.state.isPlaying,
+            isBuffering = coordinator.state.isBuffering,
+            positionMs = clamped,
+            durationMs = (controller?.duration?.takeIf { it > 0L }) ?: coordinator.state.durationMs,
+        )
+    }
+
+    fun toggleShuffle() {
+        _state.value = coordinator.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        _state.value = coordinator.cycleRepeatMode()
+    }
+
+    fun cycleSleepTimer() {
+        val steps = listOf(0, 15, 30, 60)
+        val curIdx = steps.indexOf(coordinator.state.sleepTimerMinutes).coerceAtLeast(0)
+        val nextMinutes = steps[(curIdx + 1) % steps.size]
+        _state.value = coordinator.setSleepTimer(nextMinutes, System.currentTimeMillis())
     }
 
     fun acquireVideoFocus(title: String, source: String) {
@@ -175,19 +266,54 @@ class MediaManager(
         _state.value = coordinator.releaseVideoFocus()
     }
 
+    private fun loadLyricsFor(track: MusicTrack) {
+        lyricsJob?.cancel()
+        _state.value = coordinator.updateLyrics(emptyList(), loading = true)
+        lyricsJob = scope.launch {
+            val lines = runCatching {
+                musicProvider.fetchSyncedLyrics(track.title, track.artist)
+            }.getOrDefault(emptyList())
+            if (coordinator.state.currentTrack?.id == track.id) {
+                _state.value = coordinator.updateLyrics(lines, loading = false)
+            }
+        }
+    }
+
     private fun loadAndStartTrack(track: MusicTrack) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
             val offlineEntry = store.library.value.downloadedAudio.firstOrNull { it.trackId == track.id }
             val localFile = offlineEntry?.localFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
 
-            val resolvedUrl = if (localFile != null) {
-                Uri.fromFile(localFile).toString()
+            val resolvedUrl: String?
+            if (localFile != null) {
+                resolvedUrl = Uri.fromFile(localFile).toString()
+                val ext = localFile.extension.uppercase().ifBlank { "AUDIO" }
+                _state.value = coordinator.updateStreamInfo(
+                    codecLabel = "$ext · LOCAL",
+                    sourceLabel = "KAIRO AUDIO · OFFLINE",
+                    isOffline = true,
+                )
+            } else if (!track.streamUrl.isNullOrBlank()) {
+                resolvedUrl = track.streamUrl
+                _state.value = coordinator.updateStreamInfo(
+                    codecLabel = "STREAM · DIRECT",
+                    sourceLabel = "KAIRO AUDIO · DIRECT",
+                    isOffline = false,
+                )
             } else {
-                track.streamUrl ?: runCatching {
-                    val cfg = store.settings.value
-                    musicProvider.resolveAudioStreamUrl(track.id, cfg.musicEndpoint, cfg.youtubeEndpoint)
+                val cfg = store.settings.value
+                val resolved = runCatching {
+                    musicProvider.resolveAudioStream(track.id, cfg.musicEndpoint, cfg.youtubeEndpoint)
                 }.getOrNull()
+                resolvedUrl = resolved?.url
+                if (resolved != null) {
+                    _state.value = coordinator.updateStreamInfo(
+                        codecLabel = resolved.codecBadge,
+                        sourceLabel = resolved.sourceLabel,
+                        isOffline = false,
+                    )
+                }
             }
 
             if (resolvedUrl.isNullOrBlank()) {

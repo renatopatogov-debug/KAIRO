@@ -21,7 +21,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
-import kotlin.math.floor
 
 data class AnimeCategory(
     val id: String,
@@ -44,8 +43,7 @@ object SfhdParser {
     private val HTML_TAG_REGEX = Regex("<[^>]+>")
 
     /**
-     * Preserva IDs de 15+ dígitos como Strings antes do JSON.parse
-     * (mesma regra de src/lib/animesfhd.ts).
+     * Preserva IDs de 15+ dígitos como Strings antes do JSON.parse.
      */
     fun quoteLargeIds(rawJson: String): String {
         return LARGE_INT_REGEX.replace(rawJson, "\"$1\":\"$2\"")
@@ -99,12 +97,6 @@ class AnimeProvider(
     companion object {
         private const val OTAKULOGIA_API = "https://api.otakulogia.com/graphql"
         private const val SFHD_BASE = "https://animesfhd.net"
-        private val TOMATO_BASES = listOf(
-            "https://prod-api.tomatoanimes.com",
-            "https://edge.betomato.com",
-        )
-        private const val TOMATO_TOKEN =
-            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTYwNjA4NjUsInV1aWQiOiJkYTljZTViZi1jODU1LTQ2NTAtYTc0MC05NGNiZTAwM2YzZTEiLCJpYXQiOjE3ODgzMDI3NzJ9.MmkgEfO3S3HNvmYfHIS1PsTqb5uJmpBAPfTuyesLYO0"
 
         private const val ANIME_FIELDS = """
             id
@@ -121,7 +113,7 @@ class AnimeProvider(
         """
     }
 
-    /* ==================== Otakulogia ==================== */
+    /* ==================== Otakulogia (Direct System DNS) ==================== */
 
     private suspend fun otakuGql(query: String, variables: JsonObject): JsonObject? {
         val payload = buildJsonObject {
@@ -177,7 +169,6 @@ class AnimeProvider(
                 val arr = (data["latestReleases"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
                 arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
             }.getOrElse {
-                // Fallback to AniList Trending if Otakulogia is momentarily down
                 if (offset == 0) anilist.fetchTrendingAnime(limit) else emptyList()
             }
         } ?: emptyList()
@@ -233,35 +224,40 @@ class AnimeProvider(
         } ?: emptyList()
     }
 
+    /**
+     * Busca rápida: consulta Otakulogia (~700ms) primeiro e só recorre ao animesfhd.net (~4s)
+     * quando Otakulogia retornar poucos ou nenhum resultado.
+     */
     suspend fun searchAnimes(query: String, limit: Int = 24): List<AnimeItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         return http.cached("anime:search:${q.lowercase()}", 15 * 60_000L) {
-            coroutineScope {
-                val otkTask = async {
-                    runCatching {
-                        val data = otakuGql(
-                            "query Search(\$query: String, \$offset: Int, \$limit: Int) { searchAnimes(input: { query: \$query, offset: \$offset, limit: \$limit }) { items { $ANIME_FIELDS } } }",
-                            buildJsonObject { put("query", q); put("offset", 0); put("limit", limit) },
-                        ) ?: return@runCatching emptyList()
-                        val arr = (data["searchAnimes"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
-                        arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
-                    }.getOrDefault(emptyList())
-                }
-                val sfhdTask = async { sfhdSearch(q).take(8) }
-                val otk = otkTask.await()
-                val sfhd = sfhdTask.await()
-                if (otk.isNotEmpty()) {
-                    // Add SFHD items whose titles aren't already in Otakulogia
-                    val seenTitles = otk.map { TitleMatcher.normalize(it.title) }.toSet()
-                    otk + sfhd.filterNot { seenTitles.contains(TitleMatcher.normalize(it.title)) }
-                } else {
-                    sfhd
-                }
+            val otk = runCatching {
+                val data = otakuGql(
+                    "query Search(\$query: String, \$offset: Int, \$limit: Int) { searchAnimes(input: { query: \$query, offset: \$offset, limit: \$limit }) { items { $ANIME_FIELDS } } }",
+                    buildJsonObject { put("query", q); put("offset", 0); put("limit", limit) },
+                ) ?: return@runCatching emptyList()
+                val arr = (data["searchAnimes"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
+                arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
+            }.getOrDefault(emptyList())
+
+            if (otk.size >= 4) {
+                return@cached otk
+            }
+            val sfhd = sfhdSearch(q).take(8)
+            if (otk.isNotEmpty()) {
+                val seenTitles = otk.map { TitleMatcher.normalize(it.title) }.toSet()
+                otk + sfhd.filterNot { seenTitles.contains(TitleMatcher.normalize(it.title)) }
+            } else {
+                sfhd
             }
         } ?: emptyList()
     }
 
+    /**
+     * Estágio 1 (Rápido): carrega catálogo + episódios da Otakulogia e metadados AniList em paralelo.
+     * Não bloqueia aguardando ani.zip (1.8MB) nem recomendações.
+     */
     suspend fun fetchAnimeDetail(
         item: AnimeItem,
         upstreamTid: Int? = null,
@@ -272,37 +268,37 @@ class AnimeProvider(
         val cid = item.upstreamCid
         if (cid > 0) {
             val detailTask = async {
-                runCatching {
-                    val data = otakuGql(
-                        """
-                        query Detail(${'$'}upstreamCid: Int!, ${'$'}upstreamTid: Int) {
-                          animeCatalogDetail(upstreamCid: ${'$'}upstreamCid, upstreamTid: ${'$'}upstreamTid) {
-                            anime { $ANIME_FIELDS }
-                            seasons { id upstreamTid name audioType year }
-                            episodes {
-                              id title description episodeNumber thumbnailLarge thumbnailSmall
-                              videoType audioType videoUrl videoUrlFhd videoUrlSd isNew
+                http.cached("otk:detail:$cid:${upstreamTid ?: 0}", 10 * 60_000L) {
+                    runCatching {
+                        val data = otakuGql(
+                            """
+                            query Detail(${'$'}upstreamCid: Int!, ${'$'}upstreamTid: Int) {
+                              animeCatalogDetail(upstreamCid: ${'$'}upstreamCid, upstreamTid: ${'$'}upstreamTid) {
+                                anime { $ANIME_FIELDS }
+                                seasons { id upstreamTid name audioType year }
+                                episodes {
+                                  id title description episodeNumber thumbnailLarge thumbnailSmall
+                                  videoType audioType videoUrl videoUrlFhd videoUrlSd isNew
+                                }
+                              }
                             }
-                          }
-                        }
-                        """.trimIndent(),
-                        buildJsonObject {
-                            put("upstreamCid", cid)
-                            if (upstreamTid != null) put("upstreamTid", upstreamTid) else put("upstreamTid", JsonNull)
-                        },
-                    )
-                    data?.get("animeCatalogDetail") as? JsonObject
-                }.getOrNull()
+                            """.trimIndent(),
+                            buildJsonObject {
+                                put("upstreamCid", cid)
+                                if (upstreamTid != null) put("upstreamTid", upstreamTid) else put("upstreamTid", JsonNull)
+                            },
+                        )
+                        data?.get("animeCatalogDetail") as? JsonObject
+                    }.getOrNull()
+                }
             }
             val enrichTask = async { anilist.enrichAnime(item.title, item.titleEn) }
 
             val detailObj = detailTask.await()
             val alMedia = enrichTask.await()
-            val aniZipMap = alMedia?.id?.let { aniZip.fetchMapping(it) }
 
             val baseAnime = (detailObj?.get("anime") as? JsonObject)?.let(::parseOtakulogiaItem) ?: item
             val enrichedAnime = baseAnime.copy(
-                title = aniZipMap?.titlePtBr ?: baseAnime.title,
                 synopsis = baseAnime.synopsis ?: alMedia?.description,
                 posterUrl = baseAnime.posterUrl ?: alMedia?.coverUrl,
                 bannerUrl = alMedia?.bannerImage ?: baseAnime.bannerUrl,
@@ -326,16 +322,13 @@ class AnimeProvider(
             val episodes = (detailObj?.get("episodes") as? JsonArray)?.mapNotNull { el ->
                 val e = el as? JsonObject ?: return@mapNotNull null
                 val epNum = e["episodeNumber"]?.jsonPrimitive?.intOrNull ?: 0
-                val zipEp = aniZipMap?.episodes?.get(epNum.toString())
-                    ?: aniZipMap?.episodes?.values?.firstOrNull { it.absoluteEpisodeNumber == epNum }
                 AnimeEpisode(
                     id = e["id"]?.jsonPrimitive?.contentOrNull ?: "ep_$epNum",
                     number = epNum,
-                    title = zipEp?.titlePtBr ?: e["title"]?.jsonPrimitive?.contentOrNull,
+                    title = e["title"]?.jsonPrimitive?.contentOrNull,
                     description = e["description"]?.jsonPrimitive?.contentOrNull,
                     thumbnailUrl = e["thumbnailLarge"]?.jsonPrimitive?.contentOrNull
-                        ?: e["thumbnailSmall"]?.jsonPrimitive?.contentOrNull
-                        ?: zipEp?.image,
+                        ?: e["thumbnailSmall"]?.jsonPrimitive?.contentOrNull,
                     audioType = e["audioType"]?.jsonPrimitive?.contentOrNull,
                     videoUrlFhd = e["videoUrlFhd"]?.jsonPrimitive?.contentOrNull,
                     videoUrl = e["videoUrl"]?.jsonPrimitive?.contentOrNull,
@@ -344,7 +337,27 @@ class AnimeProvider(
                 )
             }?.sortedBy { it.number } ?: emptyList()
 
-            val recs = anilist.fetchAnimeRecs(enrichedAnime.title, enrichedAnime.titleEn).map { m ->
+            return@coroutineScope AnimeDetailData(enrichedAnime, seasons, episodes)
+        }
+
+        // AniList-only item -> bridge via Otakulogia search or SFHD search
+        val matched = searchAnimes(item.titleEn ?: item.title, limit = 5).firstOrNull { it.source != "anilist" }
+        if (matched != null) {
+            return@coroutineScope fetchAnimeDetail(matched, upstreamTid)
+        }
+        AnimeDetailData(item, emptyList(), emptyList())
+    }
+
+    /**
+     * Estágio 2 (Background não-bloqueante): enriquece títulos PT-BR dos episódios (ani.zip)
+     * e carrega recomendações relacionadas (AniList) em paralelo após a tela já estar interativa.
+     */
+    suspend fun fetchAnimeDetailExtras(detail: AnimeDetailData): AnimeDetailData = coroutineScope {
+        val aniZipTask = async {
+            detail.anime.anilistId?.let { aniZip.fetchMapping(it) }
+        }
+        val recsTask = async {
+            anilist.fetchAnimeRecs(detail.anime.title, detail.anime.titleEn).map { m ->
                 AnimeItem(
                     id = "al_${m.id}",
                     source = "anilist",
@@ -360,15 +373,39 @@ class AnimeProvider(
                     anilistId = m.id,
                 )
             }
-            return@coroutineScope AnimeDetailData(enrichedAnime, seasons, episodes, recs)
         }
 
-        // AniList-only item -> bridge via Otakulogia search or SFHD search
-        val matched = searchAnimes(item.titleEn ?: item.title, limit = 5).firstOrNull { it.source != "anilist" }
-        if (matched != null) {
-            return@coroutineScope fetchAnimeDetail(matched, upstreamTid)
+        val aniZipMap = aniZipTask.await()
+        val recs = recsTask.await()
+
+        val updatedAnime = if (!aniZipMap?.titlePtBr.isNullOrBlank()) {
+            detail.anime.copy(title = aniZipMap?.titlePtBr ?: detail.anime.title)
+        } else {
+            detail.anime
         }
-        AnimeDetailData(item, emptyList(), emptyList())
+
+        val updatedEpisodes = if (aniZipMap != null) {
+            detail.episodes.map { ep ->
+                val zipEp = aniZipMap.episodes[ep.number.toString()]
+                    ?: aniZipMap.episodes.values.firstOrNull { it.absoluteEpisodeNumber == ep.number }
+                if (zipEp != null) {
+                    ep.copy(
+                        title = zipEp.titlePtBr ?: ep.title,
+                        thumbnailUrl = ep.thumbnailUrl ?: zipEp.image,
+                    )
+                } else {
+                    ep
+                }
+            }
+        } else {
+            detail.episodes
+        }
+
+        detail.copy(
+            anime = updatedAnime,
+            episodes = updatedEpisodes,
+            recommendations = recs,
+        )
     }
 
     /* ==================== animesfhd.net ==================== */
@@ -489,7 +526,6 @@ class AnimeProvider(
             if (idx >= 0) idx else order.size
         }
 
-        // Convert ASS subtitle to WebVTT once if present
         val firstSubUrl = parsed.firstNotNullOfOrNull { it.second }
         val vttText = firstSubUrl?.let { subUrl ->
             runCatching {
@@ -501,111 +537,20 @@ class AnimeProvider(
         return parsed.map { (_, _, cand) -> cand.copy(subtitleVttText = vttText) }
     }
 
-    /* ==================== Tomato 1080p Failover ==================== */
+    /* ==================== Fast Primary + Lazy Failover Stream Resolver ==================== */
 
-    private suspend fun tomatoRequest(endpoint: String, bodyJson: String? = null): JsonObject? {
-        for (base in TOMATO_BASES) {
-            val url = "$base/${endpoint.trimStart('/')}"
-            val headers = mapOf(
-                "Authorization" to "Bearer $TOMATO_TOKEN",
-                "Accept" to "application/json, text/plain, */*",
-                "User-Agent" to "okhttp/4.11.0",
-                "request-time" to System.currentTimeMillis().toString(),
-            )
-            val raw = runCatching {
-                if (bodyJson != null) http.postJson(url, bodyJson, headers, 4_500L)
-                else http.getText(url, headers, 4_500L)
-            }.getOrNull()
-            if (!raw.isNullOrBlank()) {
-                return runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
-            }
-        }
-        return null
-    }
-
-    private suspend fun resolveTomatoStreams(
-        title: String,
-        epNumber: Int,
-        wantDub: Boolean,
-    ): List<VideoStreamCandidate> {
-        if (title.isBlank() || epNumber <= 0) return emptyList()
-        return http.cached("tomato:ep:${TitleMatcher.cleanTitleForMatch(title)}:$epNumber:$wantDub", 12 * 60_000L) {
-            val searchBody = buildJsonObject {
-                put("token", TOMATO_TOKEN)
-                put("search", title.trim())
-                put("content_type", "anime")
-                put("page", 0)
-            }.toString()
-            val searchRes = tomatoRequest("/v2/content/search", searchBody) ?: return@cached emptyList()
-            val list = (searchRes["result"] as? JsonArray) ?: (searchRes["data"] as? JsonArray) ?: return@cached emptyList()
-            val bestId = list.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                val name = o["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                id to TitleMatcher.tomatoScore(title, name)
-            }.filter { it.second >= 55 }.maxByOrNull { it.second }?.first ?: return@cached emptyList()
-
-            val animeRes = tomatoRequest("/v2/anime/$bestId") ?: return@cached emptyList()
-            val seasons = (animeRes["anime_seasons"] as? JsonArray)
-                ?: ((animeRes["data"] as? JsonObject)?.get("anime_seasons") as? JsonArray)
-                ?: return@cached emptyList()
-
-            val parsedSeasons = seasons.mapNotNull { el ->
-                val s = el as? JsonObject ?: return@mapNotNull null
-                Triple(
-                    s["season_id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
-                    s["season_number"]?.jsonPrimitive?.intOrNull ?: 1,
-                    s["season_dubbed"]?.jsonPrimitive?.intOrNull == 1,
-                )
-            }
-            val chosenSeasonId = parsedSeasons.firstOrNull { it.second == 1 && it.third == wantDub }?.first
-                ?: parsedSeasons.firstOrNull { it.second == 1 }?.first
-                ?: parsedSeasons.firstOrNull()?.first
-                ?: return@cached emptyList()
-
-            val targetPage = floor((epNumber - 1) / 25.0).toInt().coerceAtLeast(0)
-            val epsBody = buildJsonObject {
-                put("token", TOMATO_TOKEN)
-                put("page", targetPage)
-                put("order", "ASC")
-            }.toString()
-            val epsRes = tomatoRequest("/season/$chosenSeasonId/episodes", epsBody) ?: return@cached emptyList()
-            val epsArr = epsRes["data"] as? JsonArray ?: return@cached emptyList()
-            val epId = epsArr.mapNotNull { it as? JsonObject }
-                .firstOrNull { it["ep_number"]?.jsonPrimitive?.intOrNull == epNumber }
-                ?.get("ep_id")?.jsonPrimitive?.intOrNull ?: return@cached emptyList()
-
-            val streamRes = tomatoRequest("/v2/anime/episode/$epId/stream") ?: return@cached emptyList()
-            val streamsObj = streamRes["streams"] as? JsonObject ?: return@cached emptyList()
-
-            listOf(
-                "fhd" to "Tomato FHD 1080p",
-                "hd" to "Tomato HD 1080p",
-                "mhd" to "Tomato HD 720p",
-                "shd" to "Tomato SD 480p",
-                "sd" to "Tomato SD 480p",
-            ).mapNotNull { (key, label) ->
-                val url = streamsObj[key]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: return@mapNotNull null
-                VideoStreamCandidate(
-                    label = label,
-                    provider = "Tomato",
-                    url = url,
-                    isHls = url.contains(".m3u8", ignoreCase = true),
-                )
-            }.distinctBy { it.url }
-        } ?: emptyList()
-    }
-
-    /* ==================== Unified Failover Stream Resolver ==================== */
-
+    /**
+     * Resolve imediatamente os streams diretos (Otakulogia MP4/HLS) sem bloquear 4-10s
+     * em buscas secundárias. Recorre ao animesfhd.net apenas se não houver stream direto.
+     * (Nota: Tomato API foi aposentado do caminho crítico após retornar "Banned user" / status_code 12).
+     */
     suspend fun resolveEpisodeStreams(
         anime: AnimeItem,
         episode: AnimeEpisode,
-    ): List<VideoStreamCandidate> = coroutineScope {
+    ): List<VideoStreamCandidate> {
         val out = ArrayList<VideoStreamCandidate>()
 
-        // 1. Direct Otakulogia streams if present
+        // 1. Direct Otakulogia streams (0ms latency!)
         episode.videoUrlFhd?.takeIf { it.isNotBlank() }?.let {
             out.add(VideoStreamCandidate("Otakulogia FHD", "Otakulogia", it, isHls = it.contains(".m3u8", true)))
         }
@@ -616,36 +561,40 @@ class AnimeProvider(
             out.add(VideoStreamCandidate("Otakulogia SD", "Otakulogia", it, isHls = it.contains(".m3u8", true)))
         }
 
-        // 2. If SFHD episode directly
+        if (out.isNotEmpty()) {
+            return out.distinctBy { it.url }
+        }
+
+        // 2. Direct SFHD episode
         if (!episode.sfhdEpisodeId.isNullOrBlank()) {
             out.addAll(sfhdEpisodeStreams(episode.sfhdEpisodeId))
+            if (out.isNotEmpty()) return out.distinctBy { it.url }
         }
 
-        // 3. Parallel failover: Tomato 1080p + animesfhd match by title/MAL
-        val wantDub = episode.audioType.equals("DUB", ignoreCase = true) ||
-            anime.audioMix.equals("DUB", ignoreCase = true)
+        // 3. Failover via animesfhd.net match by title / MAL ID
+        return resolveFailoverStreams(anime, episode)
+    }
 
-        val tomatoTask = async { resolveTomatoStreams(anime.titleEn ?: anime.title, episode.number, wantDub) }
-        val sfhdTask = async {
-            if (!episode.sfhdEpisodeId.isNullOrBlank()) return@async emptyList()
-            val cands = sfhdSearch(anime.titleEn ?: anime.title).take(4)
-            for (cand in cands) {
-                val sid = cand.sfhdSeriesId ?: continue
-                val detail = fetchSfhdDetailFull(sid, cand)
-                val malMatches = anime.malId != null && detail.anime.malId == anime.malId
-                val titleClose = TitleMatcher.similarity(anime.title, detail.anime.title) >= 0.72
-                if (malMatches || titleClose) {
-                    val matchedEp = detail.episodes.firstOrNull { it.number == episode.number }
-                    if (matchedEp?.sfhdEpisodeId != null) {
-                        return@async sfhdEpisodeStreams(matchedEp.sfhdEpisodeId)
-                    }
+    suspend fun resolveFailoverStreams(
+        anime: AnimeItem,
+        episode: AnimeEpisode,
+    ): List<VideoStreamCandidate> {
+        if (!episode.sfhdEpisodeId.isNullOrBlank()) {
+            return sfhdEpisodeStreams(episode.sfhdEpisodeId)
+        }
+        val cands = sfhdSearch(anime.titleEn ?: anime.title).take(3)
+        for (cand in cands) {
+            val sid = cand.sfhdSeriesId ?: continue
+            val detail = fetchSfhdDetailFull(sid, cand)
+            val malMatches = anime.malId != null && detail.anime.malId == anime.malId
+            val titleClose = TitleMatcher.similarity(anime.title, detail.anime.title) >= 0.72
+            if (malMatches || titleClose) {
+                val matchedEp = detail.episodes.firstOrNull { it.number == episode.number }
+                if (matchedEp?.sfhdEpisodeId != null) {
+                    return sfhdEpisodeStreams(matchedEp.sfhdEpisodeId)
                 }
             }
-            emptyList()
         }
-
-        out.addAll(tomatoTask.await())
-        out.addAll(sfhdTask.await())
-        out.distinctBy { it.url }
+        return emptyList()
     }
 }

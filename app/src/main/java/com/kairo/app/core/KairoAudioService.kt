@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -13,6 +14,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.kairo.app.KairoApplication
 import com.kairo.app.MainActivity
+import com.kairo.app.providers.YouTubeProvider
 
 class KairoAudioService : MediaSessionService() {
 
@@ -22,7 +24,12 @@ class KairoAudioService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as KairoApplication
-        val dataSourceFactory = OkHttpDataSource.Factory(app.httpClient.okHttp)
+        // Direct OkHttp (system DNS, zero DoH/proxy) + matching InnerTube iOS User-Agent
+        // Wrapped in DefaultDataSource.Factory so local file:// offline audio plays seamlessly too.
+        val httpFactory = OkHttpDataSource.Factory(app.httpClient.directOkHttp)
+            .setUserAgent(YouTubeProvider.IOS_USER_AGENT)
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)

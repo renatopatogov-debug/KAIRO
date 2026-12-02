@@ -263,13 +263,18 @@ class OfflineManager(
             _audioDownloadingIds.value = _audioDownloadingIds.value + track.id
             try {
                 val cfg = store.settings.value
-                val url = track.streamUrl
-                    ?: musicProvider.resolveAudioStreamUrl(track.id, cfg.musicEndpoint, cfg.youtubeEndpoint)
-                    ?: return@launch
-                val bytes = http.getBytes(url, timeoutMs = 25_000L)
+                val resolved = if (!track.streamUrl.isNullOrBlank()) {
+                    null
+                } else {
+                    musicProvider.resolveAudioStream(track.id, cfg.musicEndpoint, cfg.youtubeEndpoint)
+                }
+                val url = track.streamUrl ?: resolved?.url ?: return@launch
+                val headers = resolved?.headers ?: emptyMap()
+                val bytes = http.getBytesDirect(url, headers = headers, timeoutMs = 30_000L)
                 if (bytes.isEmpty()) return@launch
+                val ext = if (resolved?.mimeType?.contains("webm", ignoreCase = true) == true) "webm" else "m4a"
                 val safeId = track.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                val outFile = File(audioRoot, "$safeId.m4a")
+                val outFile = File(audioRoot, "$safeId.$ext")
                 outFile.writeBytes(bytes)
                 store.saveDownloadedAudio(
                     DownloadedAudioTrack(

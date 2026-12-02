@@ -2,6 +2,7 @@ package com.kairo.app.ui.components
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,10 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -91,11 +91,16 @@ fun KairoDotLogo(modifier: Modifier = Modifier) {
 fun KairoHeader(
     offlineMode: Boolean,
     onBrandClick: () -> Unit,
-    onSearchClick: () -> Unit,
     onOfflineToggle: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val knobOffset by animateDpAsState(
+        targetValue = if (offlineMode) 22.dp else 0.dp,
+        animationSpec = tween(180),
+        label = "offline_pill_knob",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -129,49 +134,42 @@ fun KairoHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                HeaderIconButton(onClick = onSearchClick) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = "Busca Global",
-                        tint = KairoColors.Text,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-
-                // 1-tap Offline pill
-                val pillBg = if (offlineMode) accent.copy(alpha = 0.16f) else KairoColors.Surface
-                val pillBorder = if (offlineMode) accent else KairoColors.Line
-                Row(
+                // Minimal hardware pill switch (NO text):
+                // Dark/Black knob (left) = Online | Accent Red knob (right) = Offline
+                Box(
                     modifier = Modifier
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pillBg)
-                        .border(1.dp, pillBorder, RoundedCornerShape(10.dp))
+                        .width(50.dp)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(if (offlineMode) accent.copy(alpha = 0.20f) else KairoColors.Surface)
+                        .border(
+                            width = 1.dp,
+                            color = if (offlineMode) accent else KairoColors.LineStrong,
+                            shape = CircleShape,
+                        )
                         .clickable(onClick = onOfflineToggle)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(3.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .offset(x = knobOffset)
+                            .size(20.dp)
                             .clip(CircleShape)
-                            .background(if (offlineMode) accent else KairoColors.Muted),
-                    )
-                    Text(
-                        text = "OFFLINE",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = KairoColors.Text,
+                            .background(if (offlineMode) accent else Color(0xFF0A0A0D))
+                            .border(
+                                width = 1.dp,
+                                color = if (offlineMode) accent else Color(0xFF4A4A56),
+                                shape = CircleShape,
+                            ),
                     )
                 }
 
                 HeaderIconButton(onClick = onSettingsClick) {
                     Icon(
-                        imageVector = Icons.Outlined.Menu,
+                        imageVector = Icons.Outlined.Settings,
                         contentDescription = "Ajustes",
                         tint = KairoColors.Text,
                         modifier = Modifier.size(18.dp),
@@ -531,8 +529,7 @@ fun KairoBottomNav(
 private fun tabIcon(tab: KairoTab): ImageVector = when (tab) {
     KairoTab.HOME -> Icons.Outlined.Home
     KairoTab.YOUTUBE -> Icons.Outlined.SmartDisplay
-    KairoTab.ANIMES -> Icons.Outlined.PlayCircleOutline
-    KairoTab.MANGAS -> Icons.Outlined.AutoStories
+    KairoTab.OTAKU -> Icons.Outlined.AutoStories
     KairoTab.MUSIC -> Icons.Outlined.MusicNote
 }
 

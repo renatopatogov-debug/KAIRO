@@ -2,6 +2,13 @@ package com.kairo.app.core
 
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.providers.LyricLine
+
+enum class AudioRepeatMode {
+    OFF,
+    ALL,
+    ONE,
+}
 
 /**
  * Pure-Kotlin coordinator tested on JVM for audio focus exclusivity and queue state.
@@ -15,6 +22,15 @@ data class AudioSessionState(
     val pausedByVideo: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
+    val sleepTimerMinutes: Int = 0, // 0 = off, 15, 30, 60
+    val sleepTimerEndsAtMs: Long = 0L,
+    val codecLabel: String = "OPUS · 160KBPS",
+    val sourceLabel: String = "KAIRO AUDIO · DIRECT",
+    val isPlayingOfflineFile: Boolean = false,
+    val lyrics: List<LyricLine> = emptyList(),
+    val lyricsLoading: Boolean = false,
     val activeVideoTitle: String? = null,
     val activeVideoSource: String? = null,
     val error: String? = null,
@@ -39,8 +55,22 @@ class MediaSessionCoordinator {
             isPlaying = true,
             isBuffering = true,
             pausedByVideo = false,
+            positionMs = 0L,
             activeVideoTitle = null,
             activeVideoSource = null,
+            error = null,
+        )
+        return state
+    }
+
+    fun selectQueueIndex(index: Int): AudioSessionState {
+        if (index !in state.queue.indices) return state
+        state = state.copy(
+            currentIndex = index,
+            isPlaying = true,
+            isBuffering = true,
+            pausedByVideo = false,
+            positionMs = 0L,
             error = null,
         )
         return state
@@ -56,9 +86,50 @@ class MediaSessionCoordinator {
         return state
     }
 
-    fun nextTrack(): AudioSessionState {
+    fun toggleShuffle(): AudioSessionState {
+        state = state.copy(shuffleEnabled = !state.shuffleEnabled)
+        return state
+    }
+
+    fun cycleRepeatMode(): AudioSessionState {
+        val next = when (state.repeatMode) {
+            AudioRepeatMode.OFF -> AudioRepeatMode.ALL
+            AudioRepeatMode.ALL -> AudioRepeatMode.ONE
+            AudioRepeatMode.ONE -> AudioRepeatMode.OFF
+        }
+        state = state.copy(repeatMode = next)
+        return state
+    }
+
+    fun setSleepTimer(minutes: Int, nowMs: Long): AudioSessionState {
+        val endsAt = if (minutes > 0) nowMs + minutes * 60_000L else 0L
+        state = state.copy(sleepTimerMinutes = minutes, sleepTimerEndsAtMs = endsAt)
+        return state
+    }
+
+    fun updateStreamInfo(codecLabel: String, sourceLabel: String, isOffline: Boolean): AudioSessionState {
+        state = state.copy(
+            codecLabel = codecLabel,
+            sourceLabel = sourceLabel,
+            isPlayingOfflineFile = isOffline,
+        )
+        return state
+    }
+
+    fun updateLyrics(lyrics: List<LyricLine>, loading: Boolean): AudioSessionState {
+        state = state.copy(lyrics = lyrics, lyricsLoading = loading)
+        return state
+    }
+
+    fun nextTrack(randomIndexProvider: ((Int) -> Int)? = null): AudioSessionState {
         if (state.queue.isEmpty()) return state
-        val next = (state.currentIndex + 1) % state.queue.size
+        val next = if (state.shuffleEnabled && state.queue.size > 1) {
+            val pick = randomIndexProvider?.invoke(state.queue.size)
+                ?: ((state.currentIndex + 1) % state.queue.size)
+            if (pick == state.currentIndex) (pick + 1) % state.queue.size else pick.coerceIn(0, state.queue.lastIndex)
+        } else {
+            (state.currentIndex + 1) % state.queue.size
+        }
         state = state.copy(
             currentIndex = next,
             isPlaying = true,
@@ -135,8 +206,7 @@ object OfflineTabPolicy {
         offlineMusicCount: Int,
     ): Map<KairoTab, Int> = mapOf(
         KairoTab.YOUTUBE to offlineYoutubeCount,
-        KairoTab.ANIMES to offlineAnimeCount,
-        KairoTab.MANGAS to offlineMangaCount,
+        KairoTab.OTAKU to (offlineAnimeCount + offlineMangaCount),
         KairoTab.MUSIC to offlineMusicCount,
     )
 

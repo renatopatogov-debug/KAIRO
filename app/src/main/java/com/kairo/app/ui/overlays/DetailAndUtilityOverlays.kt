@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -32,20 +33,11 @@ import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,21 +45,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kairo.app.core.ChapterDownloadProgress
+import com.kairo.app.core.GoogleAccountState
 import com.kairo.app.core.StorageStats
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
-import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MangaReadingMode
-import com.kairo.app.model.YouTubeProviderMode
 import com.kairo.app.providers.AnimeDetailData
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaProvider
-import com.kairo.app.ui.OmniSearchResult
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
 import com.kairo.app.ui.components.KairoProgressBar
@@ -80,174 +70,159 @@ import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.SilkscreenFamily
 import com.kairo.app.ui.views.KairoActionChip
 import com.kairo.app.ui.views.KairoFilterChip
-import com.kairo.app.ui.views.KairoSearchBar
 import com.kairo.app.ui.views.LoadingRow
 
 /* ============================================================================
-   OMNI-SEARCH OVERLAY (Contextual · Prioriza aba ativa no topo)
-   ============================================================================ */
-
-@Composable
-fun OmniSearchOverlay(
-    activeTab: KairoTab,
-    results: List<OmniSearchResult>,
-    isSearching: Boolean,
-    onQueryChange: (String) -> Unit,
-    onSelectResult: (OmniSearchResult) -> Unit,
-    onClose: () -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(KairoColors.Bg.copy(alpha = 0.96f))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            KairoSearchBar(
-                value = query,
-                onValueChange = {
-                    query = it
-                    onQueryChange(it)
-                },
-                placeholder = "Buscar em tudo...",
-                onSubmit = { onQueryChange(query) },
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester),
-            )
-            KairoActionChip("ESC", onClick = onClose)
-        }
-
-        Text(
-            text = "PRIORIZANDO ABA ATUAL: ${activeTab.label.uppercase()}",
-            fontFamily = JetBrainsMonoFamily,
-            fontSize = 10.sp,
-            color = KairoColors.Muted,
-        )
-
-        if (isSearching) {
-            LoadingRow("Buscando nos 4 módulos...")
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (results.isEmpty() && !isSearching) {
-                item {
-                    EmptyBox("Nenhum item encontrado.")
-                }
-            } else {
-                items(results, key = { it.id }) { res ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(KairoColors.Surface)
-                            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
-                            .clickable {
-                                onClose()
-                                onSelectResult(res)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = res.title,
-                                fontFamily = InterFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = KairoColors.Text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = res.subtitle,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
-                                color = KairoColors.Muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        KairoBadge(res.badge, hot = res.tab == activeTab)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ============================================================================
-   SETTINGS & PROVIDER ENDPOINTS OVERLAY
+   SETTINGS OVERLAY (Minimalista · Zero Infra · Switch Inteligente Automático)
    ============================================================================ */
 
 @Composable
 fun SettingsOverlay(
     settings: KairoSettings,
+    googleAccount: GoogleAccountState,
     library: KairoLibrarySnapshot,
     storageStats: StorageStats,
+    onConnectGoogle: () -> Unit,
+    onSyncGoogle: () -> Unit,
+    onDisconnectGoogle: () -> Unit,
     onSetAccent: (KairoAccent) -> Unit,
     onSetReadingMode: (MangaReadingMode) -> Unit,
-    onSetDoh: (Boolean) -> Unit,
-    onSaveProviders: (ytUrl: String, ytMode: YouTubeProviderMode, musicUrl: String) -> Unit,
     onClearCache: () -> Unit,
     onClearDownloads: () -> Unit,
     onDeleteChapter: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    var ytUrl by remember(settings.youtubeEndpoint) { mutableStateOf(settings.youtubeEndpoint) }
-    var ytMode by remember(settings.youtubeMode) { mutableStateOf(settings.youtubeMode) }
-    var musicUrl by remember(settings.musicEndpoint) { mutableStateOf(settings.musicEndpoint) }
     val accent = LocalKairoAccent.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(KairoColors.Bg.copy(alpha = 0.96f))
+            .background(KairoColors.Bg.copy(alpha = 0.98f))
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "AJUSTES // KAIRO",
+                text = "AJUSTES",
                 fontFamily = SilkscreenFamily,
                 fontSize = 15.sp,
                 color = KairoColors.Text,
             )
             KairoActionChip("FECHAR", onClick = onClose)
         }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // 1. Conta Google (YouTube & YT Music)
             item {
-                SettingGroup("COR DE DESTAQUE (AMOLED FIXO)") {
+                SettingGroup("CONTA GOOGLE · YOUTUBE & MÚSICA") {
+                    if (googleAccount.isConnected) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(KairoColors.Surface2)
+                                        .border(1.dp, KairoColors.SavedGreen, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!googleAccount.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = googleAccount.avatarUrl,
+                                            contentDescription = googleAccount.displayLabel,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = googleAccount.displayLabel.take(1).uppercase(),
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = KairoColors.Text,
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = googleAccount.displayLabel,
+                                        fontFamily = InterFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = KairoColors.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = googleAccount.accountHandle ?: "Sessão local ativa",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        color = KairoColors.SavedGreen,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoActionChip("SINCRONIZAR", onClick = onSyncGoogle)
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoActionChip("DESCONECTAR", accentActive = true, onClick = onDisconnectGoogle)
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Conecte para sincronizar inscrições, histórico de vídeos e suas playlists do YouTube Music. A sessão fica salva apenas no seu aparelho.",
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = KairoColors.Muted,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(KairoColors.Text)
+                                .clickable(onClick = onConnectGoogle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "CONECTAR CONTA GOOGLE",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = KairoColors.Bg,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Aparência
+            item {
+                SettingGroup("COR DE DESTAQUE") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KairoAccent.entries.forEach { opt ->
                             Box(modifier = Modifier.weight(1f)) {
@@ -262,8 +237,9 @@ fun SettingsOverlay(
                 }
             }
 
+            // 3. Leitura de Mangá
             item {
-                SettingGroup("MODO DE LEITURA PADRÃO (MANGÁS)") {
+                SettingGroup("LEITURA DE MANGÁ") {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -279,140 +255,42 @@ fun SettingsOverlay(
                 }
             }
 
+            // 4. Armazenamento Offline
             item {
-                SettingGroup("PROVEDORES YOUTUBE & MÚSICA") {
-                    Text(
-                        text = "Modo YouTube",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        color = KairoColors.Muted,
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        YouTubeProviderMode.entries.forEach { m ->
-                            KairoFilterChip(
-                                label = m.label,
-                                selected = ytMode == m,
-                                onClick = { ytMode = m },
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Endpoint Piped / Invidious",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        color = KairoColors.Muted,
-                    )
-                    KairoSearchBar(
-                        value = ytUrl,
-                        onValueChange = { ytUrl = it },
-                        placeholder = "https://pipedapi.kavin.rocks",
-                        onSubmit = { onSaveProviders(ytUrl, ytMode, musicUrl) },
-                    )
-                    Text(
-                        text = "Endpoint Música (Metrolist / Vivi / FastAPI)",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        color = KairoColors.Muted,
-                    )
-                    KairoSearchBar(
-                        value = musicUrl,
-                        onValueChange = { musicUrl = it },
-                        placeholder = "http://localhost:8000/api/music",
-                        onSubmit = { onSaveProviders(ytUrl, ytMode, musicUrl) },
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(KairoColors.Text)
-                            .clickable {
-                                onSaveProviders(ytUrl, ytMode, musicUrl)
-                                onClose()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "SALVAR ENDPOINTS",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = KairoColors.Bg,
-                        )
-                    }
-                }
-            }
-
-            item {
-                SettingGroup("REDE & CONTORNO DNS (MANGADEX)") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "DNS-over-HTTPS (Cloudflare 1.1.1.1)",
-                                fontFamily = InterFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = KairoColors.Text,
-                            )
-                            Text(
-                                text = "Contorna bloqueios de operadoras no MangaDex e fontes de anime.",
-                                fontFamily = InterFamily,
-                                fontSize = 11.sp,
-                                color = KairoColors.Muted,
-                            )
-                        }
-                        Switch(
-                            checked = settings.useDoh,
-                            onCheckedChange = onSetDoh,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = KairoColors.Text,
-                                checkedTrackColor = accent,
-                            ),
-                        )
-                    }
-                }
-            }
-
-            item {
-                SettingGroup("ARMAZENAMENTO LOCAL (OFFLINE)") {
+                SettingGroup("ARMAZENAMENTO OFFLINE") {
                     val totalPool = (storageStats.usedBytes + storageStats.availableDeviceBytes).coerceAtLeast(1L)
                     val pct = ((storageStats.usedBytes * 100) / totalPool).toInt().coerceIn(2, 100)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Mangás Offline", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
-                        Text(formatBytes(storageStats.mangaBytes), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Text)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Músicas Offline", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
-                        Text(formatBytes(storageStats.audioBytes), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Text)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Cache HTTP / Capas", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
-                        Text(formatBytes(storageStats.cacheBytes), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Text)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Livre no aparelho", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
-                        Text(formatBytes(storageStats.availableDeviceBytes), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.SavedGreen)
+                        Text(
+                            text = "Usado · ${formatBytes(storageStats.usedBytes)}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Text,
+                        )
+                        Text(
+                            text = "Livre · ${formatBytes(storageStats.availableDeviceBytes)}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.SavedGreen,
+                        )
                     }
                     KairoProgressBar(pct)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Áudio ${formatBytes(storageStats.audioBytes)} · Cache ${formatBytes(storageStats.cacheBytes)}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 10.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(modifier = Modifier.weight(1f)) {
                             KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
@@ -426,7 +304,7 @@ fun SettingsOverlay(
 
             if (library.downloadedChapters.isNotEmpty()) {
                 item {
-                    SettingGroup("CAPÍTULOS OFFLINE (${library.downloadedChapters.size})") {
+                    SettingGroup("CAPÍTULOS BAIXADOS (${library.downloadedChapters.size})") {
                         library.downloadedChapters.forEach { ch ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

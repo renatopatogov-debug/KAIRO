@@ -81,6 +81,7 @@ import coil3.request.ImageRequest
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.model.AnimeEpisode
+import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.providers.YouTubeParser
@@ -422,6 +423,7 @@ fun VideoPlayerOverlay(
     session: VideoPlayerSession,
     httpClient: KairoHttpClient,
     onSelectStream: (Int) -> Unit,
+    onRequestFailover: () -> Unit = {},
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
     onPlayNextEpisode: (AnimeEpisode) -> Unit,
     onClose: () -> Unit,
@@ -493,7 +495,13 @@ fun VideoPlayerOverlay(
         playerError = null
         isBuffering = true
 
-        val okFactory = OkHttpDataSource.Factory(httpClient.okHttp).apply {
+        // YouTube MUST use directOkHttp (system DNS, zero DoH/proxy); Anime uses okHttp
+        val clientToUse = if (session.mediaType == ContinueMediaType.YOUTUBE) {
+            httpClient.directOkHttp
+        } else {
+            httpClient.okHttp
+        }
+        val okFactory = OkHttpDataSource.Factory(clientToUse).apply {
             if (cand.headers.isNotEmpty()) setDefaultRequestProperties(cand.headers)
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(okFactory)
@@ -549,9 +557,11 @@ fun VideoPlayerOverlay(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Auto failover to next stream if available
+                // Auto failover to next stream if available, or lazily fetch SFHD failover for Anime
                 if (session.selectedStreamIdx + 1 < session.streams.size) {
                     onSelectStream(session.selectedStreamIdx + 1)
+                } else if (session.mediaType == ContinueMediaType.ANIME && session.streams.none { it.provider == "animesfhd" }) {
+                    onRequestFailover()
                 } else {
                     playerError = "Falha na reprodução (${error.errorCodeName})"
                 }

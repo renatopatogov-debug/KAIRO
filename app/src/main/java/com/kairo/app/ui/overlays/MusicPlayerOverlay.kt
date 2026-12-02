@@ -1,0 +1,1163 @@
+package com.kairo.app.ui.overlays
+
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.RepeatOne
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.kairo.app.core.AudioRepeatMode
+import com.kairo.app.core.AudioSessionState
+import com.kairo.app.model.KairoAccent
+import com.kairo.app.model.MusicTrack
+import com.kairo.app.providers.LrcParser
+import com.kairo.app.providers.LyricLine
+import com.kairo.app.providers.YouTubeParser
+import com.kairo.app.ui.theme.InterFamily
+import com.kairo.app.ui.theme.JetBrainsMonoFamily
+import com.kairo.app.ui.theme.KairoColors
+import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.SilkscreenFamily
+import kotlin.math.sin
+
+private enum class MusicStageMode {
+    COVER,
+    LYRICS,
+    QUEUE,
+}
+
+@Composable
+fun FullMusicPlayerOverlay(
+    audio: AudioSessionState,
+    accentChoice: KairoAccent,
+    likedTrackIds: Set<String>,
+    downloadedTrackIds: Set<String>,
+    downloadingTrackIds: Set<String>,
+    onTogglePlay: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onCycleSleepTimer: () -> Unit,
+    onSelectQueueIndex: (Int) -> Unit,
+    onToggleLike: (MusicTrack) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onDeleteOfflineTrack: (String) -> Unit,
+    onCollapse: () -> Unit,
+) {
+    val track = audio.currentTrack ?: return
+    val accent = LocalKairoAccent.current
+    val context = LocalContext.current
+
+    var stageMode by remember { mutableStateOf(MusicStageMode.COVER) }
+    var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
+
+    val isLiked = likedTrackIds.contains(track.id)
+    val isDownloaded = downloadedTrackIds.contains(track.id)
+    val isDownloading = downloadingTrackIds.contains(track.id)
+
+    val outputDeviceLabel = remember(audio.isPlaying) {
+        detectAudioOutputLabel(context)
+    }
+
+    val totalDurationMs = remember(audio.durationMs, track.durationSec, track.durationText) {
+        when {
+            audio.durationMs > 0L -> audio.durationMs
+            track.durationSec > 0L -> track.durationSec * 1000L
+            else -> parseDurationTextMs(track.durationText)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KairoColors.Bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        // 1. TOP ZONE: Drag Handle + Top Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragAccumulatedY = 0f },
+                        onDragEnd = {
+                            if (dragAccumulatedY > 110f) onCollapse()
+                            dragAccumulatedY = 0f
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (dragAmount > 0f) dragAccumulatedY += dragAmount
+                        },
+                    )
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Subtle drag handle
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(KairoColors.LineStrong),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlayerIconButton(
+                    onClick = onCollapse,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = "Recolher player",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                // Source & Real Codec Pill (tapping returns to Cover stage)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { stageMode = MusicStageMode.COVER }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accent),
+                        )
+                        Text(
+                            text = if (isDownloaded || audio.isPlayingOfflineFile) {
+                                "KAIRO AUDIO · LOCAL"
+                            } else {
+                                audio.sourceLabel
+                            },
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val accentTag = if (accentChoice == KairoAccent.RED) "RED" else "ORG"
+                    Text(
+                        text = "${audio.codecLabel} · $accentTag",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.sp,
+                        color = KairoColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Sleep Timer button (cycles OFF -> 15M -> 30M -> 60M)
+                PlayerIconButton(
+                    active = audio.sleepTimerMinutes > 0,
+                    onClick = onCycleSleepTimer,
+                ) {
+                    if (audio.sleepTimerMinutes > 0) {
+                        Text(
+                            text = "${audio.sleepTimerMinutes}M",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = KairoColors.Text,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = "Timer de sono",
+                            tint = KairoColors.Text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. CENTRAL STAGE (Responsive weight(1f) -> Cover | Synced Lyrics | Queue)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (stageMode) {
+                MusicStageMode.COVER -> CoverStage(
+                    track = track,
+                    trackIndex = audio.currentIndex,
+                    queueSize = audio.queue.size,
+                    isPlaying = audio.isPlaying,
+                    isOffline = isDownloaded || audio.isPlayingOfflineFile,
+                )
+
+                MusicStageMode.LYRICS -> LyricsStage(
+                    lyrics = audio.lyrics,
+                    isLoading = audio.lyricsLoading,
+                    positionMs = audio.positionMs,
+                    onSeekToLine = onSeek,
+                )
+
+                MusicStageMode.QUEUE -> QueueStage(
+                    queue = audio.queue,
+                    currentIndex = audio.currentIndex,
+                    downloadedTrackIds = downloadedTrackIds,
+                    onSelectIndex = onSelectQueueIndex,
+                )
+            }
+        }
+
+        // 3. LOWER THUMB ZONE: Metadata + Tactile Ruler Scrubber + Transport + Bottom Dock
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Track Metadata + Quick Actions (Offline Download + Favorite)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        letterSpacing = (-0.4).sp,
+                        color = KairoColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = audio.error ?: track.artist,
+                        fontFamily = InterFamily,
+                        fontSize = 14.sp,
+                        color = if (audio.error != null) accent else KairoColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlayerIconButton(
+                        active = isDownloaded,
+                        onClick = {
+                            if (isDownloaded) onDeleteOfflineTrack(track.id)
+                            else if (!isDownloading) onDownloadTrack(track)
+                        },
+                    ) {
+                        when {
+                            isDownloading -> CircularProgressIndicator(
+                                color = accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            isDownloaded -> Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Salvo offline",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = "Salvar offline",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    PlayerIconButton(
+                        active = isLiked,
+                        onClick = { onToggleLike(track) },
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Favoritar",
+                            tint = if (isLiked) accent else KairoColors.Text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            // Tactile Ruler Scrubber (Teenage Engineering aesthetic)
+            TactileRulerScrubber(
+                positionMs = audio.positionMs,
+                durationMs = totalDurationMs,
+                onSeek = onSeek,
+            )
+
+            // Transport Controls (Thumb Zone)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TransportIconButton(
+                    toggled = audio.shuffleEnabled,
+                    onClick = onToggleShuffle,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shuffle,
+                        contentDescription = "Aleatório",
+                        tint = if (audio.shuffleEnabled) accent else KairoColors.Muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                TransportIconButton(
+                    onClick = onPrev,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SkipPrevious,
+                        contentDescription = "Anterior",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+
+                // Industrial Squircle Play/Pause (72x72dp, 22dp radius)
+                val playBg = if (audio.isPlaying) KairoColors.Text else accent
+                val playFg = if (audio.isPlaying) KairoColors.Bg else Color.White
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(playBg)
+                        .clickable(onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (audio.isBuffering) {
+                        CircularProgressIndicator(
+                            color = playFg,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (audio.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (audio.isPlaying) "Pausar" else "Reproduzir",
+                            tint = playFg,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+
+                TransportIconButton(
+                    onClick = onNext,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SkipNext,
+                        contentDescription = "Próxima",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+
+                val repeatActive = audio.repeatMode != AudioRepeatMode.OFF
+                TransportIconButton(
+                    toggled = repeatActive,
+                    onClick = onCycleRepeat,
+                ) {
+                    Icon(
+                        imageVector = if (audio.repeatMode == AudioRepeatMode.ONE) {
+                            Icons.Outlined.RepeatOne
+                        } else {
+                            Icons.Outlined.Repeat
+                        },
+                        contentDescription = "Repetir",
+                        tint = if (repeatActive) accent else KairoColors.Muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            // Bottom Dock: LETRA · Output Chip · FILA
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(KairoColors.Line),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModeDockButton(
+                        label = "LETRA",
+                        active = stageMode == MusicStageMode.LYRICS,
+                        onClick = {
+                            stageMode = if (stageMode == MusicStageMode.LYRICS) {
+                                MusicStageMode.COVER
+                            } else {
+                                MusicStageMode.LYRICS
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(KairoColors.SavedGreen),
+                        )
+                        Text(
+                            text = outputDeviceLabel,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 10.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 1,
+                        )
+                    }
+
+                    ModeDockButton(
+                        label = "FILA",
+                        active = stageMode == MusicStageMode.QUEUE,
+                        onClick = {
+                            stageMode = if (stageMode == MusicStageMode.QUEUE) {
+                                MusicStageMode.COVER
+                            } else {
+                                MusicStageMode.QUEUE
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverStage(
+    track: MusicTrack,
+    trackIndex: Int,
+    queueSize: Int,
+    isPlaying: Boolean,
+    isOffline: Boolean,
+) {
+    val accent = LocalKairoAccent.current
+    val coverScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.94f,
+        animationSpec = tween(250),
+        label = "cover_scale",
+    )
+    val coverAlpha by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.84f,
+        animationSpec = tween(200),
+        label = "cover_alpha",
+    )
+    val infiniteTransition = rememberInfiniteTransition(label = "vinyl")
+    val spinAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "vinyl_angle",
+    )
+    val eqPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "eq_phase",
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val squareSize = min(maxWidth, maxHeight).coerceAtMost(340.dp)
+        Box(
+            modifier = Modifier
+                .size(squareSize)
+                .scale(coverScale)
+                .alpha(coverAlpha)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF09090B))
+                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp)),
+        ) {
+            // Procedural industrial grid + accent glow background
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = 18.dp.toPx()
+                val gridColor = Color.White.copy(alpha = 0.03f)
+                var x = step
+                while (x < size.width) {
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                    x += step
+                }
+                var y = step
+                while (y < size.height) {
+                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                    y += step
+                }
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(size.width * 0.72f, size.height * 0.30f),
+                        radius = size.minDimension * 0.55f,
+                    ),
+                )
+            }
+
+            // Real album/track artwork when available
+            if (!track.artworkUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = track.artworkUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Subtle top & bottom gradient scrim so HUD badges remain crisp over bright covers
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.55f),
+                                0.25f to Color.Transparent,
+                                0.75f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.65f),
+                            ),
+                        ),
+                )
+            } else {
+                // Industrial vinyl emblem when no artwork URL is present
+                Canvas(
+                    modifier = Modifier
+                        .size(120.dp)
+                        .align(Alignment.Center),
+                ) {
+                    val rot = if (isPlaying) spinAngle else 0f
+                    rotate(rot) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.24f),
+                            radius = size.minDimension / 2f,
+                            style = Stroke(
+                                width = 1.2.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                            ),
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.14f),
+                            radius = 29.dp.toPx(),
+                            style = Stroke(width = 1.dp.toPx()),
+                        )
+                    }
+                    drawCircle(
+                        color = accent.copy(alpha = 0.30f),
+                        radius = 16.dp.toPx(),
+                    )
+                    drawCircle(
+                        color = accent,
+                        radius = 8.dp.toPx(),
+                    )
+                }
+            }
+
+            // Top HUD row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val trkLabel = "TRK %02d/%02d".format(
+                    (trackIndex + 1).coerceAtLeast(1),
+                    queueSize.coerceAtLeast(1),
+                )
+                Text(
+                    text = trkLabel,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    color = KairoColors.Text.copy(alpha = 0.82f),
+                )
+                Text(
+                    text = if (isOffline) "OFFLINE OK" else "STREAMING",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    color = if (isOffline) KairoColors.SavedGreen else KairoColors.Text.copy(alpha = 0.82f),
+                )
+            }
+
+            // Bottom HUD row (KAIRO dot wordmark + animated 5-bar equalizer)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "KAIRO",
+                    fontFamily = SilkscreenFamily,
+                    fontSize = 11.sp,
+                    color = KairoColors.Text,
+                )
+                Row(
+                    modifier = Modifier.height(14.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                ) {
+                    val offsets = floatArrayOf(0.0f, 1.3f, 2.5f, 3.8f, 5.1f)
+                    offsets.forEach { offset ->
+                        val frac = if (isPlaying) {
+                            ((sin(eqPhase + offset) + 1f) * 0.5f).coerceIn(0.22f, 1f)
+                        } else {
+                            0.22f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height((14f * frac).dp)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(accent),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsStage(
+    lyrics: List<LyricLine>,
+    isLoading: Boolean,
+    positionMs: Long,
+    onSeekToLine: (Long) -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    val listState = rememberLazyListState()
+    val activeIdx = remember(lyrics, positionMs) {
+        LrcParser.activeLineIndex(lyrics, positionMs)
+    }
+
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0 && activeIdx < lyrics.size) {
+            listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(14.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "LETRA SINCRONIZADA",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                color = KairoColors.Muted,
+            )
+            Text(
+                text = if (lyrics.firstOrNull()?.timeMs ?: -1L >= 0L) "TOQUE PARA PULAR" else "LRCLIB",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = KairoColors.Muted,
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        when {
+            isLoading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                }
+            }
+            lyrics.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Letra sincronizada não disponível para esta faixa.",
+                        fontFamily = InterFamily,
+                        fontSize = 13.sp,
+                        color = KairoColors.Muted,
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(lyrics) { idx, line ->
+                        val isActive = idx == activeIdx
+                        val isPast = activeIdx >= 0 && idx < activeIdx
+                        val textColor = when {
+                            isActive -> KairoColors.Text
+                            isPast -> Color(0xFF6B6B76)
+                            else -> Color(0xFF42424B)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .offset(x = if (isActive) 4.dp else 0.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = line.timeMs >= 0L) {
+                                    if (line.timeMs >= 0L) onSeekToLine(line.timeMs)
+                                }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (isActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accent),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = line.text,
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 17.sp,
+                                lineHeight = 24.sp,
+                                color = textColor,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueStage(
+    queue: List<MusicTrack>,
+    currentIndex: Int,
+    downloadedTrackIds: Set<String>,
+    onSelectIndex: (Int) -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(14.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "A SEGUIR NA FILA",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                color = KairoColors.Muted,
+            )
+            Text(
+                text = "${queue.size} FAIXAS",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = KairoColors.Muted,
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(queue, key = { idx, t -> "${t.id}_$idx" }) { idx, item ->
+                val isCurrent = idx == currentIndex
+                val isOffline = downloadedTrackIds.contains(item.id)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isCurrent) accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(
+                            1.dp,
+                            if (isCurrent) accent else Color.Transparent,
+                            RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelectIndex(idx) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = KairoColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (isOffline) "${item.artist} · Offline" else item.artist,
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = item.durationText.ifBlank { "--:--" },
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.sp,
+                        color = KairoColors.Muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TactileRulerScrubber(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val displayedFraction = if (isDragging) dragFraction else liveFraction
+    val displayedPosMs = if (isDragging) (dragFraction * safeDuration).toLong() else positionMs
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset ->
+                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onSeek((frac * safeDuration).toLong())
+                    }
+                }
+                .pointerInput(durationMs) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            dragFraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            dragFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            onSeek((dragFraction * safeDuration).toLong())
+                            isDragging = false
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        },
+                    )
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val centerY = size.height / 2f
+                // Ruler ticks (Teenage Engineering style)
+                val tickStep = 9.dp.toPx()
+                val tickTop = 8.dp.toPx()
+                val tickBottom = size.height - 8.dp.toPx()
+                var x = 0f
+                while (x <= size.width) {
+                    drawLine(
+                        color = KairoColors.LineStrong.copy(alpha = 0.7f),
+                        start = Offset(x, tickTop),
+                        end = Offset(x, tickBottom),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                    x += tickStep
+                }
+
+                // Background rail
+                val trackH = 4.dp.toPx()
+                drawRoundRect(
+                    color = KairoColors.Line,
+                    topLeft = Offset(0f, centerY - trackH / 2f),
+                    size = Size(size.width, trackH),
+                    cornerRadius = CornerRadius(2.dp.toPx()),
+                )
+
+                // Accent fill
+                val fillW = (size.width * displayedFraction).coerceIn(0f, size.width)
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset(0f, centerY - trackH / 2f),
+                    size = Size(fillW, trackH),
+                    cornerRadius = CornerRadius(2.dp.toPx()),
+                )
+
+                // Tactile vertical needle (4x18dp white)
+                val needleW = 4.dp.toPx()
+                val needleH = 18.dp.toPx()
+                val needleX = (fillW - needleW / 2f).coerceIn(0f, size.width - needleW)
+                drawRoundRect(
+                    color = KairoColors.Text,
+                    topLeft = Offset(needleX, centerY - needleH / 2f),
+                    size = Size(needleW, needleH),
+                    cornerRadius = CornerRadius(2.dp.toPx()),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = YouTubeParser.formatDuration(displayedPosMs / 1000L).ifEmpty { "00:00" },
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                color = KairoColors.Muted,
+            )
+            Text(
+                text = if (durationMs > 0L) {
+                    YouTubeParser.formatDuration(durationMs / 1000L).ifEmpty { "00:00" }
+                } else {
+                    "--:--"
+                },
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                color = KairoColors.Muted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerIconButton(
+    active: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) accent.copy(alpha = 0.16f) else KairoColors.Surface)
+            .border(1.dp, if (active) accent else KairoColors.Line, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun TransportIconButton(
+    toggled: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (toggled) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (toggled) accent.copy(alpha = 0.45f) else Color.Transparent,
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ModeDockButton(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (active) KairoColors.Text else KairoColors.Surface)
+            .border(1.dp, if (active) KairoColors.Text else KairoColors.Line, RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            letterSpacing = 0.6.sp,
+            color = if (active) KairoColors.Bg else KairoColors.Muted,
+        )
+    }
+}
+
+private fun detectAudioOutputLabel(context: Context): String {
+    return runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "ALTO-FALANTE"
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        when {
+            outputs.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            } -> "BT · AUDIO"
+            outputs.any {
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            } -> "USB-C DAC"
+            outputs.any {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+            } -> "FONE · P2"
+            else -> "ALTO-FALANTE"
+        }
+    }.getOrDefault("ALTO-FALANTE")
+}
+
+private fun parseDurationTextMs(text: String): Long {
+    val parts = text.trim().split(":").mapNotNull { it.toLongOrNull() }
+    return when (parts.size) {
+        2 -> (parts[0] * 60L + parts[1]) * 1000L
+        3 -> (parts[0] * 3600L + parts[1] * 60L + parts[2]) * 1000L
+        else -> 0L
+    }
+}

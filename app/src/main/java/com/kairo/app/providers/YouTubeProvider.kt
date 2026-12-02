@@ -2,6 +2,7 @@ package com.kairo.app.providers
 
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
+import com.kairo.app.core.SapisidAuth
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.model.YouTubeProviderMode
@@ -23,6 +24,18 @@ data class YouTubeSearchResult(
     val videos: List<YouTubeVideo>,
     val channels: List<FollowedChannel>,
 )
+
+data class ResolvedAudioStream(
+    val url: String,
+    val codec: String, // e.g. "OPUS", "AAC", "M4A"
+    val bitrateKbps: Int, // e.g. 160, 128
+    val mimeType: String = "audio/webm",
+    val headers: Map<String, String> = emptyMap(),
+    val sourceLabel: String = "KAIRO AUDIO · DIRECT",
+) {
+    val codecBadge: String
+        get() = if (bitrateKbps > 0) "$codec · ${bitrateKbps}KBPS" else codec
+}
 
 object YouTubeParser {
     private val VIDEO_ID_REGEX = Regex(
@@ -99,54 +112,138 @@ object YouTubeParser {
     }
 }
 
+/**
+ * Direct InnerTube client modeled on Metrolist / Vivi architecture:
+ * - Always uses `http.postJsonDirect` / `http.getTextDirect` (Android system DNS, zero DoH/Cloudflare/proxy)
+ *   so `googlevideo.com` URLs match the device IP and never fail with HTTP 403.
+ * - Fetches & caches a live `visitorData` token via `/youtubei/v1/visitor_id`.
+ * - Primary playback profile: `IOS` (20.10.4) with matching `User-Agent`, `X-YouTube-Client-Name`,
+ *   `X-YouTube-Client-Version`, and `X-Goog-Visitor-Id` (returns direct OPUS 160kbps / AAC 128kbps / 1080p MP4).
+ * - Secondary fallback: `ANDROID_VR` (1.61.48) + optional user-configured Piped/Invidious instance.
+ */
 class YouTubeProvider(private val http: KairoHttpClient) {
 
     companion object {
-        private const val YT_API = "https://www.youtube.com/youtubei/v1"
-        private val FALLBACK_PIPED = listOf(
-            "https://pipedapi.kavin.rocks",
-            "https://pipedapi.adminforge.de",
-        )
-        private val FALLBACK_INVIDIOUS = listOf(
-            "https://invidious.nerdvpn.de",
-            "https://inv.nadeko.net",
-        )
+        private const val YT_WEB_API = "https://www.youtube.com/youtubei/v1"
+        private const val YT_MOBILE_API = "https://youtubei.googleapis.com/youtubei/v1"
+
+        const val IOS_CLIENT_VERSION = "20.10.4"
+        const val IOS_USER_AGENT =
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+        private const val VR_CLIENT_VERSION = "1.61.48"
+        private const val VR_USER_AGENT =
+            "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+
+        private const val WEB_CLIENT_VERSION = "2.20250310.01.00"
     }
 
-    private fun innertubeWebContext(): JsonObject = buildJsonObject {
+    private data class InnerTubeProfile(
+        val label: String,
+        val endpointUrl: String,
+        val userAgent: String,
+        val clientNameHeader: String,
+        val clientVersion: String,
+        val buildContext: (visitorData: String?) -> JsonObject,
+    )
+
+    private val iosProfile = InnerTubeProfile(
+        label = "InnerTube iOS",
+        endpointUrl = "$YT_MOBILE_API/player?prettyPrint=false",
+        userAgent = IOS_USER_AGENT,
+        clientNameHeader = "5",
+        clientVersion = IOS_CLIENT_VERSION,
+        buildContext = { visitor ->
+            buildJsonObject {
+                put("client", buildJsonObject {
+                    put("clientName", "IOS")
+                    put("clientVersion", IOS_CLIENT_VERSION)
+                    put("deviceMake", "Apple")
+                    put("deviceModel", "iPhone16,2")
+                    put("osName", "iPhone")
+                    put("osVersion", "18.3.2.22D82")
+                    put("hl", "pt")
+                    put("gl", "BR")
+                    if (!visitor.isNullOrBlank()) put("visitorData", visitor)
+                })
+            }
+        },
+    )
+
+    private val androidVrProfile = InnerTubeProfile(
+        label = "InnerTube VR",
+        endpointUrl = "$YT_MOBILE_API/player?prettyPrint=false",
+        userAgent = VR_USER_AGENT,
+        clientNameHeader = "28",
+        clientVersion = VR_CLIENT_VERSION,
+        buildContext = { visitor ->
+            buildJsonObject {
+                put("client", buildJsonObject {
+                    put("clientName", "ANDROID_VR")
+                    put("clientVersion", VR_CLIENT_VERSION)
+                    put("deviceMake", "Oculus")
+                    put("deviceModel", "Quest 3")
+                    put("osName", "Android")
+                    put("osVersion", "12L")
+                    put("androidSdkVersion", 32)
+                    put("hl", "pt")
+                    put("gl", "BR")
+                    if (!visitor.isNullOrBlank()) put("visitorData", visitor)
+                })
+            }
+        },
+    )
+
+    private fun innertubeWebContext(visitorData: String?): JsonObject = buildJsonObject {
         put("client", buildJsonObject {
             put("clientName", "WEB")
-            put("clientVersion", "2.20241120.01.00")
+            put("clientVersion", WEB_CLIENT_VERSION)
             put("hl", "pt")
             put("gl", "BR")
+            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
         })
     }
 
-    private fun innertubeAndroidVrContext(): JsonObject = buildJsonObject {
-        put("client", buildJsonObject {
-            put("clientName", "ANDROID_VR")
-            put("clientVersion", "1.60.19")
-            put("deviceMake", "Oculus")
-            put("deviceModel", "Quest 3")
-            put("osName", "Android")
-            put("osVersion", "12L")
-            put("androidSdkVersion", 32)
-            put("hl", "pt")
-            put("gl", "BR")
-        })
+    /**
+     * Obtém e armazena em cache (6h) um `visitorData` real do Google InnerTube,
+     * exatamente como fazem Metrolist e Vivi Music para evitar bloqueios de sessão.
+     */
+    suspend fun getVisitorData(): String? {
+        return http.cached("yt:visitor_data", 6 * 3600_000L) {
+            runCatching {
+                val payload = buildJsonObject {
+                    put("context", iosProfile.buildContext(null))
+                }.toString()
+                val raw = http.postJsonDirect(
+                    "$YT_MOBILE_API/visitor_id?prettyPrint=false",
+                    payload,
+                    headers = mapOf(
+                        "User-Agent" to IOS_USER_AGENT,
+                        "X-YouTube-Client-Name" to "5",
+                        "X-YouTube-Client-Version" to IOS_CLIENT_VERSION,
+                    ),
+                    timeoutMs = 5_000L,
+                )
+                val root = KairoJson.parseToJsonElement(raw).jsonObject
+                (root["responseContext"] as? JsonObject)
+                    ?.get("visitorData")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
     }
 
-    private fun innertubeIosContext(): JsonObject = buildJsonObject {
-        put("client", buildJsonObject {
-            put("clientName", "IOS")
-            put("clientVersion", "19.45.4")
-            put("deviceMake", "Apple")
-            put("deviceModel", "iPhone16,2")
-            put("osName", "iPhone")
-            put("osVersion", "18.1.0.22B83")
-            put("hl", "pt")
-            put("gl", "BR")
-        })
+    fun invalidateAudioCache(videoId: String) {
+        val cleanId = YouTubeParser.extractVideoId(videoId) ?: videoId
+        http.cache.remove("yt:audio_v2:$cleanId")
+        http.cache.remove("yt:visitor_data")
+    }
+
+    private fun hasCustomEndpoint(endpoint: String): Boolean {
+        val trimmed = endpoint.trim().trimEnd('/')
+        if (!trimmed.startsWith("http")) return false
+        // Ignore dead legacy defaults so AUTO never stalls 6s+
+        if (trimmed.contains("pipedapi.kavin.rocks")) return false
+        return true
     }
 
     /* ==================== Search ==================== */
@@ -168,25 +265,37 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                 if (it != null && (it.videos.isNotEmpty() || it.channels.isNotEmpty())) {
                     return it
                 }
-                val piped = runCatching { searchPiped(q, customEndpoint) }.getOrNull()
-                if (piped != null && (piped.videos.isNotEmpty() || piped.channels.isNotEmpty())) {
-                    return piped
+                if (hasCustomEndpoint(customEndpoint)) {
+                    val piped = runCatching { searchPiped(q, customEndpoint) }.getOrNull()
+                    if (piped != null && (piped.videos.isNotEmpty() || piped.channels.isNotEmpty())) {
+                        return piped
+                    }
+                    return searchInvidious(q, customEndpoint)
                 }
-                searchInvidious(q, customEndpoint)
+                YouTubeSearchResult(emptyList(), emptyList())
             }
         }
     }
 
     private suspend fun searchInnerTube(query: String): YouTubeSearchResult {
+        val visitor = getVisitorData()
         val body = buildJsonObject {
-            put("context", innertubeWebContext())
+            put("context", innertubeWebContext(visitor))
             put("query", query)
         }.toString()
-        val raw = http.postJson(
-            "$YT_API/search?prettyPrint=false",
+        val hdrs = LinkedHashMap<String, String>().apply {
+            put("User-Agent", KairoHttpClient.BROWSER_UA)
+            put("Origin", "https://www.youtube.com")
+            put("Referer", "https://www.youtube.com/")
+            put("X-YouTube-Client-Name", "1")
+            put("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+            if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+        }
+        val raw = http.postJsonDirect(
+            "$YT_WEB_API/search?prettyPrint=false",
             body,
-            headers = mapOf("Origin" to "https://www.youtube.com", "Referer" to "https://www.youtube.com/"),
-            timeoutMs = 7_500L,
+            headers = hdrs,
+            timeoutMs = 7_000L,
         )
         val root = KairoJson.parseToJsonElement(raw).jsonObject
         val videos = ArrayList<YouTubeVideo>()
@@ -271,102 +380,92 @@ class YouTubeProvider(private val http: KairoHttpClient) {
     }
 
     private suspend fun searchPiped(query: String, customEndpoint: String): YouTubeSearchResult {
-        val bases = (listOf(customEndpoint.trimEnd('/')) + FALLBACK_PIPED)
-            .filter { it.startsWith("http") }
-            .distinct()
+        val base = customEndpoint.trim().trimEnd('/')
+        if (!base.startsWith("http")) return YouTubeSearchResult(emptyList(), emptyList())
         val enc = URLEncoder.encode(query, "UTF-8")
-        for (base in bases) {
-            val raw = runCatching { http.getText("$base/search?q=$enc&filter=all", timeoutMs = 6_000L) }.getOrNull()
-                ?: continue
-            val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
-            val items = obj["items"] as? JsonArray ?: continue
-            val videos = ArrayList<YouTubeVideo>()
-            val channels = ArrayList<FollowedChannel>()
-            for (el in items) {
-                val it = el as? JsonObject ?: continue
-                val type = it["type"]?.jsonPrimitive?.contentOrNull
-                val url = it["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                if (type == "stream") {
-                    val vid = YouTubeParser.extractVideoId(url) ?: url.removePrefix("/watch?v=").take(11)
-                    if (vid.length != 11) continue
-                    val dur = it["duration"]?.jsonPrimitive?.longOrNull ?: 0L
-                    videos.add(
-                        YouTubeVideo(
-                            videoId = vid,
-                            title = it["title"]?.jsonPrimitive?.contentOrNull ?: "Vídeo",
-                            channel = it["uploaderName"]?.jsonPrimitive?.contentOrNull ?: "YouTube",
-                            channelId = it["uploaderUrl"]?.jsonPrimitive?.contentOrNull?.removePrefix("/channel/"),
-                            durationText = YouTubeParser.formatDuration(dur),
-                            durationSec = dur,
-                            thumbnailUrl = it["thumbnail"]?.jsonPrimitive?.contentOrNull
-                                ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
-                            publishedText = it["uploadedDate"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        ),
-                    )
-                } else if (type == "channel") {
-                    val cid = url.removePrefix("/channel/")
-                    if (cid.startsWith("UC")) {
-                        channels.add(
-                            FollowedChannel(
-                                channelId = cid,
-                                name = it["name"]?.jsonPrimitive?.contentOrNull ?: cid,
-                                avatarUrl = it["thumbnail"]?.jsonPrimitive?.contentOrNull,
-                            ),
-                        )
-                    }
-                }
-            }
-            if (videos.isNotEmpty() || channels.isNotEmpty()) {
-                return YouTubeSearchResult(videos, channels)
-            }
-        }
-        return YouTubeSearchResult(emptyList(), emptyList())
-    }
-
-    private suspend fun searchInvidious(query: String, customEndpoint: String): YouTubeSearchResult {
-        val bases = (listOf(customEndpoint.trimEnd('/')) + FALLBACK_INVIDIOUS)
-            .filter { it.startsWith("http") }
-            .distinct()
-        val enc = URLEncoder.encode(query, "UTF-8")
-        for (base in bases) {
-            val raw = runCatching { http.getText("$base/api/v1/search?q=$enc", timeoutMs = 6_000L) }.getOrNull()
-                ?: continue
-            val arr = runCatching { KairoJson.parseToJsonElement(raw).jsonArray }.getOrNull() ?: continue
-            val videos = ArrayList<YouTubeVideo>()
-            val channels = ArrayList<FollowedChannel>()
-            for (el in arr) {
-                val it = el as? JsonObject ?: continue
-                val type = it["type"]?.jsonPrimitive?.contentOrNull
-                if (type == "video") {
-                    val vid = it["videoId"]?.jsonPrimitive?.contentOrNull ?: continue
-                    val dur = it["lengthSeconds"]?.jsonPrimitive?.longOrNull ?: 0L
-                    videos.add(
-                        YouTubeVideo(
-                            videoId = vid,
-                            title = it["title"]?.jsonPrimitive?.contentOrNull ?: "Vídeo",
-                            channel = it["author"]?.jsonPrimitive?.contentOrNull ?: "YouTube",
-                            channelId = it["authorId"]?.jsonPrimitive?.contentOrNull,
-                            durationText = YouTubeParser.formatDuration(dur),
-                            durationSec = dur,
-                            thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
-                            publishedText = it["publishedText"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        ),
-                    )
-                } else if (type == "channel") {
-                    val cid = it["authorId"]?.jsonPrimitive?.contentOrNull ?: continue
+        val raw = runCatching { http.getTextDirect("$base/search?q=$enc&filter=all", timeoutMs = 4_500L) }.getOrNull()
+            ?: return YouTubeSearchResult(emptyList(), emptyList())
+        val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+            ?: return YouTubeSearchResult(emptyList(), emptyList())
+        val items = obj["items"] as? JsonArray ?: return YouTubeSearchResult(emptyList(), emptyList())
+        val videos = ArrayList<YouTubeVideo>()
+        val channels = ArrayList<FollowedChannel>()
+        for (el in items) {
+            val it = el as? JsonObject ?: continue
+            val type = it["type"]?.jsonPrimitive?.contentOrNull
+            val url = it["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (type == "stream") {
+                val vid = YouTubeParser.extractVideoId(url) ?: url.removePrefix("/watch?v=").take(11)
+                if (vid.length != 11) continue
+                val dur = it["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+                videos.add(
+                    YouTubeVideo(
+                        videoId = vid,
+                        title = it["title"]?.jsonPrimitive?.contentOrNull ?: "Vídeo",
+                        channel = it["uploaderName"]?.jsonPrimitive?.contentOrNull ?: "YouTube",
+                        channelId = it["uploaderUrl"]?.jsonPrimitive?.contentOrNull?.removePrefix("/channel/"),
+                        durationText = YouTubeParser.formatDuration(dur),
+                        durationSec = dur,
+                        thumbnailUrl = it["thumbnail"]?.jsonPrimitive?.contentOrNull
+                            ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                        publishedText = it["uploadedDate"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    ),
+                )
+            } else if (type == "channel") {
+                val cid = url.removePrefix("/channel/")
+                if (cid.startsWith("UC")) {
                     channels.add(
                         FollowedChannel(
                             channelId = cid,
-                            name = it["author"]?.jsonPrimitive?.contentOrNull ?: cid,
+                            name = it["name"]?.jsonPrimitive?.contentOrNull ?: cid,
+                            avatarUrl = it["thumbnail"]?.jsonPrimitive?.contentOrNull,
                         ),
                     )
                 }
             }
-            if (videos.isNotEmpty() || channels.isNotEmpty()) {
-                return YouTubeSearchResult(videos, channels)
+        }
+        return YouTubeSearchResult(videos, channels)
+    }
+
+    private suspend fun searchInvidious(query: String, customEndpoint: String): YouTubeSearchResult {
+        val base = customEndpoint.trim().trimEnd('/')
+        if (!base.startsWith("http")) return YouTubeSearchResult(emptyList(), emptyList())
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val raw = runCatching { http.getTextDirect("$base/api/v1/search?q=$enc", timeoutMs = 4_500L) }.getOrNull()
+            ?: return YouTubeSearchResult(emptyList(), emptyList())
+        val arr = runCatching { KairoJson.parseToJsonElement(raw).jsonArray }.getOrNull()
+            ?: return YouTubeSearchResult(emptyList(), emptyList())
+        val videos = ArrayList<YouTubeVideo>()
+        val channels = ArrayList<FollowedChannel>()
+        for (el in arr) {
+            val it = el as? JsonObject ?: continue
+            val type = it["type"]?.jsonPrimitive?.contentOrNull
+            if (type == "video") {
+                val vid = it["videoId"]?.jsonPrimitive?.contentOrNull ?: continue
+                val dur = it["lengthSeconds"]?.jsonPrimitive?.longOrNull ?: 0L
+                videos.add(
+                    YouTubeVideo(
+                        videoId = vid,
+                        title = it["title"]?.jsonPrimitive?.contentOrNull ?: "Vídeo",
+                        channel = it["author"]?.jsonPrimitive?.contentOrNull ?: "YouTube",
+                        channelId = it["authorId"]?.jsonPrimitive?.contentOrNull,
+                        durationText = YouTubeParser.formatDuration(dur),
+                        durationSec = dur,
+                        thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                        publishedText = it["publishedText"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    ),
+                )
+            } else if (type == "channel") {
+                val cid = it["authorId"]?.jsonPrimitive?.contentOrNull ?: continue
+                channels.add(
+                    FollowedChannel(
+                        channelId = cid,
+                        name = it["author"]?.jsonPrimitive?.contentOrNull ?: cid,
+                    ),
+                )
             }
         }
-        return YouTubeSearchResult(emptyList(), emptyList())
+        return YouTubeSearchResult(videos, channels)
     }
 
     /* ==================== Channel Feeds (Zero-Algorithm RSS) ==================== */
@@ -375,7 +474,11 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         if (!channelId.startsWith("UC")) return emptyList()
         return http.cached("yt:rss:$channelId", 10 * 60_000L) {
             val xml = runCatching {
-                http.getText("https://www.youtube.com/feeds/videos.xml?channel_id=$channelId", timeoutMs = 6_500L)
+                http.getTextDirect(
+                    "https://www.youtube.com/feeds/videos.xml?channel_id=$channelId",
+                    headers = mapOf("User-Agent" to KairoHttpClient.BROWSER_UA),
+                    timeoutMs = 6_000L,
+                )
             }.getOrNull() ?: return@cached emptyList()
             YouTubeParser.parseChannelAtomXml(xml, channelId).second
         } ?: emptyList()
@@ -385,7 +488,11 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         val directId = YouTubeParser.extractChannelId(input)
         if (directId != null) {
             val xml = runCatching {
-                http.getText("https://www.youtube.com/feeds/videos.xml?channel_id=$directId", timeoutMs = 6_000L)
+                http.getTextDirect(
+                    "https://www.youtube.com/feeds/videos.xml?channel_id=$directId",
+                    headers = mapOf("User-Agent" to KairoHttpClient.BROWSER_UA),
+                    timeoutMs = 5_500L,
+                )
             }.getOrNull()
             val name = xml?.let { YouTubeParser.parseChannelAtomXml(it, directId).first } ?: directId
             return FollowedChannel(channelId = directId, name = name)
@@ -394,7 +501,105 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         return res.channels.firstOrNull()
     }
 
-    /* ==================== Stream Resolution ==================== */
+    /* ==================== Conta Google (InnerTube /browse com SAPISIDHASH) ==================== */
+
+    suspend fun fetchAccountSubscriptions(cookieHeader: String): List<YouTubeVideo> {
+        return fetchAccountBrowseVideos("FEsubscriptions", cookieHeader)
+    }
+
+    suspend fun fetchAccountHistory(cookieHeader: String): List<YouTubeVideo> {
+        return fetchAccountBrowseVideos("FEhistory", cookieHeader)
+    }
+
+    suspend fun fetchAccountWatchLater(cookieHeader: String): List<YouTubeVideo> {
+        return fetchAccountBrowseVideos("VLWL", cookieHeader)
+    }
+
+    private suspend fun fetchAccountBrowseVideos(browseId: String, cookieHeader: String): List<YouTubeVideo> {
+        if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return emptyList()
+        val origin = "https://www.youtube.com"
+        val authHeaders = SapisidAuth.buildAuthHeaders(cookieHeader, origin)
+        if (authHeaders.isEmpty()) return emptyList()
+
+        val body = buildJsonObject {
+            put("context", innertubeWebContext(getVisitorData()))
+            put("browseId", browseId)
+        }.toString()
+
+        val headers = LinkedHashMap<String, String>().apply {
+            putAll(authHeaders)
+            put("User-Agent", KairoHttpClient.BROWSER_UA)
+            put("X-YouTube-Client-Name", "1")
+            put("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+        }
+
+        val raw = runCatching {
+            http.postJsonDirect("$YT_WEB_API/browse?prettyPrint=false", body, headers = headers, timeoutMs = 8_000L)
+        }.getOrNull() ?: return emptyList()
+
+        val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val out = ArrayList<YouTubeVideo>()
+        collectBrowseVideos(root, out)
+        return out.distinctBy { it.videoId }.take(40)
+    }
+
+    private fun collectBrowseVideos(el: JsonElement, out: MutableList<YouTubeVideo>) {
+        when (el) {
+            is JsonObject -> {
+                val renderer = (el["videoRenderer"] as? JsonObject)
+                    ?: (el["gridVideoRenderer"] as? JsonObject)
+                    ?: (el["playlistVideoRenderer"] as? JsonObject)
+                if (renderer != null) {
+                    val vid = renderer["videoId"]?.jsonPrimitive?.contentOrNull
+                    val title = readRunsText(renderer["title"] as? JsonObject)
+                    val channel = readRunsText(renderer["ownerText"] as? JsonObject)
+                        ?: readRunsText(renderer["shortBylineText"] as? JsonObject)
+                        ?: readRunsText(renderer["longBylineText"] as? JsonObject)
+                        ?: "YouTube"
+                    val durText = readRunsText(renderer["lengthText"] as? JsonObject).orEmpty()
+                    val pubText = readRunsText(renderer["publishedTimeText"] as? JsonObject).orEmpty()
+                    if (!vid.isNullOrBlank() && !title.isNullOrBlank()) {
+                        out.add(
+                            YouTubeVideo(
+                                videoId = vid,
+                                title = title,
+                                channel = channel,
+                                durationText = durText,
+                                thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                                publishedText = pubText,
+                            ),
+                        )
+                    }
+                    return
+                }
+                el.values.forEach { collectBrowseVideos(it, out) }
+            }
+            is JsonArray -> el.forEach { collectBrowseVideos(it, out) }
+            else -> Unit
+        }
+    }
+
+    /* ==================== Stream Resolution (Direct InnerTube First) ==================== */
+
+    private suspend fun requestPlayerJson(videoId: String, profile: InnerTubeProfile): JsonObject? {
+        val visitor = getVisitorData()
+        val body = buildJsonObject {
+            put("context", profile.buildContext(visitor))
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }.toString()
+        val headers = LinkedHashMap<String, String>().apply {
+            put("User-Agent", profile.userAgent)
+            put("X-YouTube-Client-Name", profile.clientNameHeader)
+            put("X-YouTube-Client-Version", profile.clientVersion)
+            if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+        }
+        val raw = runCatching {
+            http.postJsonDirect(profile.endpointUrl, body, headers = headers, timeoutMs = 6_500L)
+        }.getOrNull() ?: return null
+        return runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
 
     suspend fun resolveVideoStreams(
         videoId: String,
@@ -402,18 +607,22 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         mode: YouTubeProviderMode = YouTubeProviderMode.AUTO,
     ): List<VideoStreamCandidate> {
         val cleanId = YouTubeParser.extractVideoId(videoId) ?: return emptyList()
-        return http.cached("yt:streams:$cleanId:${mode.name}", 20 * 60_000L) {
+        return http.cached("yt:streams_v2:$cleanId:${mode.name}", 20 * 60_000L) {
             val out = ArrayList<VideoStreamCandidate>()
             if (mode == YouTubeProviderMode.AUTO || mode == YouTubeProviderMode.INNERTUBE) {
-                out.addAll(resolveViaInnerTube(cleanId, innertubeAndroidVrContext(), "InnerTube VR"))
-                if (out.isEmpty()) {
-                    out.addAll(resolveViaInnerTube(cleanId, innertubeIosContext(), "InnerTube iOS"))
+                // IOS 20.10.4 primary (verified direct HTTP 206 streams), ANDROID_VR secondary
+                for (profile in listOf(iosProfile, androidVrProfile)) {
+                    val found = resolveViaInnerTube(cleanId, profile)
+                    if (found.isNotEmpty()) {
+                        out.addAll(found)
+                        break
+                    }
                 }
             }
-            if (out.isEmpty() || mode == YouTubeProviderMode.PIPED) {
+            if ((out.isEmpty() && hasCustomEndpoint(customEndpoint)) || mode == YouTubeProviderMode.PIPED) {
                 out.addAll(resolveViaPiped(cleanId, customEndpoint))
             }
-            if (out.isEmpty() || mode == YouTubeProviderMode.INVIDIOUS) {
+            if ((out.isEmpty() && hasCustomEndpoint(customEndpoint)) || mode == YouTubeProviderMode.INVIDIOUS) {
                 out.addAll(resolveViaInvidious(cleanId, customEndpoint))
             }
             out.distinctBy { "${it.url}|${it.audioUrl}" }
@@ -422,39 +631,28 @@ class YouTubeProvider(private val http: KairoHttpClient) {
 
     private suspend fun resolveViaInnerTube(
         videoId: String,
-        contextObj: JsonObject,
-        providerLabel: String,
+        profile: InnerTubeProfile,
     ): List<VideoStreamCandidate> {
-        val body = buildJsonObject {
-            put("context", contextObj)
-            put("videoId", videoId)
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
-        }.toString()
-        val raw = runCatching {
-            http.postJson(
-                "$YT_API/player?prettyPrint=false",
-                body,
-                headers = mapOf("Origin" to "https://www.youtube.com"),
-                timeoutMs = 7_500L,
-            )
-        }.getOrNull() ?: return emptyList()
-
-        val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val root = requestPlayerJson(videoId, profile) ?: return emptyList()
         val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
+        val streamHeaders = mapOf("User-Agent" to profile.userAgent)
         val out = ArrayList<VideoStreamCandidate>()
 
         streaming["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.let { hls ->
-            out.add(VideoStreamCandidate("HLS Auto", providerLabel, hls, isHls = true))
+            out.add(VideoStreamCandidate("HLS Auto", profile.label, hls, headers = streamHeaders, isHls = true))
         }
 
         val adaptive = (streaming["adaptiveFormats"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
         val bestAudio = adaptive
             .filter {
                 val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                mime.startsWith("audio/mp4") && it["url"] != null
+                (mime.startsWith("audio/mp4") || mime.startsWith("audio/webm")) && it["url"] != null
             }
-            .maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
+            .sortedByDescending {
+                val isMp4 = it["mimeType"]?.jsonPrimitive?.contentOrNull?.startsWith("audio/mp4") == true
+                (if (isMp4) 500_000L else 0L) + (it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L)
+            }
+            .firstOrNull()
             ?.get("url")?.jsonPrimitive?.contentOrNull
 
         if (bestAudio != null) {
@@ -464,16 +662,18 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                     mime.startsWith("video/mp4") && it["url"] != null
                 }
                 .sortedByDescending { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
-                .take(3)
+                .distinctBy { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
+                .take(4)
                 .forEach { v ->
                     val h = v["height"]?.jsonPrimitive?.intOrNull ?: 720
                     val url = v["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
                     out.add(
                         VideoStreamCandidate(
                             label = "${h}p MP4",
-                            provider = providerLabel,
+                            provider = profile.label,
                             url = url,
                             audioUrl = bestAudio,
+                            headers = streamHeaders,
                             isHls = false,
                         ),
                     )
@@ -487,108 +687,132 @@ class YouTubeProvider(private val http: KairoHttpClient) {
             .forEach { f ->
                 val url = f["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
                 val q = f["qualityLabel"]?.jsonPrimitive?.contentOrNull ?: "MP4"
-                out.add(VideoStreamCandidate(q, providerLabel, url, isHls = false))
+                out.add(VideoStreamCandidate(q, profile.label, url, headers = streamHeaders, isHls = false))
             }
 
         return out
     }
 
     private suspend fun resolveViaPiped(videoId: String, customEndpoint: String): List<VideoStreamCandidate> {
-        val bases = (listOf(customEndpoint.trimEnd('/')) + FALLBACK_PIPED)
-            .filter { it.startsWith("http") }
-            .distinct()
-        for (base in bases) {
-            val raw = runCatching { http.getText("$base/streams/$videoId", timeoutMs = 6_500L) }.getOrNull()
-                ?: continue
-            val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
-            val out = ArrayList<VideoStreamCandidate>()
-            obj["hls"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
-                out.add(VideoStreamCandidate("HLS Auto", "Piped", hls, isHls = true))
-            }
-            val audioUrl = (obj["audioStreams"] as? JsonArray)
-                ?.mapNotNull { it as? JsonObject }
-                ?.filter { it["url"] != null && (it["mimeType"]?.jsonPrimitive?.contentOrNull?.contains("mp4") == true) }
-                ?.maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
-                ?.get("url")?.jsonPrimitive?.contentOrNull
-
-            (obj["videoStreams"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.forEach { v ->
-                val url = v["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                val videoOnly = v["videoOnly"]?.jsonPrimitive?.contentOrNull == "true"
-                val q = v["quality"]?.jsonPrimitive?.contentOrNull ?: "Stream"
-                if (!videoOnly) {
-                    out.add(VideoStreamCandidate(q, "Piped", url, isHls = false))
-                } else if (audioUrl != null) {
-                    out.add(VideoStreamCandidate(q, "Piped", url, audioUrl = audioUrl, isHls = false))
-                }
-            }
-            if (out.isNotEmpty()) return out
+        val base = customEndpoint.trim().trimEnd('/')
+        if (!base.startsWith("http")) return emptyList()
+        val raw = runCatching { http.getTextDirect("$base/streams/$videoId", timeoutMs = 4_500L) }.getOrNull()
+            ?: return emptyList()
+        val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val out = ArrayList<VideoStreamCandidate>()
+        obj["hls"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
+            out.add(VideoStreamCandidate("HLS Auto", "Piped", hls, isHls = true))
         }
-        return emptyList()
+        val audioUrl = (obj["audioStreams"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.filter { it["url"] != null && (it["mimeType"]?.jsonPrimitive?.contentOrNull?.contains("mp4") == true) }
+            ?.maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
+            ?.get("url")?.jsonPrimitive?.contentOrNull
+
+        (obj["videoStreams"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.forEach { v ->
+            val url = v["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val videoOnly = v["videoOnly"]?.jsonPrimitive?.contentOrNull == "true"
+            val q = v["quality"]?.jsonPrimitive?.contentOrNull ?: "Stream"
+            if (!videoOnly) {
+                out.add(VideoStreamCandidate(q, "Piped", url, isHls = false))
+            } else if (audioUrl != null) {
+                out.add(VideoStreamCandidate(q, "Piped", url, audioUrl = audioUrl, isHls = false))
+            }
+        }
+        return out
     }
 
     private suspend fun resolveViaInvidious(videoId: String, customEndpoint: String): List<VideoStreamCandidate> {
-        val bases = (listOf(customEndpoint.trimEnd('/')) + FALLBACK_INVIDIOUS)
-            .filter { it.startsWith("http") }
-            .distinct()
-        for (base in bases) {
-            val raw = runCatching { http.getText("$base/api/v1/videos/$videoId", timeoutMs = 6_500L) }.getOrNull()
-                ?: continue
-            val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
-            val out = ArrayList<VideoStreamCandidate>()
-            obj["hlsUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
-                out.add(VideoStreamCandidate("HLS Auto", "Invidious", hls, isHls = true))
-            }
-            (obj["formatStreams"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.forEach { f ->
-                val url = f["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                val q = f["qualityLabel"]?.jsonPrimitive?.contentOrNull ?: "MP4"
-                out.add(VideoStreamCandidate(q, "Invidious", url, isHls = false))
-            }
-            if (out.isNotEmpty()) return out
+        val base = customEndpoint.trim().trimEnd('/')
+        if (!base.startsWith("http")) return emptyList()
+        val raw = runCatching { http.getTextDirect("$base/api/v1/videos/$videoId", timeoutMs = 4_500L) }.getOrNull()
+            ?: return emptyList()
+        val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val out = ArrayList<VideoStreamCandidate>()
+        obj["hlsUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
+            out.add(VideoStreamCandidate("HLS Auto", "Invidious", hls, isHls = true))
         }
-        return emptyList()
+        (obj["formatStreams"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.forEach { f ->
+            val url = f["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val q = f["qualityLabel"]?.jsonPrimitive?.contentOrNull ?: "MP4"
+            out.add(VideoStreamCandidate(q, "Invidious", url, isHls = false))
+        }
+        return out
     }
 
-    suspend fun resolveAudioOnlyUrl(videoId: String, customEndpoint: String): String? {
+    /**
+     * Resolve stream de áudio de alta qualidade (preferindo OPUS ~160kbps ou AAC ~128kbps)
+     * retornando URL, codec real, bitrate e o User-Agent exato do cliente InnerTube.
+     */
+    suspend fun resolveAudioStream(videoId: String, customEndpoint: String = ""): ResolvedAudioStream? {
         val cleanId = YouTubeParser.extractVideoId(videoId) ?: return null
-        return http.cached("yt:audio:$cleanId", 20 * 60_000L) {
-            for (ctx in listOf(innertubeAndroidVrContext(), innertubeIosContext())) {
-                val body = buildJsonObject {
-                    put("context", ctx)
-                    put("videoId", cleanId)
-                    put("contentCheckOk", true)
-                }.toString()
-                val raw = runCatching { http.postJson("$YT_API/player?prettyPrint=false", body, timeoutMs = 7_000L) }.getOrNull()
-                    ?: continue
-                val streaming = runCatching {
-                    KairoJson.parseToJsonElement(raw).jsonObject["streamingData"] as? JsonObject
-                }.getOrNull() ?: continue
+        return http.cached("yt:audio_v2:$cleanId", 20 * 60_000L) {
+            for (profile in listOf(iosProfile, androidVrProfile)) {
+                val root = requestPlayerJson(cleanId, profile) ?: continue
+                val streaming = root["streamingData"] as? JsonObject ?: continue
                 val adaptive = (streaming["adaptiveFormats"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
-                val bestAudio = adaptive
+
+                val best = adaptive
                     .filter {
                         val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        mime.startsWith("audio/") && it["url"] != null
+                        mime.startsWith("audio/") && !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
                     }
                     .sortedByDescending {
-                        val isMp4 = it["mimeType"]?.jsonPrimitive?.contentOrNull?.contains("mp4") == true
-                        (if (isMp4) 1_000_000L else 0L) + (it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L)
+                        val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val br = it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L
+                        // Prefer Opus (itag 251 ~160kbps) slightly over AAC for best audio quality,
+                        // while sorting by highest bitrate within codec family
+                        val opusBonus = if (mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm")) 50_000L else 0L
+                        br + opusBonus
                     }
-                    .firstOrNull()?.get("url")?.jsonPrimitive?.contentOrNull
-                if (!bestAudio.isNullOrBlank()) return@cached bestAudio
+                    .firstOrNull()
+
+                val url = best?.get("url")?.jsonPrimitive?.contentOrNull
+                if (!url.isNullOrBlank()) {
+                    val mime = best["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val brKbps = ((best["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L) / 1000L).toInt()
+                    val codec = when {
+                        mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm") -> "OPUS"
+                        mime.startsWith("audio/mp4") -> "AAC"
+                        else -> "AUDIO"
+                    }
+                    return@cached ResolvedAudioStream(
+                        url = url,
+                        codec = codec,
+                        bitrateKbps = brKbps,
+                        mimeType = mime.substringBefore(";").ifBlank { "audio/webm" },
+                        headers = mapOf("User-Agent" to profile.userAgent),
+                        sourceLabel = "KAIRO AUDIO · DIRECT",
+                    )
+                }
             }
 
-            // Fallback Piped audioStreams
-            val bases = (listOf(customEndpoint.trimEnd('/')) + FALLBACK_PIPED).filter { it.startsWith("http") }.distinct()
-            for (base in bases) {
-                val raw = runCatching { http.getText("$base/streams/$cleanId", timeoutMs = 6_000L) }.getOrNull() ?: continue
-                val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
-                val best = (obj["audioStreams"] as? JsonArray)
+            // Optional user-configured Piped endpoint fallback
+            if (hasCustomEndpoint(customEndpoint)) {
+                val base = customEndpoint.trim().trimEnd('/')
+                val raw = runCatching { http.getTextDirect("$base/streams/$cleanId", timeoutMs = 4_500L) }.getOrNull()
+                val obj = raw?.let { runCatching { KairoJson.parseToJsonElement(it).jsonObject }.getOrNull() }
+                val best = (obj?.get("audioStreams") as? JsonArray)
                     ?.mapNotNull { it as? JsonObject }
-                    ?.filter { it["url"] != null }
+                    ?.filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
                     ?.maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
-                    ?.get("url")?.jsonPrimitive?.contentOrNull
-                if (!best.isNullOrBlank()) return@cached best
+                val url = best?.get("url")?.jsonPrimitive?.contentOrNull
+                if (!url.isNullOrBlank()) {
+                    val brKbps = ((best["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L) / 1000L).toInt()
+                    val codec = best["codec"]?.jsonPrimitive?.contentOrNull?.uppercase()?.take(6) ?: "AUDIO"
+                    return@cached ResolvedAudioStream(
+                        url = url,
+                        codec = codec,
+                        bitrateKbps = brKbps,
+                        sourceLabel = "KAIRO AUDIO · PIPED",
+                    )
+                }
             }
             null
         }
+    }
+
+    suspend fun resolveAudioOnlyUrl(videoId: String, customEndpoint: String = ""): String? {
+        return resolveAudioStream(videoId, customEndpoint)?.url
     }
 }

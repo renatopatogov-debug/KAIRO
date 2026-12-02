@@ -20,13 +20,14 @@ import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.SkipTimes
 import com.kairo.app.model.VideoStreamCandidate
-import com.kairo.app.model.YouTubeProviderMode
 import com.kairo.app.model.YouTubeVideo
 import com.kairo.app.providers.AnimeCategory
 import com.kairo.app.providers.AnimeDetailData
+import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaFilter
 import com.kairo.app.providers.YouTubeParser
+import com.kairo.app.ui.views.MusicCollectionCard
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -67,21 +68,10 @@ data class MangaReaderSession(
     val error: String? = null,
 )
 
-data class OmniSearchResult(
-    val id: String,
-    val tab: KairoTab,
-    val badge: String,
-    val title: String,
-    val subtitle: String,
-    val manga: MangaItem? = null,
-    val anime: AnimeItem? = null,
-    val ytVideo: YouTubeVideo? = null,
-    val musicTrack: MusicTrack? = null,
-)
-
 class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KairoApplication
     val store = app.store
+    val googleAuth = app.googleAuth
     val offlineManager = app.offlineManager
     val mediaManager = app.mediaManager
     val httpClient = app.httpClient
@@ -89,15 +79,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeTab = MutableStateFlow(KairoTab.HOME)
     val activeTab: StateFlow<KairoTab> = _activeTab.asStateFlow()
 
-    private var lastNavTapTab: KairoTab? = null
-    private var lastNavTapTime: Long = 0L
-
     // Overlays
-    private val _searchOpen = MutableStateFlow(false)
-    val searchOpen: StateFlow<Boolean> = _searchOpen.asStateFlow()
-
     private val _settingsOpen = MutableStateFlow(false)
     val settingsOpen: StateFlow<Boolean> = _settingsOpen.asStateFlow()
+
+    private val _googleLoginOpen = MutableStateFlow(false)
+    val googleLoginOpen: StateFlow<Boolean> = _googleLoginOpen.asStateFlow()
 
     private val _selectedAnime = MutableStateFlow<AnimeDetailData?>(null)
     val selectedAnime: StateFlow<AnimeDetailData?> = _selectedAnime.asStateFlow()
@@ -117,9 +104,22 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val _readerSession = MutableStateFlow<MangaReaderSession?>(null)
     val readerSession: StateFlow<MangaReaderSession?> = _readerSession.asStateFlow()
 
+    private val _musicPlayerOpen = MutableStateFlow(false)
+    val musicPlayerOpen: StateFlow<Boolean> = _musicPlayerOpen.asStateFlow()
+
+    private val _activeMusicCollection = MutableStateFlow<MusicCollectionCard?>(null)
+    val activeMusicCollection: StateFlow<MusicCollectionCard?> = _activeMusicCollection.asStateFlow()
+
+    private val _musicCollectionLoading = MutableStateFlow(false)
+    val musicCollectionLoading: StateFlow<Boolean> = _musicCollectionLoading.asStateFlow()
+
     // Tab Data: YouTube
     private val _ytFeed = MutableStateFlow<List<YouTubeVideo>>(emptyList())
     val ytFeed: StateFlow<List<YouTubeVideo>> = _ytFeed.asStateFlow()
+    private val _ytAccountHistory = MutableStateFlow<List<YouTubeVideo>>(emptyList())
+    val ytAccountHistory: StateFlow<List<YouTubeVideo>> = _ytAccountHistory.asStateFlow()
+    private val _ytAccountWatchLater = MutableStateFlow<List<YouTubeVideo>>(emptyList())
+    val ytAccountWatchLater: StateFlow<List<YouTubeVideo>> = _ytAccountWatchLater.asStateFlow()
     private val _ytSearchResults = MutableStateFlow<List<YouTubeVideo>>(emptyList())
     val ytSearchResults: StateFlow<List<YouTubeVideo>> = _ytSearchResults.asStateFlow()
     private val _ytChannelResults = MutableStateFlow<List<FollowedChannel>>(emptyList())
@@ -148,14 +148,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     // Tab Data: Music
     private val _musicSearchResults = MutableStateFlow<List<MusicTrack>>(emptyList())
     val musicSearchResults: StateFlow<List<MusicTrack>> = _musicSearchResults.asStateFlow()
+    private val _musicCloudPlaylists = MutableStateFlow<List<CloudMusicPlaylist>>(emptyList())
+    val musicCloudPlaylists: StateFlow<List<CloudMusicPlaylist>> = _musicCloudPlaylists.asStateFlow()
+    private val _musicAccountLikedTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
+    val musicAccountLikedTracks: StateFlow<List<MusicTrack>> = _musicAccountLikedTracks.asStateFlow()
     private val _musicLoading = MutableStateFlow(false)
     val musicLoading: StateFlow<Boolean> = _musicLoading.asStateFlow()
-
-    // Omni Search
-    private val _omniResults = MutableStateFlow<List<OmniSearchResult>>(emptyList())
-    val omniResults: StateFlow<List<OmniSearchResult>> = _omniResults.asStateFlow()
-    private val _omniSearching = MutableStateFlow(false)
-    val omniSearching: StateFlow<Boolean> = _omniSearching.asStateFlow()
+    private val _musicImportingPlaylist = MutableStateFlow(false)
+    val musicImportingPlaylist: StateFlow<Boolean> = _musicImportingPlaylist.asStateFlow()
 
     // Offline nav counts
     private val _offlineCounts = MutableStateFlow<Map<KairoTab, Int>>(emptyMap())
@@ -187,20 +187,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         loadAnimeCategories()
         loadMangaCatalog()
         refreshYouTubeFeeds()
+        if (googleAuth.state.value.isConnected) {
+            syncGoogleAccount()
+        }
     }
 
-    /* ==================== Navigation & Microinteractions ==================== */
+    /* ==================== Navigation & Overlays ==================== */
 
     fun tapNav(tab: KairoTab) {
-        val now = System.currentTimeMillis()
-        if (tab == _activeTab.value && lastNavTapTab == tab && (now - lastNavTapTime) < 350L) {
-            lastNavTapTab = null
-            lastNavTapTime = 0L
-            openSearch()
-            return
-        }
-        lastNavTapTab = tab
-        lastNavTapTime = now
         _activeTab.value = tab
     }
 
@@ -212,15 +206,6 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         offlineManager.toggleOfflineMode()
     }
 
-    fun openSearch() {
-        _searchOpen.value = true
-        runOmniSearch("")
-    }
-
-    fun closeSearch() {
-        _searchOpen.value = false
-    }
-
     fun openSettings() {
         offlineManager.refreshStorageStats()
         _settingsOpen.value = true
@@ -230,22 +215,84 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _settingsOpen.value = false
     }
 
+    fun openGoogleLogin() {
+        _googleLoginOpen.value = true
+    }
+
+    fun closeGoogleLogin() {
+        _googleLoginOpen.value = false
+    }
+
+    fun onGoogleLoginSuccess(cookieHeader: String) {
+        _googleLoginOpen.value = false
+        googleAuth.saveSession(cookieHeader) {
+            syncGoogleAccount()
+        }
+    }
+
+    fun disconnectGoogle() {
+        googleAuth.signOut()
+        _ytAccountHistory.value = emptyList()
+        _ytAccountWatchLater.value = emptyList()
+        _musicCloudPlaylists.value = emptyList()
+        _musicAccountLikedTracks.value = emptyList()
+        refreshYouTubeFeeds()
+    }
+
+    fun syncGoogleAccount() {
+        if (offlineManager.offlineMode.value) return
+        val cookie = googleAuth.state.value.cookieHeader
+        if (cookie.isBlank()) return
+        refreshYouTubeFeeds()
+        viewModelScope.launch {
+            coroutineScope {
+                val histTask = async { runCatching { app.youtubeProvider.fetchAccountHistory(cookie) }.getOrDefault(emptyList()) }
+                val wlTask = async { runCatching { app.youtubeProvider.fetchAccountWatchLater(cookie) }.getOrDefault(emptyList()) }
+                val plTask = async { runCatching { app.musicProvider.fetchAccountPlaylists(cookie) }.getOrDefault(emptyList()) }
+                val likedTask = async { runCatching { app.musicProvider.fetchAccountLikedSongs(cookie) }.getOrDefault(emptyList()) }
+                _ytAccountHistory.value = histTask.await()
+                _ytAccountWatchLater.value = wlTask.await()
+                _musicCloudPlaylists.value = plTask.await()
+                _musicAccountLikedTracks.value = likedTask.await()
+            }
+        }
+    }
+
+    fun openMusicPlayer() {
+        if (mediaManager.state.value.hasTrack) {
+            _musicPlayerOpen.value = true
+        }
+    }
+
+    fun closeMusicPlayer() {
+        _musicPlayerOpen.value = false
+    }
+
     /* ==================== YouTube ==================== */
 
     fun refreshYouTubeFeeds() {
         if (offlineManager.offlineMode.value) return
         val channels = store.library.value.followedChannels
-        if (channels.isEmpty()) {
+        val cookie = googleAuth.state.value.cookieHeader
+        if (channels.isEmpty() && cookie.isBlank()) {
             _ytFeed.value = emptyList()
             return
         }
         viewModelScope.launch {
             _ytLoading.value = true
             val list = coroutineScope {
-                channels.take(12).map { ch ->
-                    async { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) }
-                }.awaitAll().flatten()
-            }.sortedByDescending { it.publishedText }
+                val googleTask = async {
+                    if (cookie.isNotBlank()) {
+                        runCatching { app.youtubeProvider.fetchAccountSubscriptions(cookie) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val rssTask = async {
+                    channels.take(12).map { ch ->
+                        async { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) }
+                    }.awaitAll().flatten().sortedByDescending { it.publishedText }
+                }
+                (googleTask.await() + rssTask.await()).distinctBy { it.videoId }
+            }
             _ytFeed.value = list
             _ytLoading.value = false
         }
@@ -380,6 +427,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedAnime.value = detail
             }
             _animeDetailLoading.value = false
+            // Stage 2 (non-blocking): enrich PT-BR episode titles (ani.zip) + recommendations
+            if (detail != null) {
+                val enriched = runCatching { app.animeProvider.fetchAnimeDetailExtras(detail) }.getOrNull()
+                if (enriched != null && _selectedAnime.value?.anime?.id == detail.anime.id) {
+                    _selectedAnime.value = enriched
+                }
+            }
         }
     }
 
@@ -406,19 +460,46 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = true,
         )
         viewModelScope.launch {
-            val streamsTask = async { app.animeProvider.resolveEpisodeStreams(anime, episode) }
-            val skipTask = async {
-                anime.malId?.let { malId -> app.animeProvider.aniSkip.fetchSkipTimes(malId, episode.number) }
-            }
-            val streams = streamsTask.await()
-            val skips = skipTask.await()
+            // Start playback as soon as primary streams resolve (0ms for direct Otakulogia URLs)
+            val streams = app.animeProvider.resolveEpisodeStreams(anime, episode)
             val cur = _videoSession.value ?: return@launch
             if (cur.animeEpisode?.id == episode.id) {
                 _videoSession.value = if (streams.isEmpty()) {
                     cur.copy(isLoading = false, error = "Nenhuma fonte de vídeo disponível para este episódio.")
                 } else {
-                    cur.copy(streams = streams, skipTimes = skips, isLoading = false, error = null)
+                    cur.copy(streams = streams, isLoading = false, error = null)
                 }
+            }
+        }
+        // Load AniSkip intervals asynchronously without delaying video startup
+        anime.malId?.let { malId ->
+            viewModelScope.launch {
+                val skips = runCatching { app.animeProvider.aniSkip.fetchSkipTimes(malId, episode.number) }.getOrNull()
+                val cur = _videoSession.value ?: return@launch
+                if (skips != null && cur.animeEpisode?.id == episode.id) {
+                    _videoSession.value = cur.copy(skipTimes = skips)
+                }
+            }
+        }
+    }
+
+    fun requestAnimeFailoverStreams() {
+        val cur = _videoSession.value ?: return
+        val anime = cur.anime ?: return
+        val ep = cur.animeEpisode ?: return
+        if (cur.streams.any { it.provider == "animesfhd" }) return
+        viewModelScope.launch {
+            val extra = runCatching { app.animeProvider.resolveFailoverStreams(anime, ep) }.getOrDefault(emptyList())
+            val latest = _videoSession.value ?: return@launch
+            if (extra.isNotEmpty() && latest.animeEpisode?.id == ep.id) {
+                val combined = (latest.streams + extra).distinctBy { it.url }
+                val firstNewIdx = latest.streams.size.coerceAtMost(combined.lastIndex)
+                _videoSession.value = latest.copy(
+                    streams = combined,
+                    selectedStreamIdx = firstNewIdx,
+                    error = null,
+                    isLoading = false,
+                )
             }
         }
     }
@@ -520,6 +601,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedManga.value = detail
             }
             _mangaDetailLoading.value = false
+            // Stage 2 (non-blocking): load all language totals, fallback cover & recommendations
+            if (detail != null) {
+                val enriched = runCatching { app.mangaProvider.fetchMangaDetailExtras(detail) }.getOrNull()
+                if (enriched != null && _selectedManga.value?.manga?.id == detail.manga.id) {
+                    _selectedManga.value = enriched
+                }
+            }
         }
     }
 
@@ -629,7 +717,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _readerSession.value = null
     }
 
-    /* ==================== Music ==================== */
+    /* ==================== Music & Playlists ==================== */
 
     fun searchMusic(query: String) {
         if (query.isBlank()) {
@@ -641,6 +729,100 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val cfg = store.settings.value
             _musicSearchResults.value = app.musicProvider.searchMusic(query, cfg.musicEndpoint, cfg.youtubeEndpoint)
             _musicLoading.value = false
+        }
+    }
+
+    fun playMusicTracks(tracks: List<MusicTrack>, startIndex: Int, enableShuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        if (enableShuffle && !mediaManager.state.value.shuffleEnabled) {
+            mediaManager.toggleShuffle()
+        }
+        mediaManager.playTracks(tracks, startIndex)
+    }
+
+    fun openMusicCollection(card: MusicCollectionCard) {
+        _activeMusicCollection.value = card
+        val browseId = card.cloudBrowseId ?: return
+        if (card.tracks.isNotEmpty()) return
+        viewModelScope.launch {
+            _musicCollectionLoading.value = true
+            val cookie = googleAuth.state.value.cookieHeader
+            val (_, tracks) = runCatching {
+                app.musicProvider.fetchPlaylistTracks(browseId, cookie)
+            }.getOrDefault(null to emptyList())
+            val cur = _activeMusicCollection.value
+            if (cur?.id == card.id) {
+                _activeMusicCollection.value = cur.copy(
+                    tracks = tracks,
+                    coverUrls = tracks.mapNotNull { it.artworkUrl }.distinct().take(4).ifEmpty { cur.coverUrls },
+                )
+            }
+            _musicCollectionLoading.value = false
+        }
+    }
+
+    fun closeMusicCollection() {
+        _activeMusicCollection.value = null
+    }
+
+    fun quickPlayMusicCollection(card: MusicCollectionCard) {
+        if (card.tracks.isNotEmpty()) {
+            mediaManager.playTracks(card.tracks, 0)
+            return
+        }
+        val browseId = card.cloudBrowseId ?: return
+        viewModelScope.launch {
+            val cookie = googleAuth.state.value.cookieHeader
+            val (_, tracks) = runCatching {
+                app.musicProvider.fetchPlaylistTracks(browseId, cookie)
+            }.getOrDefault(null to emptyList())
+            if (tracks.isNotEmpty()) {
+                mediaManager.playTracks(tracks, 0)
+            }
+        }
+    }
+
+    fun importMusicPlaylistFromUrl(customName: String, url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _musicImportingPlaylist.value = true
+            val cookie = googleAuth.state.value.cookieHeader
+            val (fetchedTitle, tracks) = runCatching {
+                app.musicProvider.fetchPlaylistTracks(url, cookie)
+            }.getOrDefault(null to emptyList())
+            val finalName = customName.trim().ifBlank { fetchedTitle ?: "Playlist Importada" }
+            if (tracks.isNotEmpty()) {
+                store.createPlaylistWithTracks(finalName, tracks)
+            } else {
+                store.createPlaylist(finalName)
+            }
+            _musicImportingPlaylist.value = false
+        }
+    }
+
+    fun downloadPlaylistOffline(tracks: List<MusicTrack>) {
+        tracks.forEach { tr ->
+            if (store.library.value.downloadedAudio.none { it.trackId == tr.id }) {
+                offlineManager.downloadAudioTrack(tr)
+            }
+        }
+    }
+
+    fun openFavoriteItem(fav: FavoriteItem) {
+        when (fav.mediaType) {
+            ContinueMediaType.MANGA -> openMangaDetail(
+                MangaItem(id = fav.id, title = fav.title, coverUrl = fav.coverUrl),
+            )
+            ContinueMediaType.ANIME -> openAnimeDetail(
+                AnimeItem(
+                    id = fav.id,
+                    source = fav.source ?: "otakulogia",
+                    upstreamCid = fav.numericCid ?: 0,
+                    title = fav.title,
+                    posterUrl = fav.coverUrl,
+                ),
+            )
+            ContinueMediaType.YOUTUBE -> Unit
         }
     }
 
@@ -724,129 +906,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /* ==================== Omni-Search ==================== */
-
-    fun runOmniSearch(query: String) {
-        val q = query.trim()
-        val offline = offlineManager.offlineMode.value
-        val active = _activeTab.value
-        val lib = store.library.value
-
-        fun sortResults(list: List<OmniSearchResult>): List<OmniSearchResult> {
-            return list.sortedByDescending { if (it.tab == active) 1 else 0 }
-        }
-
-        if (offline || q.isEmpty()) {
-            val local = ArrayList<OmniSearchResult>()
-            lib.downloadedChapters.distinctBy { it.mangaId }.forEach { d ->
-                local.add(
-                    OmniSearchResult(
-                        id = "dl_m_${d.mangaId}",
-                        tab = KairoTab.MANGAS,
-                        badge = "OFFLINE · MANGÁ",
-                        title = d.mangaTitle,
-                        subtitle = d.label,
-                        manga = MangaItem(id = d.mangaId, title = d.mangaTitle, coverUrl = d.mangaCoverUrl),
-                    ),
-                )
-            }
-            lib.downloadedAudio.forEach { d ->
-                local.add(
-                    OmniSearchResult(
-                        id = "dl_a_${d.trackId}",
-                        tab = KairoTab.MUSIC,
-                        badge = "OFFLINE · ÁUDIO",
-                        title = d.title,
-                        subtitle = "${d.artist} · ${d.durationText}",
-                        musicTrack = MusicTrack(d.trackId, d.title, d.artist, durationText = d.durationText, artworkUrl = d.artworkUrl),
-                    ),
-                )
-            }
-            if (!offline) {
-                lib.favorites.forEach { f ->
-                    local.add(
-                        OmniSearchResult(
-                            id = "fav_${f.id}",
-                            tab = if (f.mediaType == ContinueMediaType.MANGA) KairoTab.MANGAS else KairoTab.ANIMES,
-                            badge = if (f.mediaType == ContinueMediaType.MANGA) "MANGÁ" else "ANIME",
-                            title = f.title,
-                            subtitle = f.subtitle.ifBlank { "Favorito" },
-                            manga = if (f.mediaType == ContinueMediaType.MANGA) MangaItem(f.id, f.title, coverUrl = f.coverUrl) else null,
-                            anime = if (f.mediaType == ContinueMediaType.ANIME) {
-                                AnimeItem(f.id, source = f.source ?: "otakulogia", upstreamCid = f.numericCid ?: 0, title = f.title, posterUrl = f.coverUrl)
-                            } else null,
-                        ),
-                    )
-                }
-                lib.savedTracks.take(10).forEach { t ->
-                    local.add(
-                        OmniSearchResult(
-                            id = "mu_${t.id}",
-                            tab = KairoTab.MUSIC,
-                            badge = "MÚSICA",
-                            title = t.title,
-                            subtitle = "${t.artist} · ${t.durationText}",
-                            musicTrack = t,
-                        ),
-                    )
-                }
-            }
-            val filtered = if (q.isEmpty()) local else local.filter {
-                it.title.contains(q, ignoreCase = true) || it.subtitle.contains(q, ignoreCase = true)
-            }
-            _omniResults.value = sortResults(filtered.distinctBy { it.id })
-            return
-        }
-
-        viewModelScope.launch {
-            _omniSearching.value = true
-            val cfg = store.settings.value
-            val results = coroutineScope {
-                val mangaTask = async {
-                    runCatching { app.mangaProvider.searchMangas(q, 0, 8) }.getOrDefault(emptyList()).map { m ->
-                        OmniSearchResult("m_${m.id}", KairoTab.MANGAS, "MANGÁ", m.title, m.status ?: "MangaDex", manga = m)
-                    }
-                }
-                val animeTask = async {
-                    runCatching { app.animeProvider.searchAnimes(q, 8) }.getOrDefault(emptyList()).map { a ->
-                        OmniSearchResult("a_${a.id}", KairoTab.ANIMES, "ANIME", a.title, listOfNotNull(a.audioMix, a.year?.toString()).joinToString(" · "), anime = a)
-                    }
-                }
-                val ytTask = async {
-                    runCatching { app.youtubeProvider.search(q, cfg.youtubeEndpoint, cfg.youtubeMode).videos.take(8) }
-                        .getOrDefault(emptyList())
-                        .map { v ->
-                            OmniSearchResult("y_${v.videoId}", KairoTab.YOUTUBE, "YOUTUBE", v.title, "${v.channel} · ${v.durationText}".trim(' ', '·'), ytVideo = v)
-                        }
-                }
-                val musicTask = async {
-                    runCatching { app.musicProvider.searchMusic(q, cfg.musicEndpoint, cfg.youtubeEndpoint).take(8) }
-                        .getOrDefault(emptyList())
-                        .map { t ->
-                            OmniSearchResult("mu_${t.id}", KairoTab.MUSIC, "MÚSICA", t.title, "${t.artist} · ${t.durationText}", musicTrack = t)
-                        }
-                }
-                listOf(mangaTask, animeTask, ytTask, musicTask).awaitAll().flatten()
-            }
-            _omniResults.value = sortResults(results)
-            _omniSearching.value = false
-        }
-    }
-
     /* ==================== Settings Actions ==================== */
 
     fun setAccent(accent: KairoAccent) = store.updateSettings { it.copy(accent = accent) }
     fun setMangaReadingMode(mode: MangaReadingMode) = store.updateSettings { it.copy(mangaReadingMode = mode) }
-    fun setUseDoh(enabled: Boolean) = store.updateSettings { it.copy(useDoh = enabled) }
-    fun saveProviderSettings(ytUrl: String, ytMode: YouTubeProviderMode, musicUrl: String) {
-        store.updateSettings {
-            it.copy(
-                youtubeEndpoint = ytUrl.trim().ifEmpty { "https://pipedapi.kavin.rocks" },
-                youtubeMode = ytMode,
-                musicEndpoint = musicUrl.trim(),
-            )
-        }
-    }
 
     fun toggleFavoriteAnime(anime: AnimeItem) {
         store.toggleFavorite(

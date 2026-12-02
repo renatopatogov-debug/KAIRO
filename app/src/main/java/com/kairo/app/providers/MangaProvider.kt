@@ -265,67 +265,84 @@ class MangaProvider(
     }
 
     suspend fun langTotals(mangaId: String): Map<String, Int> = coroutineScope {
-        LANG_PRIORITY.map { lang ->
-            async {
-                val total = runCatching {
-                    val res = mdGet(
-                        "/manga/$mangaId/feed",
-                        listOf(
-                            "limit" to "1",
-                            "translatedLanguage[]" to lang,
-                            "contentRating[]" to "safe",
-                            "contentRating[]" to "suggestive",
-                            "includeExternalUrl" to "0",
-                        ),
-                    )
-                    res["total"]?.jsonPrimitive?.intOrNull ?: 0
-                }.getOrDefault(0)
-                lang to total
-            }
-        }.awaitAll().toMap()
+        http.cached("md:totals:$mangaId", 15 * 60_000L) {
+            LANG_PRIORITY.map { lang ->
+                async {
+                    val total = runCatching {
+                        val res = mdGet(
+                            "/manga/$mangaId/feed",
+                            listOf(
+                                "limit" to "1",
+                                "translatedLanguage[]" to lang,
+                                "contentRating[]" to "safe",
+                                "contentRating[]" to "suggestive",
+                                "includeExternalUrl" to "0",
+                            ),
+                        )
+                        res["total"]?.jsonPrimitive?.intOrNull ?: 0
+                    }.getOrDefault(0)
+                    lang to total
+                }
+            }.awaitAll().toMap()
+        } ?: emptyMap()
     }
 
+    /**
+     * Estágio 1 (Rápido): carrega metadados do mangá e os capítulos do idioma preferido
+     * em PARALELO, exibindo a lista imediatamente sem esperar recomendações ou contadores extras.
+     */
     suspend fun mangaDetail(
         mangaId: String,
         preferredLang: String = "pt-br",
         forceSource: String? = null,
     ): MangaDetailData = coroutineScope {
-        val rawManga = mdGet(
-            "/manga/$mangaId",
-            listOf("includes[]" to "cover_art", "includes[]" to "author", "includes[]" to "artist"),
-        )["data"]?.jsonObject ?: throw IllegalStateException("Mangá não encontrado")
+        val rawMangaTask = async {
+            http.cached("md:item:$mangaId", 15 * 60_000L) {
+                mdGet(
+                    "/manga/$mangaId",
+                    listOf("includes[]" to "cover_art", "includes[]" to "author", "includes[]" to "artist"),
+                )["data"]?.jsonObject
+            }
+        }
+        val preferredChaptersTask = if (forceSource != "kakamanga") {
+            async { runCatching { chaptersForLang(mangaId, preferredLang) }.getOrDefault(emptyList<MangaChapter>() to 0) }
+        } else {
+            null
+        }
 
+        val rawManga = rawMangaTask.await() ?: throw IllegalStateException("Mangá não encontrado")
         val mangaBase = toMangaItem(rawManga, "512") ?: throw IllegalStateException("Mangá inválido")
         val author = (rawManga["relationships"] as? JsonArray)
             ?.mapNotNull { it as? JsonObject }
             ?.firstOrNull { it["type"]?.jsonPrimitive?.contentOrNull == "author" }
             ?.let { (it["attributes"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull }
 
-        // Enrich cover with AniList -> Kitsu fallback if needed
-        val coverTask = async {
-            mangaBase.coverUrl
-                ?: anilist.fetchCover(mangaBase.altTitleEn ?: mangaBase.title, mangaBase.anilistId, isManga = true)
-                ?: kitsu.fetchMangaCover(mangaBase.altTitleEn ?: mangaBase.title)
-        }
-        val totalsTask = async { langTotals(mangaId) }
-
         var chapters = emptyList<MangaChapter>()
         var loadedLang = preferredLang
         var source = "mangadex"
+        val initialTotals = LinkedHashMap<String, Int>()
 
         if (forceSource != "kakamanga") {
-            val order = listOf(preferredLang) + LANG_PRIORITY.filter { it != preferredLang }
-            for (lang in order) {
-                val (chs, _) = runCatching { chaptersForLang(mangaId, lang) }.getOrDefault(emptyList<MangaChapter>() to 0)
-                if (chs.isNotEmpty()) {
-                    chapters = chs
-                    loadedLang = lang
-                    break
+            val (prefChs, prefTotal) = preferredChaptersTask?.await() ?: (emptyList<MangaChapter>() to 0)
+            initialTotals[preferredLang] = prefTotal
+            if (prefChs.isNotEmpty()) {
+                chapters = prefChs
+                loadedLang = preferredLang
+            } else {
+                // Only check remaining languages if preferredLang returned 0 chapters
+                val remaining = LANG_PRIORITY.filter { it != preferredLang }
+                for (lang in remaining) {
+                    val (chs, tot) = runCatching { chaptersForLang(mangaId, lang) }.getOrDefault(emptyList<MangaChapter>() to 0)
+                    initialTotals[lang] = tot
+                    if (chs.isNotEmpty()) {
+                        chapters = chs
+                        loadedLang = lang
+                        break
+                    }
                 }
             }
         }
 
-        // KakaManga 2nd source fallback when MangaDex has 0 chapters or forceSource == "kakamanga"
         if (chapters.isEmpty() || forceSource == "kakamanga") {
             val kakaChs = fetchKakaChaptersForManga(mangaBase)
             if (kakaChs.isNotEmpty()) {
@@ -335,16 +352,34 @@ class MangaProvider(
             }
         }
 
-        val recs = async { mangaRecommendations(mangaId, mangaBase) }
-
         MangaDetailData(
-            manga = mangaBase.copy(coverUrl = coverTask.await()),
+            manga = mangaBase,
             author = author,
             chapters = chapters,
             source = source,
             loadedLang = loadedLang,
-            langTotals = totalsTask.await(),
-            recommendations = recs.await(),
+            langTotals = initialTotals,
+            recommendations = emptyList(),
+        )
+    }
+
+    /**
+     * Estágio 2 (Background não-bloqueante): completa contadores de todos os idiomas,
+     * fallback de capa (AniList/Kitsu se ausente) e recomendações relacionadas.
+     */
+    suspend fun fetchMangaDetailExtras(detail: MangaDetailData): MangaDetailData = coroutineScope {
+        val coverTask = async {
+            detail.manga.coverUrl
+                ?: anilist.fetchCover(detail.manga.altTitleEn ?: detail.manga.title, detail.manga.anilistId, isManga = true)
+                ?: kitsu.fetchMangaCover(detail.manga.altTitleEn ?: detail.manga.title)
+        }
+        val totalsTask = async { langTotals(detail.manga.id) }
+        val recsTask = async { mangaRecommendations(detail.manga.id, detail.manga) }
+
+        detail.copy(
+            manga = detail.manga.copy(coverUrl = coverTask.await()),
+            langTotals = totalsTask.await().ifEmpty { detail.langTotals },
+            recommendations = recsTask.await(),
         )
     }
 
@@ -378,13 +413,13 @@ class MangaProvider(
             val candidates = listOf(baseSlug, baseSlug.removeSuffix("-official")).distinct()
             for (slug in candidates) {
                 val ok = runCatching {
-                    val html = http.getText("$KAKA_BASE/manga/$slug", timeoutMs = 5_500L)
+                    val html = http.getText("$KAKA_BASE/manga/$slug", timeoutMs = 5_000L)
                     html.contains("window.chapter_data") || html.contains("/api/manga/")
                 }.getOrDefault(false)
                 if (!ok) continue
 
                 val raw = runCatching {
-                    http.getText("$KAKA_BASE/api/manga/$slug/chapters?limit=-1", timeoutMs = 7_000L)
+                    http.getText("$KAKA_BASE/api/manga/$slug/chapters?limit=-1", timeoutMs = 6_500L)
                 }.getOrNull() ?: continue
                 val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
                 val list = (root["data"] as? JsonObject)?.get("chapters") as? JsonArray ?: continue
@@ -424,7 +459,7 @@ class MangaProvider(
             val seenTitles = hashSetOf(self.title.lowercase())
             val out = ArrayList<MangaItem>()
             coroutineScope {
-                relatedTitles.take(8).map { title ->
+                relatedTitles.take(6).map { title ->
                     async { runCatching { searchMangas(title, 0, 1).firstOrNull() }.getOrNull() }
                 }.awaitAll().forEach { hit ->
                     if (hit != null && seenIds.add(hit.id) && seenTitles.add(hit.title.lowercase())) {

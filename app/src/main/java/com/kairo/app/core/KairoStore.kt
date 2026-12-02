@@ -60,12 +60,10 @@ class KairoStore(private val context: Context) {
             _settings.value = KairoSettings(
                 accent = prefs[Keys.ACCENT]?.let { runCatching { KairoAccent.valueOf(it) }.getOrNull() }
                     ?: KairoAccent.RED,
-                youtubeEndpoint = prefs[Keys.YT_ENDPOINT]?.takeIf { it.isNotBlank() }
-                    ?: "https://pipedapi.kavin.rocks",
+                youtubeEndpoint = prefs[Keys.YT_ENDPOINT]?.trim().orEmpty(),
                 youtubeMode = prefs[Keys.YT_MODE]?.let { runCatching { YouTubeProviderMode.valueOf(it) }.getOrNull() }
                     ?: YouTubeProviderMode.AUTO,
-                musicEndpoint = prefs[Keys.MUSIC_ENDPOINT]?.takeIf { it.isNotBlank() }
-                    ?: "http://localhost:8000/api/music",
+                musicEndpoint = prefs[Keys.MUSIC_ENDPOINT]?.trim().orEmpty(),
                 useDoh = prefs[Keys.USE_DOH] ?: true,
                 mangaReadingMode = prefs[Keys.MANGA_MODE]?.let { runCatching { MangaReadingMode.valueOf(it) }.getOrNull() }
                     ?: MangaReadingMode.WEBTOON,
@@ -222,6 +220,29 @@ class KairoStore(private val context: Context) {
             createdAtMs = System.currentTimeMillis(),
         )
         updateLibrary { cur -> cur.copy(playlists = listOf(pl) + cur.playlists) }
+    }
+
+    fun createPlaylistWithTracks(name: String, tracks: List<MusicTrack>) {
+        val clean = name.trim().ifBlank { "Playlist Importada" }
+        updateLibrary { cur ->
+            val existingById = cur.savedTracks.associateBy { it.id }.toMutableMap()
+            tracks.forEach { t ->
+                val prev = existingById[t.id]
+                existingById[t.id] = if (prev != null) t.copy(isLiked = prev.isLiked) else t
+            }
+            val mergedSaved = (tracks.mapNotNull { existingById[it.id] } +
+                cur.savedTracks.filterNot { s -> tracks.any { it.id == s.id } }).take(400)
+            val pl = MusicPlaylist(
+                id = "pl_${System.currentTimeMillis()}",
+                name = clean,
+                trackIds = tracks.map { it.id }.distinct(),
+                createdAtMs = System.currentTimeMillis(),
+            )
+            cur.copy(
+                savedTracks = mergedSaved,
+                playlists = listOf(pl) + cur.playlists,
+            )
+        }
     }
 
     fun addTrackToPlaylist(playlistId: String, track: MusicTrack) {
