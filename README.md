@@ -1,50 +1,25 @@
 # KAIRO
 
-> A evolução nativa do **OtakuVerse** — mesmo DNA, novo corpo. Repo de desenvolvimento da fase "app real": ponte nativa para conexões diretas do dispositivo, fontes que banem IP de datacenter (MangaPlus), player de música/vídeo e a infraestrutura híbrida que sustenta tudo.
+App Android nativo (*Kotlin + Jetpack Compose + Media3 ExoPlayer*) **100% AMOLED (`#000000`)**, *mobile-only* e *local-first*, reunindo **YouTube**, **Animes**, **Mangás** e **Música** em uma única interface minimalista sem algoritmo.
 
-**Repositório de produção (PWA estável):** [OtakuVerse-netlify-src](https://github.com/renatopatogov-debug/OtakuVerse-netlify-src) → otakuversehub.netlify.app
-**Este repo:** aqui o erro é permitido. Nada do que quebrar aqui derruba o site.
+## Recursos principais
 
----
+- **Design System AMOLED Fixo:** Preto absoluto (`#000000`), acentos configuráveis (**Nothing Red** `#D71921` ou **Industrial Orange** `#FF5500`), tipografia embarcada (`Inter`, `JetBrains Mono`, `Silkscreen`) e logo dot-matrix `KAIRO`.
+- **5 Abas Diretas:**
+  - **Início:** Carrossel **"Continuar de onde parou"** instantâneo, áudio rápido e visão agregada offline.
+  - **YouTube:** Canais seguidos via Atom RSS (sem algoritmo), fila pessoal, histórico, busca via **InnerTube + fallback Piped/Invidious** (endpoint configurável nos Ajustes) e reprodução nativa em Media3 (`MergingMediaSource` / HLS).
+  - **Animes:** Catálogo Otakulogia + AniList + `animesfhd`, filtros `LEG`/`DUB` e gêneros, metadados AniList + `ani.zip` (títulos PT-BR), player Media3 HLS/MP4 com **Tomato 1080p** failover, legendas ASS→WebVTT e **AniSkip** (Pular Abertura/Encerramento).
+  - **Mangás:** Catálogo e filtros do MangaDex + **KakaManga** como 2ª fonte, capas com fallback AniList → Kitsu → MangaDex, leitor imersivo (**Webtoon Vertical**, **Mangá RTL**, **Ocidental LTR**) com *prefetch* silencioso (+3 páginas), controle inline de música no HUD e download offline por capítulo / em lote (*Baixar próx. 5*).
+  - **Música:** Busca em **YT Music InnerTube** + endpoint customizável (**Metrolist / Vivi / FastAPI**), playlists locais, download offline e reprodução contínua em segundo plano via `MediaSessionService`.
+- **MediaManager & Exclusividade de Áudio:** Iniciar um vídeo (YouTube ou Anime) pausa automaticamente a música em segundo plano mantendo fila e posição.
+- **Modo Offline Inteligente + DoH:** Detecção automática de queda de rede, esmaecimento de abas sem downloads, gestão real de espaço em disco e **DNS-over-HTTPS (Cloudflare 1.1.1.1)** embutido para contornar bloqueios de operadoras.
 
-## Missão
+## Compilação do APK
 
-Transformar o PWA OtakuVerse em um app Android de verdade, adotando a arquitetura híbrida:
+O workflow [.github/workflows/android-apk.yml](.github/workflows/android-apk.yml) executa automaticamente `testDebugUnitTest`, `lintDebug` e `assembleDebug`, publicando o artifact `KAIRO-debug-apk` a cada push na `main` (ou sob demanda via *Actions → Run workflow*).
 
-| Camada | Responsabilidade |
-|---|---|
-| **Web (TWA/WebView)** | UI única, hot-update instantâneo, Cache API offline |
-| **Ponte nativa (JS → Kotlin)** | HTTP sem CORS saindo do IP residencial do usuário |
-| **Proxy Netlify** | Segredos (`TOMATO_TOKEN`, `GDRIVE_API_KEY`), HLS rewriting e plano B |
-| **Cliente** | Estado local (`localStorage` + Cache API), sempre |
-
-Fontes que banem datacenter (MangaPlus, Sakura, comix.to) passam a ir **direto do celular**; o que tem chave ou rewriting pesado fica no proxy.
-
-## O que o KAIRO herdou do OtakuVerse
-
-- **Animes:** failover Otakulogia → Tomato (1080p FHD) → animesfhd (HLS), AniSkip, PiP, autoplay do próximo EP
-- **Mangás:** MangaDex + fallback KakaManga, leitor Webtoon/RTL/LTR, retomada na página exata, downloads offline com persistência
-- **P2P:** GhostChat (chat E2E + arquivos) e Pure P2P Share, sinalização própria + TURN dinâmico
-- **Biblioteca local-first:** favoritos/histórico em `localStorage`, export `.json`, sync QR/P2P (AES-GCM-256)
-- **Arcade:** Roguelike, Spyfall, Sueca, NEXUS, Acervo Print & Play
-
-## Roadmap
-
-- **Fase 0 — Semente:** import do código OtakuVerse + docs (este momento)
-- **Fase 1 — Casca nativa + ponte:** WebView/Capacitor, `NativeHttp`, `smartFetch()` com roteamento por fonte, pilot MangaPlus
-- **Fase 2 — Player Música & Vídeo:** Media3/ExoPlayer + NewPipe Extractor, background com Foreground Service, SponsorBlock
-- **Fase 3 — Consolidar:** MangaDex direto com fallback, limpeza do legado, releases via GitHub
-
-Detalhes e critérios de aceite: [docs/ROADMAP.md](docs/ROADMAP.md)
-Inventário completo de APIs: [docs/API_REFERENCE.md](docs/API_REFERENCE.md)
-
-## Rodando (fase atual)
+Localmente (com JDK 17 + Android SDK instalados):
 
 ```bash
-npm install
-npm run dev
+gradle testDebugUnitTest assembleDebug
 ```
-
-## Distribuição
-
-Via GitHub Releases (APK sideload) — mesma via já usada pelo Bubblewrap. Play Store não está nos planos.

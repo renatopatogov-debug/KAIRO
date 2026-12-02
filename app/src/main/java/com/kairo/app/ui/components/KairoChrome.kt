@@ -1,0 +1,660 @@
+package com.kairo.app.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.kairo.app.core.AudioSessionState
+import com.kairo.app.core.OfflineTabPolicy
+import com.kairo.app.model.KairoTab
+import com.kairo.app.ui.theme.InterFamily
+import com.kairo.app.ui.theme.JetBrainsMonoFamily
+import com.kairo.app.ui.theme.KairoColors
+import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.SilkscreenFamily
+
+@Composable
+fun KairoDotLogo(modifier: Modifier = Modifier) {
+    val accent = LocalKairoAccent.current
+    Canvas(modifier = modifier.size(16.dp)) {
+        val step = size.minDimension / 3f
+        val radius = step * 0.28f
+        val pattern = arrayOf(
+            intArrayOf(1, 0, 2),
+            intArrayOf(1, 1, 0),
+            intArrayOf(1, 0, 1),
+        )
+        for (r in 0..2) {
+            for (c in 0..2) {
+                val center = Offset(step * (c + 0.5f), step * (r + 0.5f))
+                val color = when (pattern[r][c]) {
+                    2 -> accent
+                    1 -> KairoColors.Text
+                    else -> KairoColors.Text.copy(alpha = 0.14f)
+                }
+                drawCircle(color = color, radius = radius, center = center)
+            }
+        }
+    }
+}
+
+@Composable
+fun KairoHeader(
+    offlineMode: Boolean,
+    onBrandClick: () -> Unit,
+    onSearchClick: () -> Unit,
+    onOfflineToggle: () -> Unit,
+    onSettingsClick: () -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KairoColors.Bg.copy(alpha = 0.94f))
+            .statusBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBrandClick)
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                KairoDotLogo()
+                Text(
+                    text = "KAIRO",
+                    fontFamily = SilkscreenFamily,
+                    fontSize = 16.sp,
+                    letterSpacing = 1.6.sp,
+                    color = KairoColors.Text,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HeaderIconButton(onClick = onSearchClick) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = "Busca Global",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                // 1-tap Offline pill
+                val pillBg = if (offlineMode) accent.copy(alpha = 0.16f) else KairoColors.Surface
+                val pillBorder = if (offlineMode) accent else KairoColors.Line
+                Row(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(pillBg)
+                        .border(1.dp, pillBorder, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOfflineToggle)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (offlineMode) accent else KairoColors.Muted),
+                    )
+                    Text(
+                        text = "OFFLINE",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KairoColors.Text,
+                    )
+                }
+
+                HeaderIconButton(onClick = onSettingsClick) {
+                    Icon(
+                        imageVector = Icons.Outlined.Menu,
+                        contentDescription = "Ajustes",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(KairoColors.Line),
+        )
+    }
+}
+
+@Composable
+fun HeaderIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@Composable
+fun OfflineBanner(usedFormatted: String, isNetworkOnline: Boolean) {
+    val accent = LocalKairoAccent.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(KairoColors.Surface)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (isNetworkOnline) "MODO OFFLINE ATIVO" else "SEM REDE · OFFLINE AUTO",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = KairoColors.Text,
+            )
+            Text(
+                text = "$usedFormatted em disco",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                color = KairoColors.Muted,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(accent),
+        )
+    }
+}
+
+@Composable
+fun KairoBadge(
+    text: String,
+    hot: Boolean = false,
+    saved: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalKairoAccent.current
+    val bg = when {
+        hot -> accent.copy(alpha = 0.16f)
+        saved -> KairoColors.SavedBg
+        else -> KairoColors.Surface2
+    }
+    val border = when {
+        hot -> accent
+        saved -> KairoColors.SavedBorder
+        else -> KairoColors.Line
+    }
+    val fg = when {
+        saved -> KairoColors.SavedGreen
+        hot -> KairoColors.Text
+        else -> KairoColors.Muted
+    }
+    Text(
+        text = text.uppercase(),
+        fontFamily = JetBrainsMonoFamily,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = fg,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+fun KairoSectionHeader(title: String, meta: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            text = title,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            color = KairoColors.Text,
+        )
+        Text(
+            text = meta,
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = 11.sp,
+            color = KairoColors.Muted,
+        )
+    }
+}
+
+@Composable
+fun KairoProgressBar(percent: Int, modifier: Modifier = Modifier) {
+    val accent = LocalKairoAccent.current
+    val clamped = percent.coerceIn(0, 100) / 100f
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(KairoColors.Line),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped)
+                .height(3.dp)
+                .background(accent),
+        )
+    }
+}
+
+@Composable
+fun KairoMiniPlayer(
+    audio: AudioSessionState,
+    onOpenMusic: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val track = audio.currentTrack ?: return
+    val accent = LocalKairoAccent.current
+    val transition = rememberInfiniteTransition(label = "disc")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "disc_angle",
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(KairoColors.Surface.copy(alpha = 0.96f))
+            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenMusic)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Spinning dot-disc
+        Canvas(modifier = Modifier.size(34.dp)) {
+            val rot = if (audio.isPlaying) angle else 0f
+            rotate(rot) {
+                drawCircle(
+                    color = KairoColors.LineStrong,
+                    radius = size.minDimension / 2f - 1.dp.toPx(),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()),
+                )
+                drawCircle(
+                    color = KairoColors.Muted,
+                    radius = 2.dp.toPx(),
+                    center = Offset(size.width / 2f, 4.dp.toPx()),
+                )
+            }
+            drawCircle(color = accent, radius = 5.dp.toPx())
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = KairoColors.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val status = when {
+                audio.error != null -> "ERRO"
+                audio.isBuffering -> "CARREGANDO"
+                audio.isPlaying -> "TOCANDO"
+                audio.pausedByVideo -> "PAUSADO (VÍDEO)"
+                else -> "PAUSADO"
+            }
+            Text(
+                text = "${track.artist} · $status",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = KairoColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(KairoColors.Text)
+                    .clickable(onClick = onTogglePlay)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (audio.isPlaying) "PAUSE" else "PLAY",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = KairoColors.Bg,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(KairoColors.Surface2)
+                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                    .clickable(onClick = onNext),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "»",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = KairoColors.Text,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun KairoBottomNav(
+    activeTab: KairoTab,
+    offlineMode: Boolean,
+    offlineCounts: Map<KairoTab, Int>,
+    onTapTab: (KairoTab) -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KairoColors.Bg.copy(alpha = 0.96f))
+            .navigationBarsPadding(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(KairoColors.Line),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+        ) {
+            KairoTab.entries.forEach { tab ->
+                val isActive = tab == activeTab
+                val dimmed = OfflineTabPolicy.isTabDimmed(offlineMode, tab, offlineCounts)
+                val count = offlineCounts[tab] ?: 0
+                val icon = tabIcon(tab)
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .alpha(if (dimmed) 0.35f else 1f)
+                        .clickable { onTapTab(tab) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .width(20.dp)
+                                .height(2.dp)
+                                .background(accent, RoundedCornerShape(2.dp)),
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = tab.label,
+                            tint = if (isActive) KairoColors.Text else KairoColors.Muted,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Text(
+                            text = tab.label,
+                            fontFamily = InterFamily,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 10.sp,
+                            color = if (isActive) KairoColors.Text else KairoColors.Muted,
+                        )
+                    }
+                    if (offlineMode && count > 0 && tab != KairoTab.HOME) {
+                        Text(
+                            text = count.toString(),
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 9.sp,
+                            color = KairoColors.Text,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 10.dp)
+                                .clip(CircleShape)
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, accent, CircleShape)
+                                .padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun tabIcon(tab: KairoTab): ImageVector = when (tab) {
+    KairoTab.HOME -> Icons.Outlined.Home
+    KairoTab.YOUTUBE -> Icons.Outlined.SmartDisplay
+    KairoTab.ANIMES -> Icons.Outlined.PlayCircleOutline
+    KairoTab.MANGAS -> Icons.Outlined.AutoStories
+    KairoTab.MUSIC -> Icons.Outlined.MusicNote
+}
+
+@Composable
+fun PosterArtCard(
+    title: String,
+    subtitle: String,
+    imageUrl: String?,
+    topLeftBadge: String? = null,
+    topLeftHot: Boolean = false,
+    topLeftSaved: Boolean = false,
+    bottomLeftBadge: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(3f / 4f)
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF17171D), Color(0xFF09090B)),
+                    ),
+                ),
+        ) {
+            if (!imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.65f),
+                                ),
+                            ),
+                        ),
+                )
+            }
+            if (!topLeftBadge.isNullOrBlank()) {
+                KairoBadge(
+                    text = topLeftBadge,
+                    hot = topLeftHot,
+                    saved = topLeftSaved,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                )
+            }
+            if (!bottomLeftBadge.isNullOrBlank()) {
+                KairoBadge(
+                    text = bottomLeftBadge,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp),
+                )
+            }
+        }
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(
+                text = title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                color = KairoColors.Text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = KairoColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyBox(message: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
+            .background(KairoColors.Bg)
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = message,
+            fontFamily = InterFamily,
+            fontSize = 13.sp,
+            color = KairoColors.Muted,
+        )
+    }
+}
+
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        "%.1f GB".format(mb / 1024.0)
+    } else {
+        "%.0f MB".format(mb)
+    }
+}

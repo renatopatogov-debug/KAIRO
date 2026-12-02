@@ -1,0 +1,69 @@
+package com.kairo.app
+
+import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import com.kairo.app.core.KairoHttpClient
+import com.kairo.app.core.KairoStore
+import com.kairo.app.core.MediaManager
+import com.kairo.app.core.OfflineManager
+import com.kairo.app.providers.AnimeProvider
+import com.kairo.app.providers.MangaProvider
+import com.kairo.app.providers.MusicProvider
+import com.kairo.app.providers.YouTubeProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class KairoApplication : Application(), SingletonImageLoader.Factory {
+
+    lateinit var httpClient: KairoHttpClient
+        private set
+    lateinit var store: KairoStore
+        private set
+    lateinit var animeProvider: AnimeProvider
+        private set
+    lateinit var mangaProvider: MangaProvider
+        private set
+    lateinit var youtubeProvider: YouTubeProvider
+        private set
+    lateinit var musicProvider: MusicProvider
+        private set
+    lateinit var offlineManager: OfflineManager
+        private set
+    lateinit var mediaManager: MediaManager
+        private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        httpClient = KairoHttpClient(this)
+        store = KairoStore(this)
+        animeProvider = AnimeProvider(httpClient)
+        mangaProvider = MangaProvider(httpClient)
+        youtubeProvider = YouTubeProvider(httpClient)
+        musicProvider = MusicProvider(httpClient, youtubeProvider)
+        offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider)
+        mediaManager = MediaManager(this, store, musicProvider)
+
+        appScope.launch {
+            store.settings.collect { cfg ->
+                httpClient.dohEnabled = cfg.useDoh
+            }
+        }
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        return ImageLoader.Builder(context)
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { httpClient.okHttp }))
+            }
+            .crossfade(true)
+            .build()
+    }
+}

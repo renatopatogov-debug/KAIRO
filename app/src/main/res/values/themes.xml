@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KAIRO" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kairo_black</item>
+        <item name="android:statusBarColor">@color/kairo_black</item>
+        <item name="android:navigationBarColor">@color/kairo_black</item>
+        <item name="android:colorBackground">@color/kairo_black</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

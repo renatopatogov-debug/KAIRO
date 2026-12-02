@@ -1,0 +1,284 @@
+package com.kairo.app.model
+
+import kotlinx.serialization.Serializable
+
+enum class KairoTab(val label: String) {
+    HOME("Início"),
+    YOUTUBE("YouTube"),
+    ANIMES("Animes"),
+    MANGAS("Mangás"),
+    MUSIC("Música"),
+}
+
+@Serializable
+enum class KairoAccent(val label: String, val hex: Long) {
+    RED("Nothing Red", 0xFFD71921),
+    ORANGE("Industrial Orange", 0xFFFF5500),
+}
+
+@Serializable
+enum class MangaReadingMode(val label: String) {
+    WEBTOON("Webtoon Vertical"),
+    RTL("Mangá (RTL)"),
+    LTR("Ocidental (LTR)"),
+}
+
+@Serializable
+enum class AnimeAudioPref(val label: String, val apiValue: String?) {
+    ALL("Todos", null),
+    LEG("LEG", "LEG"),
+    DUB("DUB", "DUB"),
+}
+
+@Serializable
+enum class YouTubeProviderMode(val label: String) {
+    AUTO("Auto (InnerTube + Piped)"),
+    INNERTUBE("InnerTube Nativo"),
+    PIPED("Piped API"),
+    INVIDIOUS("Invidious API"),
+}
+
+@Serializable
+enum class ContinueMediaType {
+    MANGA,
+    ANIME,
+    YOUTUBE,
+}
+
+@Serializable
+data class ContinueItem(
+    val id: String,
+    val mediaType: ContinueMediaType,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String? = null,
+    val progressPercent: Int = 0,
+    val updatedAtMs: Long = 0L,
+    // Anime fields
+    val animeSource: String? = null, // "otakulogia" | "sfhd"
+    val animeCid: Int? = null,
+    val animeSfhdSeriesId: String? = null,
+    val animeEpisodeNumber: Int? = null,
+    val animeEpisodeId: String? = null,
+    val animeMalId: Int? = null,
+    val animeAudioPref: String? = null,
+    val videoPositionMs: Long = 0L,
+    val videoDurationMs: Long = 0L,
+    // Manga fields
+    val mangaId: String? = null,
+    val mangaSource: String? = null, // "mangadex" | "kakamanga"
+    val mangaChapterId: String? = null,
+    val mangaChapterNumber: String? = null,
+    val mangaPageIndex: Int = 0,
+    val mangaTotalPages: Int = 0,
+    val mangaLang: String? = null,
+    // YouTube fields
+    val ytVideoId: String? = null,
+    val ytChannel: String? = null,
+)
+
+@Serializable
+data class FavoriteItem(
+    val id: String,
+    val mediaType: ContinueMediaType,
+    val title: String,
+    val subtitle: String = "",
+    val coverUrl: String? = null,
+    val source: String? = null,
+    val numericCid: Int? = null,
+    val addedAtMs: Long = 0L,
+)
+
+@Serializable
+data class FollowedChannel(
+    val channelId: String,
+    val name: String,
+    val handle: String? = null,
+    val avatarUrl: String? = null,
+    val addedAtMs: Long = 0L,
+)
+
+@Serializable
+data class YouTubeVideo(
+    val videoId: String,
+    val title: String,
+    val channel: String,
+    val channelId: String? = null,
+    val durationText: String = "",
+    val durationSec: Long = 0L,
+    val thumbnailUrl: String? = null,
+    val publishedText: String = "",
+    val lastPositionMs: Long = 0L,
+    val progressPercent: Int = 0,
+    val inQueue: Boolean = false,
+)
+
+@Serializable
+data class AnimeItem(
+    val id: String,
+    val source: String = "otakulogia", // "otakulogia" | "sfhd" | "anilist"
+    val upstreamCid: Int = 0,
+    val sfhdSeriesId: String? = null,
+    val title: String,
+    val titleEn: String? = null,
+    val year: Int? = null,
+    val status: String? = null,
+    val synopsis: String? = null,
+    val posterUrl: String? = null,
+    val bannerUrl: String? = null,
+    val audioMix: String? = null,
+    val hasNewEpisode: Boolean = false,
+    val score: Int? = null,
+    val genres: List<String> = emptyList(),
+    val malId: Int? = null,
+    val anilistId: Int? = null,
+)
+
+@Serializable
+data class AnimeSeason(
+    val id: String,
+    val upstreamTid: Int = 0,
+    val name: String,
+    val audioType: String? = null,
+    val year: Int? = null,
+)
+
+@Serializable
+data class AnimeEpisode(
+    val id: String,
+    val number: Int,
+    val title: String? = null,
+    val description: String? = null,
+    val thumbnailUrl: String? = null,
+    val audioType: String? = null,
+    val videoUrlFhd: String? = null,
+    val videoUrl: String? = null,
+    val videoUrlSd: String? = null,
+    val sfhdEpisodeId: String? = null,
+    val isNew: Boolean = false,
+)
+
+@Serializable
+data class VideoStreamCandidate(
+    val label: String,
+    val provider: String,
+    val url: String,
+    val audioUrl: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val isHls: Boolean = false,
+    val subtitleVttText: String? = null,
+)
+
+@Serializable
+data class SkipInterval(
+    val startTimeSec: Double,
+    val endTimeSec: Double,
+)
+
+@Serializable
+data class SkipTimes(
+    val op: SkipInterval? = null,
+    val ed: SkipInterval? = null,
+)
+
+@Serializable
+data class MangaItem(
+    val id: String,
+    val title: String,
+    val altTitlePtBr: String? = null,
+    val altTitleEn: String? = null,
+    val description: String? = null,
+    val year: Int? = null,
+    val status: String? = null,
+    val tags: List<String> = emptyList(),
+    val coverUrl: String? = null,
+    val originalLanguage: String? = null,
+    val lastChapter: String? = null,
+    val anilistId: Int? = null,
+)
+
+@Serializable
+data class MangaChapter(
+    val id: String,
+    val number: String? = null,
+    val title: String? = null,
+    val lang: String = "pt-br",
+    val pagesCount: Int = 0,
+    val group: String? = null,
+    val publishAt: String = "",
+    val source: String = "mangadex",
+)
+
+@Serializable
+data class MusicTrack(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val durationText: String = "00:00",
+    val durationSec: Long = 0L,
+    val artworkUrl: String? = null,
+    val streamUrl: String? = null,
+    val source: String = "innertube",
+    val isLiked: Boolean = false,
+)
+
+@Serializable
+data class MusicPlaylist(
+    val id: String,
+    val name: String,
+    val trackIds: List<String> = emptyList(),
+    val createdAtMs: Long = 0L,
+)
+
+@Serializable
+data class DownloadedMangaChapter(
+    val chapterId: String,
+    val mangaId: String,
+    val mangaTitle: String,
+    val mangaCoverUrl: String? = null,
+    val chapterNumber: String? = null,
+    val label: String,
+    val lang: String = "pt-br",
+    val pageCount: Int = 0,
+    val sizeBytes: Long = 0L,
+    val downloadedAtMs: Long = 0L,
+    val localDir: String,
+)
+
+@Serializable
+data class DownloadedAudioTrack(
+    val trackId: String,
+    val title: String,
+    val artist: String,
+    val durationText: String,
+    val artworkUrl: String? = null,
+    val localFilePath: String,
+    val sizeBytes: Long = 0L,
+    val downloadedAtMs: Long = 0L,
+)
+
+@Serializable
+data class KairoSettings(
+    val accent: KairoAccent = KairoAccent.RED,
+    val youtubeEndpoint: String = "https://pipedapi.kavin.rocks",
+    val youtubeMode: YouTubeProviderMode = YouTubeProviderMode.AUTO,
+    val musicEndpoint: String = "http://localhost:8000/api/music",
+    val useDoh: Boolean = true,
+    val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
+    val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
+)
+
+@Serializable
+data class KairoLibrarySnapshot(
+    val continueItems: List<ContinueItem> = emptyList(),
+    val favorites: List<FavoriteItem> = emptyList(),
+    val followedChannels: List<FollowedChannel> = emptyList(),
+    val youtubeQueue: List<YouTubeVideo> = emptyList(),
+    val youtubeHistory: List<YouTubeVideo> = emptyList(),
+    val savedTracks: List<MusicTrack> = emptyList(),
+    val playlists: List<MusicPlaylist> = emptyList(),
+    val downloadedChapters: List<DownloadedMangaChapter> = emptyList(),
+    val downloadedAudio: List<DownloadedAudioTrack> = emptyList(),
+    val lastAudioTrackId: String? = null,
+)

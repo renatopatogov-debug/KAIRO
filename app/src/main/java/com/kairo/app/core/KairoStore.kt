@@ -1,0 +1,286 @@
+package com.kairo.app.core
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.kairo.app.model.AnimeAudioPref
+import com.kairo.app.model.ContinueItem
+import com.kairo.app.model.ContinueMediaType
+import com.kairo.app.model.DownloadedAudioTrack
+import com.kairo.app.model.DownloadedMangaChapter
+import com.kairo.app.model.FavoriteItem
+import com.kairo.app.model.FollowedChannel
+import com.kairo.app.model.KairoAccent
+import com.kairo.app.model.KairoLibrarySnapshot
+import com.kairo.app.model.KairoSettings
+import com.kairo.app.model.MangaReadingMode
+import com.kairo.app.model.MusicPlaylist
+import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.YouTubeProviderMode
+import com.kairo.app.model.YouTubeVideo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.File
+
+private val Context.kairoDataStore by preferencesDataStore(name = "kairo_settings")
+
+class KairoStore(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val snapshotFile = File(context.filesDir, "kairo_library_v1.json")
+    private val writeLock = Any()
+
+    private val _library = MutableStateFlow(loadInitialSnapshot())
+    val library: StateFlow<KairoLibrarySnapshot> = _library.asStateFlow()
+
+    private val _settings = MutableStateFlow(KairoSettings())
+    val settings: StateFlow<KairoSettings> = _settings.asStateFlow()
+
+    private object Keys {
+        val ACCENT = stringPreferencesKey("accent")
+        val YT_ENDPOINT = stringPreferencesKey("yt_endpoint")
+        val YT_MODE = stringPreferencesKey("yt_mode")
+        val MUSIC_ENDPOINT = stringPreferencesKey("music_endpoint")
+        val USE_DOH = booleanPreferencesKey("use_doh")
+        val MANGA_MODE = stringPreferencesKey("manga_mode")
+        val ANIME_AUDIO = stringPreferencesKey("anime_audio")
+    }
+
+    init {
+        scope.launch {
+            val prefs = context.kairoDataStore.data.first()
+            _settings.value = KairoSettings(
+                accent = prefs[Keys.ACCENT]?.let { runCatching { KairoAccent.valueOf(it) }.getOrNull() }
+                    ?: KairoAccent.RED,
+                youtubeEndpoint = prefs[Keys.YT_ENDPOINT]?.takeIf { it.isNotBlank() }
+                    ?: "https://pipedapi.kavin.rocks",
+                youtubeMode = prefs[Keys.YT_MODE]?.let { runCatching { YouTubeProviderMode.valueOf(it) }.getOrNull() }
+                    ?: YouTubeProviderMode.AUTO,
+                musicEndpoint = prefs[Keys.MUSIC_ENDPOINT]?.takeIf { it.isNotBlank() }
+                    ?: "http://localhost:8000/api/music",
+                useDoh = prefs[Keys.USE_DOH] ?: true,
+                mangaReadingMode = prefs[Keys.MANGA_MODE]?.let { runCatching { MangaReadingMode.valueOf(it) }.getOrNull() }
+                    ?: MangaReadingMode.WEBTOON,
+                animeAudioPref = prefs[Keys.ANIME_AUDIO]?.let { runCatching { AnimeAudioPref.valueOf(it) }.getOrNull() }
+                    ?: AnimeAudioPref.ALL,
+            )
+        }
+    }
+
+    private fun loadInitialSnapshot(): KairoLibrarySnapshot {
+        if (!snapshotFile.exists()) return KairoLibrarySnapshot()
+        return try {
+            val text = snapshotFile.readText(Charsets.UTF_8)
+            KairoJson.decodeFromString<KairoLibrarySnapshot>(text)
+        } catch (_: Throwable) {
+            KairoLibrarySnapshot()
+        }
+    }
+
+    private fun updateLibrary(transform: (KairoLibrarySnapshot) -> KairoLibrarySnapshot) {
+        synchronized(writeLock) {
+            val updated = transform(_library.value)
+            _library.value = updated
+            scope.launch {
+                synchronized(writeLock) {
+                    runCatching {
+                        val tmp = File(context.filesDir, "kairo_library_v1.tmp")
+                        tmp.writeText(KairoJson.encodeToString(KairoLibrarySnapshot.serializer(), updated), Charsets.UTF_8)
+                        tmp.renameTo(snapshotFile)
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateSettings(transform: (KairoSettings) -> KairoSettings) {
+        val next = transform(_settings.value)
+        _settings.value = next
+        scope.launch {
+            context.kairoDataStore.edit { prefs ->
+                prefs[Keys.ACCENT] = next.accent.name
+                prefs[Keys.YT_ENDPOINT] = next.youtubeEndpoint.trim()
+                prefs[Keys.YT_MODE] = next.youtubeMode.name
+                prefs[Keys.MUSIC_ENDPOINT] = next.musicEndpoint.trim()
+                prefs[Keys.USE_DOH] = next.useDoh
+                prefs[Keys.MANGA_MODE] = next.mangaReadingMode.name
+                prefs[Keys.ANIME_AUDIO] = next.animeAudioPref.name
+            }
+        }
+    }
+
+    /* ---------- Continue Watching / Reading ---------- */
+
+    fun upsertContinue(item: ContinueItem) {
+        updateLibrary { cur ->
+            val filtered = cur.continueItems.filterNot { it.id == item.id }
+            val next = (listOf(item.copy(updatedAtMs = System.currentTimeMillis())) + filtered).take(30)
+            cur.copy(continueItems = next)
+        }
+    }
+
+    fun removeContinue(id: String) {
+        updateLibrary { cur ->
+            cur.copy(continueItems = cur.continueItems.filterNot { it.id == id })
+        }
+    }
+
+    /* ---------- Favorites ---------- */
+
+    fun toggleFavorite(item: FavoriteItem): Boolean {
+        var added = false
+        updateLibrary { cur ->
+            val exists = cur.favorites.any { it.id == item.id }
+            val next = if (exists) {
+                added = false
+                cur.favorites.filterNot { it.id == item.id }
+            } else {
+                added = true
+                listOf(item.copy(addedAtMs = System.currentTimeMillis())) + cur.favorites
+            }
+            cur.copy(favorites = next)
+        }
+        return added
+    }
+
+    fun isFavorite(id: String): Boolean = _library.value.favorites.any { it.id == id }
+
+    /* ---------- YouTube Queue / Channels / History ---------- */
+
+    fun toggleFollowChannel(channel: FollowedChannel): Boolean {
+        var followed = false
+        updateLibrary { cur ->
+            val exists = cur.followedChannels.any { it.channelId == channel.channelId }
+            val next = if (exists) {
+                followed = false
+                cur.followedChannels.filterNot { it.channelId == channel.channelId }
+            } else {
+                followed = true
+                listOf(channel.copy(addedAtMs = System.currentTimeMillis())) + cur.followedChannels
+            }
+            cur.copy(followedChannels = next)
+        }
+        return followed
+    }
+
+    fun toggleYouTubeQueue(video: YouTubeVideo): Boolean {
+        var queued = false
+        updateLibrary { cur ->
+            val exists = cur.youtubeQueue.any { it.videoId == video.videoId }
+            val next = if (exists) {
+                queued = false
+                cur.youtubeQueue.filterNot { it.videoId == video.videoId }
+            } else {
+                queued = true
+                listOf(video.copy(inQueue = true)) + cur.youtubeQueue
+            }
+            cur.copy(youtubeQueue = next)
+        }
+        return queued
+    }
+
+    fun recordYouTubeHistory(video: YouTubeVideo, positionMs: Long = video.lastPositionMs, progressPercent: Int = video.progressPercent) {
+        updateLibrary { cur ->
+            val updated = video.copy(lastPositionMs = positionMs, progressPercent = progressPercent)
+            val hist = (listOf(updated) + cur.youtubeHistory.filterNot { it.videoId == video.videoId }).take(50)
+            val queue = cur.youtubeQueue.map { if (it.videoId == video.videoId) updated.copy(inQueue = true) else it }
+            cur.copy(youtubeHistory = hist, youtubeQueue = queue)
+        }
+    }
+
+    /* ---------- Music Library & Playlists ---------- */
+
+    fun saveOrLikeTrack(track: MusicTrack, toggleLike: Boolean = false) {
+        updateLibrary { cur ->
+            val existing = cur.savedTracks.find { it.id == track.id }
+            val nextLiked = if (toggleLike) !(existing?.isLiked ?: track.isLiked) else (existing?.isLiked ?: track.isLiked)
+            val merged = track.copy(isLiked = nextLiked)
+            val rest = cur.savedTracks.filterNot { it.id == track.id }
+            cur.copy(savedTracks = (listOf(merged) + rest).take(200), lastAudioTrackId = track.id)
+        }
+    }
+
+    fun setLastAudioTrackId(trackId: String) {
+        updateLibrary { it.copy(lastAudioTrackId = trackId) }
+    }
+
+    fun createPlaylist(name: String, initialTrackId: String? = null) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val pl = MusicPlaylist(
+            id = "pl_${System.currentTimeMillis()}",
+            name = clean,
+            trackIds = initialTrackId?.let { listOf(it) } ?: emptyList(),
+            createdAtMs = System.currentTimeMillis(),
+        )
+        updateLibrary { cur -> cur.copy(playlists = listOf(pl) + cur.playlists) }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: MusicTrack) {
+        saveOrLikeTrack(track, toggleLike = false)
+        updateLibrary { cur ->
+            cur.copy(
+                playlists = cur.playlists.map { pl ->
+                    if (pl.id == playlistId && !pl.trackIds.contains(track.id)) {
+                        pl.copy(trackIds = pl.trackIds + track.id)
+                    } else {
+                        pl
+                    }
+                },
+            )
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        updateLibrary { cur ->
+            cur.copy(playlists = cur.playlists.filterNot { it.id == playlistId })
+        }
+    }
+
+    /* ---------- Offline Entries ---------- */
+
+    fun saveDownloadedChapter(chapter: DownloadedMangaChapter) {
+        updateLibrary { cur ->
+            val next = listOf(chapter) + cur.downloadedChapters.filterNot { it.chapterId == chapter.chapterId }
+            cur.copy(downloadedChapters = next)
+        }
+    }
+
+    fun removeDownloadedChapter(chapterId: String) {
+        updateLibrary { cur ->
+            cur.copy(downloadedChapters = cur.downloadedChapters.filterNot { it.chapterId == chapterId })
+        }
+    }
+
+    fun saveDownloadedAudio(track: DownloadedAudioTrack) {
+        updateLibrary { cur ->
+            val next = listOf(track) + cur.downloadedAudio.filterNot { it.trackId == track.trackId }
+            cur.copy(downloadedAudio = next)
+        }
+    }
+
+    fun removeDownloadedAudio(trackId: String) {
+        updateLibrary { cur ->
+            cur.copy(downloadedAudio = cur.downloadedAudio.filterNot { it.trackId == trackId })
+        }
+    }
+
+    fun clearAllDownloadsMetadata() {
+        updateLibrary { cur ->
+            cur.copy(downloadedChapters = emptyList(), downloadedAudio = emptyList())
+        }
+    }
+
+    fun getMangaProgress(mangaId: String): ContinueItem? =
+        _library.value.continueItems.firstOrNull {
+            it.mediaType == ContinueMediaType.MANGA && it.mangaId == mangaId
+        }
+}

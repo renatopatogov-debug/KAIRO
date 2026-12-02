@@ -1,0 +1,800 @@
+package com.kairo.app.ui.overlays
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.ui.PlayerView
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.kairo.app.core.AudioSessionState
+import com.kairo.app.core.KairoHttpClient
+import com.kairo.app.model.AnimeEpisode
+import com.kairo.app.model.MangaChapter
+import com.kairo.app.model.MangaReadingMode
+import com.kairo.app.providers.YouTubeParser
+import com.kairo.app.ui.MangaReaderSession
+import com.kairo.app.ui.VideoPlayerSession
+import com.kairo.app.ui.components.EmptyBox
+import com.kairo.app.ui.components.KairoBadge
+import com.kairo.app.ui.theme.InterFamily
+import com.kairo.app.ui.theme.JetBrainsMonoFamily
+import com.kairo.app.ui.theme.KairoColors
+import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.views.KairoActionChip
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+
+/* ============================================================================
+   1. LEITOR IMERSIVO DE MANGÁ (Esconde barras + HUD ao toque + Áudio Inline)
+   ============================================================================ */
+
+@Composable
+fun ImmersiveMangaReaderOverlay(
+    session: MangaReaderSession,
+    readingMode: MangaReadingMode,
+    audioState: AudioSessionState,
+    onChangeReadingMode: (MangaReadingMode) -> Unit,
+    onPageChange: (Int) -> Unit,
+    onOpenChapter: (MangaChapter) -> Unit,
+    onToggleAudio: () -> Unit,
+    onNextAudioTrack: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val accent = LocalKairoAccent.current
+    val scope = rememberCoroutineScope()
+
+    var hudVisible by remember { mutableStateOf(false) }
+
+    val pageModels: List<Any> = remember(session.offlineFiles, session.onlinePages) {
+        if (session.offlineFiles.isNotEmpty()) session.offlineFiles else session.onlinePages
+    }
+    val totalPages = pageModels.size
+
+    // Hide Android status/nav bars in immersive mode
+    DisposableEffect(hudVisible) {
+        val window = (context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (!hudVisible) {
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Silent prefetch of next 3 online pages via Coil
+    LaunchedEffect(session.currentPage, session.onlinePages) {
+        if (session.onlinePages.isNotEmpty()) {
+            val loader = SingletonImageLoader.get(context)
+            for (offset in 1..3) {
+                val target = session.currentPage + offset
+                val url = session.onlinePages.getOrNull(target) ?: continue
+                loader.enqueue(ImageRequest.Builder(context).data(url).build())
+            }
+        }
+    }
+
+    val currentIdxInAsc = remember(session.chapter.id, session.allChaptersAsc) {
+        session.allChaptersAsc.indexOfFirst { it.id == session.chapter.id }
+    }
+    val prevChapter = session.allChaptersAsc.getOrNull(currentIdxInAsc - 1)
+    val nextChapter = session.allChaptersAsc.getOrNull(currentIdxInAsc + 1)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KairoColors.Bg),
+    ) {
+        when {
+            session.isLoading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = accent)
+                }
+            }
+            session.error != null || totalPages == 0 -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        EmptyBox(session.error ?: "Nenhuma página disponível para este capítulo.")
+                        KairoActionChip("FECHAR", onClick = onClose)
+                    }
+                }
+            }
+            readingMode == MangaReadingMode.WEBTOON -> {
+                val listState = rememberLazyListState(initialFirstVisibleItemIndex = session.currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0)))
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex }
+                        .collect { idx -> onPageChange(idx) }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { hudVisible = !hudVisible })
+                        },
+                ) {
+                    itemsIndexed(pageModels) { idx, model ->
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "Página ${idx + 1}",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            else -> {
+                val pagerState = rememberPagerState(
+                    initialPage = session.currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0)),
+                    pageCount = { totalPages },
+                )
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.currentPage }
+                        .collect { idx -> onPageChange(idx) }
+                }
+                LaunchedEffect(session.currentPage) {
+                    if (pagerState.currentPage != session.currentPage && session.currentPage in 0 until totalPages) {
+                        pagerState.scrollToPage(session.currentPage)
+                    }
+                }
+                HorizontalPager(
+                    state = pagerState,
+                    reverseLayout = readingMode == MangaReadingMode.RTL,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { hudVisible = !hudVisible })
+                        },
+                ) { pageIdx ->
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        AsyncImage(
+                            model = pageModels[pageIdx],
+                            contentDescription = "Página ${pageIdx + 1}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top HUD (hidden until center tap)
+        if (hudVisible) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(KairoColors.Bg.copy(alpha = 0.92f))
+                    .statusBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = session.mangaTitle,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = KairoColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val chText = session.chapter.number?.let { "CAP $it" } ?: "CAP"
+                        Text(
+                            text = "$chText · PÁG ${session.currentPage + 1}/${totalPages.coerceAtLeast(1)}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Muted,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val nextMode = when (readingMode) {
+                            MangaReadingMode.WEBTOON -> MangaReadingMode.RTL
+                            MangaReadingMode.RTL -> MangaReadingMode.LTR
+                            MangaReadingMode.LTR -> MangaReadingMode.WEBTOON
+                        }
+                        KairoActionChip(
+                            label = when (readingMode) {
+                                MangaReadingMode.WEBTOON -> "WEBTOON"
+                                MangaReadingMode.RTL -> "RTL"
+                                MangaReadingMode.LTR -> "LTR"
+                            },
+                            onClick = { onChangeReadingMode(nextMode) },
+                        )
+                        KairoActionChip("FECHAR", onClick = onClose)
+                    }
+                }
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
+            }
+
+            // Bottom HUD with inline music control strip + page slider
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(KairoColors.Bg.copy(alpha = 0.94f))
+                    .navigationBarsPadding(),
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Inline Music Strip (control audio without leaving chapter)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(KairoColors.Surface)
+                            .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val trackLabel = audioState.currentTrack?.let { "♫ ${it.title} — ${it.artist}" }
+                            ?: "♫ Desligado"
+                        Text(
+                            text = trackLabel,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(KairoColors.Text)
+                                    .clickable(enabled = audioState.hasTrack, onClick = onToggleAudio)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (audioState.isPlaying) "PAUSE" else "PLAY",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = KairoColors.Bg,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(KairoColors.Surface2)
+                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(6.dp))
+                                    .clickable(enabled = audioState.queue.size > 1, onClick = onNextAudioTrack),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "»",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = KairoColors.Text,
+                                )
+                            }
+                        }
+                    }
+
+                    if (totalPages > 1) {
+                        Slider(
+                            value = session.currentPage.toFloat(),
+                            onValueChange = { v -> scope.launch { onPageChange(v.toInt()) } },
+                            valueRange = 0f..(totalPages - 1).toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = accent,
+                                activeTrackColor = accent,
+                                inactiveTrackColor = KairoColors.LineStrong,
+                            ),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (prevChapter != null) {
+                            KairoActionChip("« ANT", onClick = { onOpenChapter(prevChapter) })
+                        } else {
+                            Spacer(modifier = Modifier.width(64.dp))
+                        }
+                        Text(
+                            text = if (session.offlineFiles.isNotEmpty()) "OFFLINE LOCAL" else "PREFETCH +3 PÁGS",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 10.sp,
+                            color = KairoColors.Muted,
+                        )
+                        if (nextChapter != null) {
+                            KairoActionChip("PRÓX »", accentActive = true, onClick = { onOpenChapter(nextChapter) })
+                        } else {
+                            Spacer(modifier = Modifier.width(64.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ============================================================================
+   2. PLAYER DE VÍDEO NATIVO (Media3 ExoPlayer · HLS/DASH/MP4 · AniSkip)
+   ============================================================================ */
+
+@OptIn(UnstableApi::class)
+@Composable
+fun VideoPlayerOverlay(
+    session: VideoPlayerSession,
+    httpClient: KairoHttpClient,
+    onSelectStream: (Int) -> Unit,
+    onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
+    onPlayNextEpisode: (AnimeEpisode) -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val accent = LocalKairoAccent.current
+
+    var hudVisible by remember { mutableStateOf(true) }
+    var isLandscape by remember { mutableStateOf(false) }
+    var speedIdx by remember { mutableIntStateOf(0) }
+    val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var positionMs by remember { mutableLongStateOf(session.initialPositionMs) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var playerError by remember { mutableStateOf<String?>(null) }
+
+    val activeCandidate = session.streams.getOrNull(session.selectedStreamIdx)
+
+    val exoPlayer = remember {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true,
+            )
+            .build()
+    }
+
+    // Orientation + system bar cleanup
+    DisposableEffect(Unit) {
+        val window = activity?.window
+        val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insets?.hide(WindowInsetsCompat.Type.systemBars())
+
+        onDispose {
+            onSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+            exoPlayer.release()
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            insets?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    LaunchedEffect(isLandscape) {
+        activity?.requestedOrientation = if (isLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    // Reset player when switching to a different episode/video
+    LaunchedEffect(session.animeEpisode?.id, session.ytVideo?.videoId) {
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        positionMs = session.initialPositionMs
+        durationMs = 0L
+        playerError = null
+    }
+
+    // Load active stream candidate into ExoPlayer
+    LaunchedEffect(activeCandidate?.url, activeCandidate?.audioUrl, activeCandidate?.subtitleVttText) {
+        val cand = activeCandidate ?: return@LaunchedEffect
+        playerError = null
+        isBuffering = true
+
+        val okFactory = OkHttpDataSource.Factory(httpClient.okHttp).apply {
+            if (cand.headers.isNotEmpty()) setDefaultRequestProperties(cand.headers)
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(okFactory)
+
+        val subConfigs = cand.subtitleVttText?.let { vtt ->
+            runCatching {
+                val subFile = File(context.cacheDir, "kairo_active_sub.vtt")
+                subFile.writeText(vtt, Charsets.UTF_8)
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subFile))
+                        .setMimeType(MimeTypes.TEXT_VTT)
+                        .setLanguage("pt")
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build(),
+                )
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
+
+        val videoItem = MediaItem.Builder()
+            .setUri(cand.url)
+            .apply {
+                if (cand.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                if (subConfigs.isNotEmpty()) setSubtitleConfigurations(subConfigs)
+            }
+            .build()
+
+        if (!cand.audioUrl.isNullOrBlank()) {
+            val videoSource = mediaSourceFactory.createMediaSource(videoItem)
+            val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(cand.audioUrl))
+            exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource))
+        } else {
+            exoPlayer.setMediaSource(mediaSourceFactory.createMediaSource(videoItem))
+        }
+
+        if (session.initialPositionMs > 1_500L) {
+            exoPlayer.seekTo(session.initialPositionMs)
+        }
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // Auto failover to next stream if available
+                if (session.selectedStreamIdx + 1 < session.streams.size) {
+                    onSelectStream(session.selectedStreamIdx + 1)
+                } else {
+                    playerError = "Falha na reprodução (${error.errorCodeName})"
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+
+    // Ticker for progress bar, AniSkip check & periodic save
+    LaunchedEffect(exoPlayer) {
+        var tickCount = 0
+        while (isActive) {
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            tickCount++
+            if (tickCount % 10 == 0 && durationMs > 0L) {
+                onSaveProgress(positionMs, durationMs)
+            }
+            delay(500)
+        }
+    }
+
+    val posSec = positionMs / 1000.0
+    val activeSkip = remember(posSec, session.skipTimes) {
+        val skips = session.skipTimes ?: return@remember null
+        when {
+            skips.op != null && posSec in skips.op.startTimeSec..skips.op.endTimeSec ->
+                "PULAR ABERTURA →" to (skips.op.endTimeSec * 1000L).toLong()
+            skips.ed != null && posSec in skips.ed.startTimeSec..skips.ed.endTimeSec ->
+                "PULAR ENCERRAMENTO →" to (skips.ed.endTimeSec * 1000L).toLong()
+            else -> null
+        }
+    }
+
+    val nextEpisode = remember(session.animeEpisode?.id, session.animeEpisodesList) {
+        val curEp = session.animeEpisode ?: return@remember null
+        val idx = session.animeEpisodesList.indexOfFirst { it.id == curEp.id }
+        session.animeEpisodesList.getOrNull(idx + 1)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KairoColors.Bg),
+    ) {
+        // Video Surface (with double-tap +/-10s & single-tap HUD toggle)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { hudVisible = !hudVisible },
+                        onDoubleTap = { offset ->
+                            val isRight = offset.x > size.width / 2f
+                            val delta = if (isRight) 10_000L else -10_000L
+                            exoPlayer.seekTo((exoPlayer.currentPosition + delta).coerceAtLeast(0L))
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        player = exoPlayer
+                    }
+                },
+                modifier = if (isLandscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+            )
+
+            if (session.isLoading || isBuffering) {
+                CircularProgressIndicator(color = accent)
+            }
+        }
+
+        // Error or message overlay
+        val err = session.error ?: playerError
+        if (err != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                EmptyBox(err)
+                KairoActionChip("FECHAR", onClick = onClose)
+            }
+        }
+
+        // AniSkip floating chip
+        if (activeSkip != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 18.dp, bottom = 110.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent)
+                    .clickable { exoPlayer.seekTo(activeSkip.second) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = activeSkip.first,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = KairoColors.Text,
+                )
+            }
+        }
+
+        // Top & Bottom Controls HUD
+        if (hudVisible) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(KairoColors.Bg.copy(alpha = 0.85f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    KairoBadge(session.sourceBadge, hot = true)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = session.title,
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = KairoColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(KairoColors.Surface2)
+                            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                            .clickable { isLandscape = !isLandscape },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ScreenRotation,
+                            contentDescription = "Girar tela",
+                            tint = KairoColors.Text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    KairoActionChip("FECHAR", onClick = onClose)
+                }
+            }
+
+            // Center Play/Pause
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(62.dp)
+                    .clip(RoundedCornerShape(31.dp))
+                    .background(KairoColors.Bg.copy(alpha = 0.72f))
+                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(31.dp))
+                    .clickable {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = "Play/Pause",
+                    tint = KairoColors.Text,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+
+            // Bottom HUD
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(KairoColors.Bg.copy(alpha = 0.88f))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (durationMs > 0L) {
+                    Slider(
+                        value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                        onValueChange = { exoPlayer.seekTo(it.toLong()) },
+                        valueRange = 0f..durationMs.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = KairoColors.LineStrong,
+                        ),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${YouTubeParser.formatDuration(positionMs / 1000L).ifEmpty { "00:00" }} / ${YouTubeParser.formatDuration(durationMs / 1000L).ifEmpty { "--:--" }}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.sp,
+                        color = KairoColors.Muted,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Speed cycle
+                        KairoActionChip("${speeds[speedIdx]}x") {
+                            speedIdx = (speedIdx + 1) % speeds.size
+                            exoPlayer.playbackParameters = PlaybackParameters(speeds[speedIdx])
+                        }
+                        // Source/Quality cycle
+                        if (session.streams.size > 1 && activeCandidate != null) {
+                            KairoActionChip(activeCandidate.label) {
+                                val nextIdx = (session.selectedStreamIdx + 1) % session.streams.size
+                                onSelectStream(nextIdx)
+                            }
+                        }
+                        // Next Episode
+                        if (nextEpisode != null) {
+                            KairoActionChip("PRÓX EP", accentActive = true) {
+                                onPlayNextEpisode(nextEpisode)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
