@@ -776,7 +776,7 @@ private fun LyricsStage(
                 color = KairoColors.Muted,
             )
             Text(
-                text = if (lyrics.firstOrNull()?.timeMs ?: -1L >= 0L) "TOQUE PARA PULAR" else "LRCLIB",
+                text = if ((lyrics.firstOrNull()?.timeMs ?: -1L) >= 0L) "TOQUE PARA PULAR" else "LRCLIB",
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 10.sp,
                 color = KairoColors.Muted,
