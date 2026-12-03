@@ -18,6 +18,7 @@ import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.model.MusicPlaylist
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.PodcastShow
 import com.kairo.app.model.YouTubeProviderMode
 import com.kairo.app.model.YouTubeVideo
 import kotlinx.coroutines.CoroutineScope
@@ -263,6 +264,18 @@ class KairoStore(private val context: Context) {
     fun deletePlaylist(playlistId: String) {
         updateLibrary { cur ->
             cur.copy(playlists = cur.playlists.filterNot { it.id == playlistId })
+        }
+    }
+
+    fun toggleSubscribePodcast(show: PodcastShow) {
+        updateLibrary { cur ->
+            val exists = cur.subscribedPodcasts.any { it.browseId == show.browseId }
+            val next = if (exists) {
+                cur.subscribedPodcasts.filterNot { it.browseId == show.browseId }
+            } else {
+                listOf(show.copy(description = null)) + cur.subscribedPodcasts
+            }
+            cur.copy(subscribedPodcasts = next)
         }
     }
 

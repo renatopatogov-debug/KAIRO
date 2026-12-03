@@ -4,9 +4,14 @@ import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.PodcastEpisode
+import com.kairo.app.model.PodcastShow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -100,6 +105,8 @@ class MusicProvider(
         private const val YTM_API = "https://music.youtube.com/youtubei/v1"
         private const val YTM_CLIENT_VERSION = "1.20250310.01.00"
         private const val YTM_SONGS_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
+        const val YTM_PODCAST_SHOWS_PARAMS = "EgWKAQJQAWoKEAkQChAFEAMQBA=="
+        const val YTM_PODCAST_EPISODES_PARAMS = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
         private const val LRCLIB_API = "https://lrclib.net/api"
     }
 
@@ -521,5 +528,232 @@ class MusicProvider(
         val synced = LrcParser.parseSyncedLrc(obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull)
         if (synced.isNotEmpty()) return synced
         return LrcParser.parsePlainLyrics(obj["plainLyrics"]?.jsonPrimitive?.contentOrNull)
+    }
+
+    /* ==================== Podcasts (YouTube Music WEB_REMIX, estilo Opentune) ==================== */
+
+    private suspend fun postWebRemix(endpoint: String, extraFields: JsonObject): JsonObject? {
+        val visitor = youtube.getVisitorData()
+        val body = buildJsonObject {
+            put("context", webRemixContext(visitor))
+            extraFields.forEach { (k, v) -> put(k, v) }
+        }.toString()
+        val hdrs = LinkedHashMap<String, String>().apply {
+            put("User-Agent", KairoHttpClient.BROWSER_UA)
+            put("Origin", "https://music.youtube.com")
+            put("Referer", "https://music.youtube.com/")
+            put("X-YouTube-Client-Name", "67")
+            put("X-YouTube-Client-Version", YTM_CLIENT_VERSION)
+            if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+        }
+        val raw = runCatching {
+            http.postJsonDirect("$YTM_API/$endpoint?prettyPrint=false", body, headers = hdrs, timeoutMs = 8_000L)
+        }.getOrNull() ?: return null
+        return runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
+
+    suspend fun fetchPodcastHome(): Pair<List<PodcastEpisode>, List<PodcastShow>> = coroutineScope {
+        http.cached("ytm:podcasts:home", 20 * 60_000L) {
+            val nonMusicTask = async {
+                postWebRemix("browse", buildJsonObject { put("browseId", "FEmusic_non_music_audio") })
+            }
+            val exploreTask = async {
+                postWebRemix("browse", buildJsonObject { put("browseId", "FEmusic_explore") })
+            }
+            val nonMusic = nonMusicTask.await()
+            val explore = exploreTask.await()
+            val episodes = (
+                (nonMusic?.let { PodcastParser.episodesIn(it) }.orEmpty()) +
+                    (explore?.let { PodcastParser.episodesIn(it) }.orEmpty())
+                ).distinctBy { it.videoId }.take(30)
+            val shows = (
+                (nonMusic?.let { PodcastParser.showsIn(it) }.orEmpty()) +
+                    (explore?.let { PodcastParser.showsIn(it) }.orEmpty())
+                ).distinctBy { it.browseId }.take(20)
+            episodes to shows
+        } ?: (emptyList<PodcastEpisode>() to emptyList())
+    }
+
+    suspend fun searchPodcasts(query: String): Pair<List<PodcastShow>, List<PodcastEpisode>> = coroutineScope {
+        val q = query.trim()
+        if (q.isEmpty()) return@coroutineScope emptyList<PodcastShow>() to emptyList()
+        val showsTask = async {
+            val root = postWebRemix(
+                "search",
+                buildJsonObject {
+                    put("query", q)
+                    put("params", YTM_PODCAST_SHOWS_PARAMS)
+                },
+            )
+            root?.let { PodcastParser.parseShowSearch(it) }.orEmpty()
+        }
+        val epsTask = async {
+            val root = postWebRemix(
+                "search",
+                buildJsonObject {
+                    put("query", q)
+                    put("params", YTM_PODCAST_EPISODES_PARAMS)
+                },
+            )
+            root?.let { PodcastParser.parseEpisodeSearch(it) }.orEmpty()
+        }
+        showsTask.await() to epsTask.await()
+    }
+
+    suspend fun fetchPodcastShow(browseId: String, fallbackShow: PodcastShow? = null): Pair<PodcastShow, List<PodcastEpisode>> {
+        val cleanId = browseId.trim()
+        if (cleanId.isEmpty()) {
+            return (fallbackShow ?: PodcastShow("", "Podcast")) to emptyList()
+        }
+        return http.cached("ytm:podcast:show:$cleanId", 15 * 60_000L) {
+            val root = postWebRemix("browse", buildJsonObject { put("browseId", cleanId) })
+            if (root == null) {
+                (fallbackShow ?: PodcastShow(cleanId, "Podcast")) to emptyList()
+            } else {
+                PodcastParser.parseShow(cleanId, root, fallbackShow)
+            }
+        } ?: ((fallbackShow ?: PodcastShow(cleanId, "Podcast")) to emptyList())
+    }
+}
+
+/**
+ * Parser de Podcasts do YouTube Music (estrutura `musicMultiRowListItemRenderer`,
+ * `musicTwoRowItemRenderer` e `MPSP...`, inspirado no Opentune).
+ */
+object PodcastParser {
+    private const val SHOW_PREFIX = "MPSP"
+    private const val EPISODE_TYPE = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+
+    private fun JsonElement?.obj(key: String): JsonObject? = (this as? JsonObject)?.get(key) as? JsonObject
+    private fun JsonElement?.arr(key: String): JsonArray? = (this as? JsonObject)?.get(key) as? JsonArray
+    private fun JsonElement?.str(key: String): String? =
+        ((this as? JsonObject)?.get(key) as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonElement?.runsText(): String {
+        val runs = this.arr("runs") ?: return ""
+        return runs.mapNotNull { it.str("text") }.joinToString("").trim()
+    }
+
+    private fun JsonElement?.bestThumb(): String? {
+        val raw = this?.arr("thumbnails")?.lastOrNull()?.str("url") ?: return null
+        return raw.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w544-h544-l90-rj")
+    }
+
+    private fun collectNamed(root: JsonElement, key: String): List<JsonObject> {
+        val out = ArrayList<JsonObject>()
+        fun walk(el: JsonElement) {
+            when (el) {
+                is JsonObject -> {
+                    (el[key] as? JsonObject)?.let(out::add)
+                    el.values.forEach(::walk)
+                }
+                is JsonArray -> el.forEach(::walk)
+                else -> Unit
+            }
+        }
+        walk(root)
+        return out
+    }
+
+    fun showsIn(root: JsonElement): List<PodcastShow> =
+        collectNamed(root, "musicTwoRowItemRenderer").mapNotNull { r ->
+            val bid = r.obj("navigationEndpoint").obj("browseEndpoint").str("browseId")
+                ?.takeIf { it.startsWith(SHOW_PREFIX) } ?: return@mapNotNull null
+            val title = r.obj("title").runsText().ifBlank { return@mapNotNull null }
+            PodcastShow(
+                browseId = bid,
+                title = title,
+                author = r.obj("subtitle").runsText(),
+                thumbnailUrl = r.obj("thumbnailRenderer").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb(),
+            )
+        }.distinctBy { it.browseId }
+
+    fun episodesIn(root: JsonElement, fallbackShow: PodcastShow? = null): List<PodcastEpisode> =
+        collectNamed(root, "musicMultiRowListItemRenderer").mapNotNull { r ->
+            val watch = r.obj("onTap").obj("watchEndpoint")
+                ?: r.obj("overlay").obj("musicItemThumbnailOverlayRenderer")
+                    .obj("content").obj("musicPlayButtonRenderer")
+                    .obj("playNavigationEndpoint").obj("watchEndpoint")
+            val vid = watch.str("videoId") ?: return@mapNotNull null
+            val title = r.obj("title").runsText().ifBlank { return@mapNotNull null }
+            val showRun = r.obj("secondTitle").arr("runs")?.firstOrNull()
+            val progress = r.obj("playbackProgress").obj("musicPlaybackProgressRenderer")
+            val subtitleParts = r.obj("subtitle").arr("runs").orEmpty()
+                .mapNotNull { it.str("text")?.trim() }
+                .filter { it.isNotEmpty() && it != "•" }
+            PodcastEpisode(
+                videoId = vid,
+                title = title,
+                showTitle = showRun.str("text") ?: fallbackShow?.title.orEmpty(),
+                showBrowseId = showRun.obj("navigationEndpoint").obj("browseEndpoint").str("browseId")
+                    ?: fallbackShow?.browseId,
+                thumbnailUrl = r.obj("thumbnail").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb()
+                    ?: fallbackShow?.thumbnailUrl,
+                durationText = progress.obj("durationText").runsText().removePrefix("•").trim(),
+                published = subtitleParts.firstOrNull().orEmpty(),
+            )
+        }.distinctBy { it.videoId }
+
+    fun parseShowSearch(root: JsonObject): List<PodcastShow> =
+        collectNamed(root, "musicResponsiveListItemRenderer").mapNotNull { r ->
+            val bid = r.obj("navigationEndpoint").obj("browseEndpoint").str("browseId")
+                ?.takeIf { it.startsWith(SHOW_PREFIX) } ?: return@mapNotNull null
+            val cols = r.arr("flexColumns").orEmpty().map {
+                it.obj("musicResponsiveListItemFlexColumnRenderer").obj("text").runsText()
+            }
+            val title = cols.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            PodcastShow(
+                browseId = bid,
+                title = title,
+                author = cols.getOrNull(1).orEmpty(),
+                thumbnailUrl = r.obj("thumbnail").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb(),
+            )
+        }.distinctBy { it.browseId }
+
+    fun parseEpisodeSearch(root: JsonObject): List<PodcastEpisode> =
+        collectNamed(root, "musicResponsiveListItemRenderer").mapNotNull { r ->
+            val watch = r.obj("overlay").obj("musicItemThumbnailOverlayRenderer")
+                .obj("content").obj("musicPlayButtonRenderer")
+                .obj("playNavigationEndpoint").obj("watchEndpoint")
+            val videoType = watch.obj("watchEndpointMusicSupportedConfigs")
+                .obj("watchEndpointMusicConfig").str("musicVideoType")
+            val vid = watch.str("videoId") ?: return@mapNotNull null
+            if (videoType != null && videoType != EPISODE_TYPE) return@mapNotNull null
+            val cols = r.arr("flexColumns").orEmpty().map {
+                it.obj("musicResponsiveListItemFlexColumnRenderer").obj("text").arr("runs").orEmpty()
+            }
+            val title = cols.getOrNull(0).orEmpty().mapNotNull { it.str("text") }.joinToString("").trim()
+            if (title.isBlank()) return@mapNotNull null
+            val secondRuns = cols.getOrNull(1).orEmpty()
+            val showRun = secondRuns.firstOrNull {
+                it.obj("navigationEndpoint").obj("browseEndpoint").str("browseId")?.startsWith(SHOW_PREFIX) == true
+            }
+            val metaText = secondRuns.mapNotNull { it.str("text")?.trim() }.filter { it.isNotEmpty() && it != "•" }
+            PodcastEpisode(
+                videoId = vid,
+                title = title,
+                showTitle = showRun.str("text") ?: metaText.getOrNull(1).orEmpty(),
+                showBrowseId = showRun.obj("navigationEndpoint").obj("browseEndpoint").str("browseId"),
+                thumbnailUrl = r.obj("thumbnail").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb(),
+                published = metaText.firstOrNull().orEmpty(),
+            )
+        }.distinctBy { it.videoId }
+
+    fun parseShow(
+        browseId: String,
+        root: JsonObject,
+        fallbackShow: PodcastShow? = null,
+    ): Pair<PodcastShow, List<PodcastEpisode>> {
+        val header = collectNamed(root, "musicResponsiveHeaderRenderer").firstOrNull()
+        val show = PodcastShow(
+            browseId = browseId,
+            title = header?.obj("title").runsText().ifBlank { fallbackShow?.title ?: "Podcast" },
+            author = header?.obj("straplineTextOne").runsText().ifBlank { fallbackShow?.author.orEmpty() },
+            thumbnailUrl = header?.obj("thumbnail").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb()
+                ?: fallbackShow?.thumbnailUrl,
+            description = header?.obj("description").obj("musicDescriptionShelfRenderer")
+                .obj("description").runsText().takeIf { it.isNotBlank() } ?: fallbackShow?.description,
+        )
+        return show to episodesIn(root, show)
     }
 }

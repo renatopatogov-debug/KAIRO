@@ -80,6 +80,10 @@ class MediaManager(
                         syncMetrics()
                     }
 
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        syncMetrics()
+                    }
+
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_ENDED) {
                             handleTrackEnded()
@@ -146,21 +150,22 @@ class MediaManager(
     private fun syncMetrics() {
         val ctrl = controller ?: return
         val buffering = ctrl.playbackState == Player.STATE_BUFFERING
+        val effectivePlaying = ctrl.isPlaying || (ctrl.playWhenReady && buffering)
         _state.value = coordinator.syncPlaybackMetrics(
-            isPlaying = ctrl.isPlaying,
-            isBuffering = buffering,
+            isPlaying = effectivePlaying,
+            isBuffering = buffering && ctrl.playWhenReady,
             positionMs = ctrl.currentPosition,
             durationMs = ctrl.duration.takeIf { it > 0 } ?: 0L,
         )
     }
 
-    fun playTracks(tracks: List<MusicTrack>, startIndex: Int) {
+    fun playTracks(tracks: List<MusicTrack>, startIndex: Int, initialPositionMs: Long = 0L) {
         if (tracks.isEmpty()) return
         retriedTrackId = null
         _state.value = coordinator.setQueueAndPlay(tracks, startIndex)
         val track = coordinator.state.currentTrack ?: return
         store.saveOrLikeTrack(track, toggleLike = false)
-        loadAndStartTrack(track)
+        loadAndStartTrack(track, initialPositionMs)
         loadLyricsFor(track)
     }
 
@@ -174,14 +179,14 @@ class MediaManager(
         loadLyricsFor(track)
     }
 
-    fun playSingleTrack(track: MusicTrack) {
+    fun playSingleTrack(track: MusicTrack, initialPositionMs: Long = 0L) {
         val existingQueue = _state.value.queue
         val idx = existingQueue.indexOfFirst { it.id == track.id }
         if (idx >= 0) {
-            playTracks(existingQueue, idx)
+            playTracks(existingQueue, idx, initialPositionMs)
         } else {
             val newQueue = listOf(track) + existingQueue
-            playTracks(newQueue, 0)
+            playTracks(newQueue, 0, initialPositionMs)
         }
     }
 
@@ -196,12 +201,17 @@ class MediaManager(
             if (cur.lyrics.isEmpty() && !cur.lyricsLoading) loadLyricsFor(track)
             return
         }
-        if (ctrl.isPlaying) {
-            ctrl.pause()
-        } else {
+        val wantPlay = !ctrl.playWhenReady
+        if (wantPlay) {
+            if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
+                if (ctrl.playbackState == Player.STATE_ENDED) ctrl.seekTo(0L)
+                ctrl.prepare()
+            }
             ctrl.play()
+        } else {
+            ctrl.pause()
         }
-        _state.value = coordinator.togglePlayPause()
+        _state.value = coordinator.setPlayingState(wantPlay)
     }
 
     fun nextTrack() {
@@ -279,7 +289,7 @@ class MediaManager(
         }
     }
 
-    private fun loadAndStartTrack(track: MusicTrack) {
+    private fun loadAndStartTrack(track: MusicTrack, initialPositionMs: Long = 0L) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
             val offlineEntry = store.library.value.downloadedAudio.firstOrNull { it.trackId == track.id }
@@ -341,6 +351,9 @@ class MediaManager(
                 .build()
 
             ctrl.setMediaItem(item)
+            if (initialPositionMs > 1_000L) {
+                ctrl.seekTo(initialPositionMs)
+            }
             ctrl.prepare()
             ctrl.play()
         }

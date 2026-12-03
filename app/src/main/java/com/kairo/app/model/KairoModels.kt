@@ -232,6 +232,36 @@ data class MusicPlaylist(
 )
 
 @Serializable
+data class PodcastShow(
+    val browseId: String,
+    val title: String,
+    val author: String = "",
+    val thumbnailUrl: String? = null,
+    val description: String? = null,
+)
+
+@Serializable
+data class PodcastEpisode(
+    val videoId: String,
+    val title: String,
+    val showTitle: String = "",
+    val showBrowseId: String? = null,
+    val thumbnailUrl: String? = null,
+    val durationText: String = "",
+    val published: String = "",
+) {
+    fun toMusicTrack(): MusicTrack = MusicTrack(
+        id = videoId,
+        title = title,
+        artist = showTitle.ifBlank { "Podcast" },
+        album = published.takeIf { it.isNotBlank() },
+        durationText = durationText.ifBlank { "00:00" },
+        artworkUrl = thumbnailUrl,
+        source = "podcast",
+    )
+}
+
+@Serializable
 data class DownloadedMangaChapter(
     val chapterId: String,
     val mangaId: String,
@@ -278,6 +308,7 @@ data class KairoLibrarySnapshot(
     val youtubeHistory: List<YouTubeVideo> = emptyList(),
     val savedTracks: List<MusicTrack> = emptyList(),
     val playlists: List<MusicPlaylist> = emptyList(),
+    val subscribedPodcasts: List<PodcastShow> = emptyList(),
     val downloadedChapters: List<DownloadedMangaChapter> = emptyList(),
     val downloadedAudio: List<DownloadedAudioTrack> = emptyList(),
     val lastAudioTrackId: String? = null,

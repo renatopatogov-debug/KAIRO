@@ -1,6 +1,9 @@
 package com.kairo.app
 
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -19,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,11 +48,35 @@ import com.kairo.app.ui.views.HomeTabView
 import com.kairo.app.ui.views.MusicHubTabView
 import com.kairo.app.ui.views.MusicPlaylistDetailOverlay
 import com.kairo.app.ui.views.OtakuHubTabView
+import com.kairo.app.ui.views.PodcastShowDetailOverlay
 import com.kairo.app.ui.views.YouTubeTabView
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: KairoViewModel by viewModels()
+    private val inPipMode = mutableStateOf(false)
+
+    fun enterVideoPip() {
+        if (viewModel.videoSession.value == null) return
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (viewModel.videoSession.value != null) {
+            enterVideoPip()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode.value = isInPictureInPictureMode
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -56,14 +84,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by viewModel.store.settings.collectAsState()
             KairoTheme(accent = settings.accent) {
-                KairoRootScreen(viewModel = viewModel)
+                KairoRootScreen(
+                    viewModel = viewModel,
+                    isInPipMode = inPipMode.value,
+                    onEnterPip = { enterVideoPip() },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun KairoRootScreen(viewModel: KairoViewModel) {
+private fun KairoRootScreen(
+    viewModel: KairoViewModel,
+    isInPipMode: Boolean = false,
+    onEnterPip: () -> Unit = {},
+) {
     val activeTab by viewModel.activeTab.collectAsState()
     val library by viewModel.store.library.collectAsState()
     val settings by viewModel.store.settings.collectAsState()
@@ -111,6 +147,13 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
     val musicAccountLikedTracks by viewModel.musicAccountLikedTracks.collectAsState()
     val musicLoading by viewModel.musicLoading.collectAsState()
     val musicImportingPlaylist by viewModel.musicImportingPlaylist.collectAsState()
+    val podcastEpisodes by viewModel.podcastEpisodes.collectAsState()
+    val podcastShows by viewModel.podcastShows.collectAsState()
+    val podcastSearchShows by viewModel.podcastSearchShows.collectAsState()
+    val podcastSearchEpisodes by viewModel.podcastSearchEpisodes.collectAsState()
+    val podcastLoading by viewModel.podcastLoading.collectAsState()
+    val selectedPodcastShow by viewModel.selectedPodcastShow.collectAsState()
+    val podcastDetailLoading by viewModel.podcastDetailLoading.collectAsState()
 
     // Scroll preservation per tab
     val homeListState = rememberLazyListState()
@@ -130,6 +173,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
         googleLoginOpen ||
         musicPlayerOpen ||
         activeMusicCollection != null ||
+        selectedPodcastShow != null ||
         settingsOpen ||
         selectedAnime != null ||
         selectedManga != null
@@ -141,6 +185,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
             googleLoginOpen -> viewModel.closeGoogleLogin()
             musicPlayerOpen -> viewModel.closeMusicPlayer()
             activeMusicCollection != null -> viewModel.closeMusicCollection()
+            selectedPodcastShow != null -> viewModel.closePodcastShow()
             settingsOpen -> viewModel.closeSettings()
             selectedAnime != null -> viewModel.closeAnimeDetail()
             selectedManga != null -> viewModel.closeMangaDetail()
@@ -263,7 +308,16 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                         downloadingIds = audioDownloadingIds,
                         isLoading = musicLoading,
                         isImportingPlaylist = musicImportingPlaylist,
+                        podcastEpisodes = podcastEpisodes,
+                        podcastShows = podcastShows,
+                        podcastSearchShows = podcastSearchShows,
+                        podcastSearchEpisodes = podcastSearchEpisodes,
+                        podcastLoading = podcastLoading,
                         onSearch = { viewModel.searchMusic(it) },
+                        onLoadPodcasts = { viewModel.loadPodcastHome() },
+                        onSearchPodcasts = { viewModel.searchPodcasts(it) },
+                        onOpenPodcastShow = { viewModel.openPodcastShow(it) },
+                        onPlayPodcastEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
                         onPlayTracks = { list, idx, shuf -> viewModel.playMusicTracks(list, idx, shuf) },
                         onOpenCollection = { viewModel.openMusicCollection(it) },
                         onQuickPlayCollection = { viewModel.quickPlayMusicCollection(it) },
@@ -354,6 +408,28 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                 onOpenAnime = { viewModel.openAnimeDetail(it) },
                 onOpenManga = { viewModel.openMangaDetail(it) },
                 onClose = { viewModel.closeOmniSearch() },
+            )
+        }
+
+        // Podcast Show Detail Overlay
+        selectedPodcastShow?.let { (show, episodes) ->
+            val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
+            val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
+            PodcastShowDetailOverlay(
+                show = show,
+                episodes = episodes,
+                isLoading = podcastDetailLoading,
+                isSubscribed = library.subscribedPodcasts.any { it.browseId == show.browseId },
+                audioState = audioState,
+                likedIds = likedIds,
+                downloadedIds = downloadedAudioIds,
+                downloadingIds = audioDownloadingIds,
+                onToggleSubscribe = { viewModel.toggleSubscribePodcast(show) },
+                onPlayEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
+                onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
+                onDownloadTrack = { viewModel.offlineManager.downloadAudioTrack(it) },
+                onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+                onClose = { viewModel.closePodcastShow() },
             )
         }
 
@@ -481,6 +557,9 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
             VideoPlayerOverlay(
                 session = session,
                 httpClient = viewModel.httpClient,
+                isInPipMode = isInPipMode,
+                onEnterPip = onEnterPip,
+                onMoveToBackground = { posMs, durMs -> viewModel.moveYouTubeVideoToBackgroundAudio(posMs, durMs) },
                 onSelectStream = { viewModel.selectVideoStream(it) },
                 onRequestFailover = { viewModel.requestAnimeFailoverStreams() },
                 onSaveProgress = { pos, dur -> viewModel.saveVideoProgress(pos, dur) },

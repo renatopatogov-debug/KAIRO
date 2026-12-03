@@ -2,6 +2,7 @@ package com.kairo.app
 
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.KairoDnsPolicy
+import com.kairo.app.core.KairoJson
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.SapisidAuth
@@ -13,10 +14,12 @@ import com.kairo.app.providers.AnimeEpisodeNumbering
 import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.LrcParser
 import com.kairo.app.providers.MusicPlaylistParser
+import com.kairo.app.providers.PodcastParser
 import com.kairo.app.providers.SfhdParser
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeProvider
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -304,5 +307,64 @@ class KairoCoreAndParsersTest {
             ),
         )
         assertEquals(listOf("s1l", "s1d", "s5", "ova"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `MediaSessionCoordinator setPlayingState keeps explicit play state synced`() {
+        val coord = MediaSessionCoordinator()
+        coord.setQueueAndPlay(listOf(MusicTrack("vid12345678", "Ep 1", "Podcast")), 0)
+        assertTrue(coord.state.isPlaying)
+
+        // Calling setPlayingState(true) twice keeps it true instead of flipping back to false
+        coord.setPlayingState(true)
+        assertTrue(coord.state.isPlaying)
+
+        coord.setPlayingState(false)
+        assertFalse(coord.state.isPlaying)
+        coord.setPlayingState(false)
+        assertFalse(coord.state.isPlaying)
+    }
+
+    @Test
+    fun `PodcastParser parses shows and episodes from YT Music JSON`() {
+        val raw = """
+            {
+              "contents": {
+                "twoRow": {
+                  "musicTwoRowItemRenderer": {
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "MPSPPL12345"}},
+                    "title": {"runs": [{"text": "PodDev BR"}]},
+                    "subtitle": {"runs": [{"text": "Tech Talks"}]},
+                    "thumbnailRenderer": {
+                      "musicThumbnailRenderer": {
+                        "thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/abc=w120-h120-rj"}]}
+                      }
+                    }
+                  }
+                },
+                "epRow": {
+                  "musicMultiRowListItemRenderer": {
+                    "onTap": {"watchEndpoint": {"videoId": "epVid123456"}},
+                    "title": {"runs": [{"text": "Kotlin no Android"}]},
+                    "secondTitle": {"runs": [{"text": "PodDev BR", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPSPPL12345"}}}]},
+                    "subtitle": {"runs": [{"text": "há 2 dias"}]},
+                    "playbackProgress": {"musicPlaybackProgressRenderer": {"durationText": {"runs": [{"text": "• 42 min"}]}}}
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val obj = KairoJson.parseToJsonElement(raw).jsonObject
+        val shows = PodcastParser.showsIn(obj)
+        assertEquals(1, shows.size)
+        assertEquals("MPSPPL12345", shows[0].browseId)
+        assertEquals("PodDev BR", shows[0].title)
+        assertEquals("https://lh3.googleusercontent.com/abc=w544-h544-l90-rj", shows[0].thumbnailUrl)
+
+        val eps = PodcastParser.episodesIn(obj)
+        assertEquals(1, eps.size)
+        assertEquals("epVid123456", eps[0].videoId)
+        assertEquals("42 min", eps[0].durationText)
+        assertEquals("podcast", eps[0].toMusicTrack().source)
     }
 }

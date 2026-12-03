@@ -33,6 +33,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material3.CircularProgressIndicator
@@ -505,6 +506,9 @@ fun ImmersiveMangaReaderOverlay(
 fun VideoPlayerOverlay(
     session: VideoPlayerSession,
     httpClient: KairoHttpClient,
+    isInPipMode: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
+    onMoveToBackground: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onSelectStream: (Int) -> Unit,
     onRequestFailover: () -> Unit = {},
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
@@ -767,8 +771,8 @@ fun VideoPlayerOverlay(
             }
         }
 
-        // Top & Bottom Controls HUD
-        if (hudVisible) {
+        // Top & Bottom Controls HUD (hidden cleanly when Android PiP floating window is active)
+        if (hudVisible && !isInPipMode) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -793,6 +797,32 @@ fun VideoPlayerOverlay(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (session.mediaType == ContinueMediaType.YOUTUBE && onMoveToBackground != null) {
+                        KairoActionChip("2º PLANO") {
+                            onMoveToBackground(
+                                exoPlayer.currentPosition.coerceAtLeast(0L),
+                                exoPlayer.duration.coerceAtLeast(0L),
+                            )
+                        }
+                    }
+                    if (onEnterPip != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .clickable { onEnterPip() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PictureInPictureAlt,
+                                contentDescription = "Picture-in-Picture",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(38.dp)

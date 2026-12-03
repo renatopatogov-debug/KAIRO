@@ -20,6 +20,8 @@ import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.PodcastEpisode
+import com.kairo.app.model.PodcastShow
 import com.kairo.app.model.SkipTimes
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.model.YouTubeVideo
@@ -184,6 +186,22 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val musicLoading: StateFlow<Boolean> = _musicLoading.asStateFlow()
     private val _musicImportingPlaylist = MutableStateFlow(false)
     val musicImportingPlaylist: StateFlow<Boolean> = _musicImportingPlaylist.asStateFlow()
+
+    // Podcasts (YouTube Music WEB_REMIX)
+    private val _podcastEpisodes = MutableStateFlow<List<PodcastEpisode>>(emptyList())
+    val podcastEpisodes: StateFlow<List<PodcastEpisode>> = _podcastEpisodes.asStateFlow()
+    private val _podcastShows = MutableStateFlow<List<PodcastShow>>(emptyList())
+    val podcastShows: StateFlow<List<PodcastShow>> = _podcastShows.asStateFlow()
+    private val _podcastSearchShows = MutableStateFlow<List<PodcastShow>>(emptyList())
+    val podcastSearchShows: StateFlow<List<PodcastShow>> = _podcastSearchShows.asStateFlow()
+    private val _podcastSearchEpisodes = MutableStateFlow<List<PodcastEpisode>>(emptyList())
+    val podcastSearchEpisodes: StateFlow<List<PodcastEpisode>> = _podcastSearchEpisodes.asStateFlow()
+    private val _podcastLoading = MutableStateFlow(false)
+    val podcastLoading: StateFlow<Boolean> = _podcastLoading.asStateFlow()
+    private val _selectedPodcastShow = MutableStateFlow<Pair<PodcastShow, List<PodcastEpisode>>?>(null)
+    val selectedPodcastShow: StateFlow<Pair<PodcastShow, List<PodcastEpisode>>?> = _selectedPodcastShow.asStateFlow()
+    private val _podcastDetailLoading = MutableStateFlow(false)
+    val podcastDetailLoading: StateFlow<Boolean> = _podcastDetailLoading.asStateFlow()
 
     // Offline nav counts
     private val _offlineCounts = MutableStateFlow<Map<KairoTab, Int>>(emptyMap())
@@ -687,6 +705,25 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         mediaManager.releaseVideoFocus()
     }
 
+    fun moveYouTubeVideoToBackgroundAudio(positionMs: Long, durationMs: Long = 0L) {
+        val cur = _videoSession.value ?: return
+        val yt = cur.ytVideo ?: return
+        saveVideoProgress(positionMs, durationMs)
+        _videoSession.value = null
+        mediaManager.playSingleTrack(
+            track = com.kairo.app.model.MusicTrack(
+                id = yt.videoId,
+                title = yt.title,
+                artist = yt.channel,
+                durationText = yt.durationText,
+                durationSec = yt.durationSec,
+                artworkUrl = yt.thumbnailUrl,
+                source = "youtube",
+            ),
+            initialPositionMs = positionMs,
+        )
+    }
+
     /* ==================== Mangas ==================== */
 
     fun loadMangaCatalog(filter: MangaFilter = _mangaFilter.value) {
@@ -932,6 +969,61 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 offlineManager.downloadAudioTrack(tr)
             }
         }
+    }
+
+    fun loadPodcastHome(force: Boolean = false) {
+        if (offlineManager.offlineMode.value) return
+        if (!force && (_podcastEpisodes.value.isNotEmpty() || _podcastShows.value.isNotEmpty())) return
+        viewModelScope.launch {
+            _podcastLoading.value = true
+            val (eps, shows) = runCatching { app.musicProvider.fetchPodcastHome() }
+                .getOrDefault(emptyList<PodcastEpisode>() to emptyList())
+            _podcastEpisodes.value = eps
+            _podcastShows.value = shows
+            _podcastLoading.value = false
+        }
+    }
+
+    fun searchPodcasts(query: String) {
+        if (query.isBlank()) {
+            _podcastSearchShows.value = emptyList()
+            _podcastSearchEpisodes.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _podcastLoading.value = true
+            val (shows, eps) = runCatching { app.musicProvider.searchPodcasts(query) }
+                .getOrDefault(emptyList<PodcastShow>() to emptyList())
+            _podcastSearchShows.value = shows
+            _podcastSearchEpisodes.value = eps
+            _podcastLoading.value = false
+        }
+    }
+
+    fun openPodcastShow(show: PodcastShow) {
+        _selectedPodcastShow.value = show to emptyList()
+        _podcastDetailLoading.value = true
+        viewModelScope.launch {
+            val res = runCatching { app.musicProvider.fetchPodcastShow(show.browseId, show) }
+                .getOrDefault(show to emptyList())
+            if (_selectedPodcastShow.value?.first?.browseId == show.browseId) {
+                _selectedPodcastShow.value = res
+            }
+            _podcastDetailLoading.value = false
+        }
+    }
+
+    fun closePodcastShow() {
+        _selectedPodcastShow.value = null
+    }
+
+    fun toggleSubscribePodcast(show: PodcastShow) {
+        store.toggleSubscribePodcast(show)
+    }
+
+    fun playPodcastEpisodes(episodes: List<PodcastEpisode>, startIndex: Int) {
+        if (episodes.isEmpty()) return
+        mediaManager.playTracks(episodes.map { it.toMusicTrack() }, startIndex)
     }
 
     fun openFavoriteItem(fav: FavoriteItem) {

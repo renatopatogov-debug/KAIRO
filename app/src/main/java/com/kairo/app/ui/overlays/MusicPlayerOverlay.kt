@@ -3,6 +3,8 @@ package com.kairo.app.ui.overlays
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -418,8 +420,16 @@ fun FullMusicPlayerOverlay(
                 }
 
                 // Industrial Squircle Play/Pause (72x72dp, 22dp radius)
-                val playBg = if (audio.isPlaying) KairoColors.Text else accent
-                val playFg = if (audio.isPlaying) KairoColors.Bg else Color.White
+                val playBg by animateColorAsState(
+                    targetValue = if (audio.isPlaying) KairoColors.Text else accent,
+                    animationSpec = tween(220),
+                    label = "play_bg",
+                )
+                val playFg by animateColorAsState(
+                    targetValue = if (audio.isPlaying) KairoColors.Bg else Color.White,
+                    animationSpec = tween(220),
+                    label = "play_fg",
+                )
                 Box(
                     modifier = Modifier
                         .size(72.dp)
@@ -430,14 +440,19 @@ fun FullMusicPlayerOverlay(
                 ) {
                     if (audio.isBuffering) {
                         CircularProgressIndicator(
-                            color = playFg,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(26.dp),
+                            color = playFg.copy(alpha = 0.45f),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(54.dp),
                         )
-                    } else {
+                    }
+                    Crossfade(
+                        targetState = audio.isPlaying,
+                        animationSpec = tween(180),
+                        label = "play_pause_icon",
+                    ) { playing ->
                         Icon(
-                            imageVector = if (audio.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (audio.isPlaying) "Pausar" else "Reproduzir",
+                            imageVector = if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (playing) "Pausar" else "Reproduzir",
                             tint = playFg,
                             modifier = Modifier.size(32.dp),
                         )

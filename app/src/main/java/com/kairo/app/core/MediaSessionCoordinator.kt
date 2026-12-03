@@ -86,6 +86,15 @@ class MediaSessionCoordinator {
         return state
     }
 
+    fun setPlayingState(playing: Boolean): AudioSessionState {
+        if (!state.hasTrack) return state
+        state = state.copy(
+            isPlaying = playing,
+            pausedByVideo = if (playing) false else state.pausedByVideo,
+        )
+        return state
+    }
+
     fun toggleShuffle(): AudioSessionState {
         state = state.copy(shuffleEnabled = !state.shuffleEnabled)
         return state

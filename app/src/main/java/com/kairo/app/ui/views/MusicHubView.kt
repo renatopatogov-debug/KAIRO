@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,8 @@ import coil3.compose.AsyncImage
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.PodcastEpisode
+import com.kairo.app.model.PodcastShow
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoMiniPlayer
@@ -99,7 +102,16 @@ fun MusicHubTabView(
     downloadingIds: Set<String>,
     isLoading: Boolean,
     isImportingPlaylist: Boolean,
+    podcastEpisodes: List<PodcastEpisode> = emptyList(),
+    podcastShows: List<PodcastShow> = emptyList(),
+    podcastSearchShows: List<PodcastShow> = emptyList(),
+    podcastSearchEpisodes: List<PodcastEpisode> = emptyList(),
+    podcastLoading: Boolean = false,
     onSearch: (String) -> Unit,
+    onLoadPodcasts: () -> Unit = {},
+    onSearchPodcasts: (String) -> Unit = {},
+    onOpenPodcastShow: (PodcastShow) -> Unit = {},
+    onPlayPodcastEpisodes: (List<PodcastEpisode>, Int) -> Unit = { _, _ -> },
     onPlayTracks: (List<MusicTrack>, Int, Boolean) -> Unit,
     onOpenCollection: (MusicCollectionCard) -> Unit,
     onQuickPlayCollection: (MusicCollectionCard) -> Unit,
@@ -112,9 +124,11 @@ fun MusicHubTabView(
     onConnectGoogle: () -> Unit,
     bottomPaddingDp: Int,
 ) {
-    // 0: Hub, 1: Playlists, 2: Offline, 3: Buscar
+    // 0: Hub, 1: Playlists, 2: Podcasts, 3: Offline (busca fica fixa no topo!)
     var subTab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
+    var submittedMusicQuery by rememberSaveable { mutableStateOf("") }
+    var submittedPodcastQuery by rememberSaveable { mutableStateOf("") }
     var createModalOpen by remember { mutableStateOf(false) }
     var playlistPickerTrack by remember { mutableStateOf<MusicTrack?>(null) }
     val focus = LocalFocusManager.current
@@ -218,7 +232,14 @@ fun MusicHubTabView(
         list
     }
 
-    val effectiveTab = if (offlineMode) 2 else subTab
+    val effectiveTab = if (offlineMode) 3 else subTab
+    val showingMusicSearch = !offlineMode && effectiveTab != 2 && submittedMusicQuery.isNotBlank()
+
+    LaunchedEffect(effectiveTab, offlineMode) {
+        if (!offlineMode && effectiveTab == 2) {
+            onLoadPodcasts()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -227,7 +248,7 @@ fun MusicHubTabView(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = bottomPaddingDp.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Header + Pill Sub-tabs (adapted from kairo796233710872.html)
+            // Header + Busca Fixa + Pill Sub-tabs (sem "Buscar" embaixo!)
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -267,15 +288,46 @@ fun MusicHubTabView(
                     }
 
                     if (!offlineMode) {
+                        KairoSearchBar(
+                            value = query,
+                            onValueChange = {
+                                query = it
+                                if (it.isBlank()) {
+                                    submittedMusicQuery = ""
+                                    submittedPodcastQuery = ""
+                                    onSearch("")
+                                    onSearchPodcasts("")
+                                }
+                            },
+                            placeholder = if (effectiveTab == 2) {
+                                "Buscar podcasts ou episódios..."
+                            } else {
+                                "Buscar músicas, artistas, álbuns..."
+                            },
+                            onSubmit = {
+                                focus.clearFocus()
+                                val clean = query.trim()
+                                if (effectiveTab == 2) {
+                                    submittedPodcastQuery = clean
+                                    onSearchPodcasts(clean)
+                                } else {
+                                    submittedMusicQuery = clean
+                                    onSearch(clean)
+                                }
+                            },
+                        )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            listOf("Hub", "Playlists", "Offline", "Buscar").forEachIndexed { idx, label ->
+                            listOf("Hub", "Playlists", "Podcasts", "Offline").forEachIndexed { idx, label ->
                                 MusicPillTab(
                                     label = label,
-                                    selected = subTab == idx,
-                                    onClick = { subTab = idx },
+                                    selected = subTab == idx && !showingMusicSearch,
+                                    onClick = {
+                                        subTab = idx
+                                        if (idx != 2) submittedMusicQuery = ""
+                                    },
                                 )
                             }
                         }
@@ -283,7 +335,50 @@ fun MusicHubTabView(
                 }
             }
 
-            when (effectiveTab) {
+            if (showingMusicSearch) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoSectionHeader("Resultados", "\"$submittedMusicQuery\"")
+                        }
+                        KairoActionChip("× LIMPAR") {
+                            query = ""
+                            submittedMusicQuery = ""
+                            onSearch("")
+                        }
+                    }
+                }
+                if (isLoading) {
+                    item { LoadingRow("Buscando músicas...") }
+                } else if (searchResults.isEmpty()) {
+                    item { EmptyBox("Nenhum resultado para \"$submittedMusicQuery\".") }
+                } else {
+                    itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
+                        val isOff = downloadedIds.contains(track.id)
+                        val isLiked = library.savedTracks.any { it.id == track.id && it.isLiked }
+                        MusicRichTrackRow(
+                            index = idx + 1,
+                            track = track,
+                            isCurrent = audioState.currentTrack?.id == track.id,
+                            isOffline = isOff,
+                            isDownloading = downloadingIds.contains(track.id),
+                            isLiked = isLiked,
+                            onPlay = { onPlayTracks(searchResults, idx, false) },
+                            onToggleLike = { onToggleLike(track) },
+                            onDownloadOrDelete = {
+                                if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
+                            },
+                            onAddToPlaylist = if (library.playlists.isNotEmpty()) {
+                                { playlistPickerTrack = track }
+                            } else null,
+                        )
+                    }
+                }
+            } else when (effectiveTab) {
                 0 -> {
                     // 1. DECK FIXADO (Acesso Rápido 2x2)
                     item {
@@ -420,7 +515,123 @@ fun MusicHubTabView(
                 }
 
                 2 -> {
-                    // Offline Tracks
+                    // Podcasts (YouTube Music WEB_REMIX, estilo Opentune)
+                    val topics = listOf("Tecnologia", "Comédia", "Notícias", "Jogos", "Ciência", "História", "Negócios")
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            topics.forEach { topic ->
+                                KairoFilterChip(
+                                    label = topic,
+                                    selected = submittedPodcastQuery.equals(topic, ignoreCase = true),
+                                    onClick = {
+                                        query = topic
+                                        submittedPodcastQuery = topic
+                                        onSearchPodcasts(topic)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (submittedPodcastQuery.isNotBlank()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    KairoSectionHeader("Podcasts", "\"$submittedPodcastQuery\"")
+                                }
+                                KairoActionChip("× LIMPAR") {
+                                    query = ""
+                                    submittedPodcastQuery = ""
+                                    onSearchPodcasts("")
+                                }
+                            }
+                        }
+                    }
+
+                    if (podcastLoading) {
+                        item { LoadingRow("Carregando podcasts...") }
+                    }
+
+                    val activeShows = if (submittedPodcastQuery.isNotBlank()) podcastSearchShows else podcastShows
+                    val activeEpisodes = if (submittedPodcastQuery.isNotBlank()) podcastSearchEpisodes else podcastEpisodes
+
+                    if (submittedPodcastQuery.isBlank() && library.subscribedPodcasts.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KairoSectionHeader("Seguindo", "${library.subscribedPodcasts.size} programas")
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                    items(library.subscribedPodcasts, key = { it.browseId }) { show ->
+                                        PodcastShowSquareCard(show = show, onClick = { onOpenPodcastShow(show) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeShows.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KairoSectionHeader(
+                                    title = if (submittedPodcastQuery.isNotBlank()) "Programas encontrados" else "Programas em Alta",
+                                    meta = "${activeShows.size}",
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                    items(activeShows, key = { it.browseId }) { show ->
+                                        PodcastShowSquareCard(show = show, onClick = { onOpenPodcastShow(show) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeEpisodes.isNotEmpty()) {
+                        item {
+                            KairoSectionHeader(
+                                title = if (submittedPodcastQuery.isNotBlank()) "Episódios encontrados" else "Episódios Populares",
+                                meta = "${activeEpisodes.size}",
+                            )
+                        }
+                        itemsIndexed(activeEpisodes, key = { _, ep -> ep.videoId }) { idx, ep ->
+                            val track = ep.toMusicTrack()
+                            val isOff = downloadedIds.contains(ep.videoId)
+                            val isLiked = library.savedTracks.any { it.id == ep.videoId && it.isLiked }
+                            MusicRichTrackRow(
+                                index = idx + 1,
+                                track = track,
+                                isCurrent = audioState.currentTrack?.id == ep.videoId,
+                                isOffline = isOff,
+                                isDownloading = downloadingIds.contains(ep.videoId),
+                                isLiked = isLiked,
+                                onPlay = { onPlayPodcastEpisodes(activeEpisodes, idx) },
+                                onToggleLike = { onToggleLike(track) },
+                                onDownloadOrDelete = {
+                                    if (isOff) onDeleteOfflineTrack(ep.videoId) else onDownloadTrack(track)
+                                },
+                                onAddToPlaylist = null,
+                            )
+                        }
+                    } else if (!podcastLoading) {
+                        item {
+                            EmptyBox(
+                                if (submittedPodcastQuery.isNotBlank()) {
+                                    "Nenhum podcast encontrado para \"$submittedPodcastQuery\"."
+                                } else {
+                                    "Toque em um tópico ou use a busca fixa acima para explorar podcasts."
+                                },
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    // 3: Offline Tracks
                     item {
                         KairoSectionHeader("Faixas Offline", "${offlineTracks.size} no aparelho")
                     }
@@ -441,49 +652,6 @@ fun MusicHubTabView(
                                 onToggleLike = { onToggleLike(track) },
                                 onDownloadOrDelete = { onDeleteOfflineTrack(track.id) },
                                 onAddToPlaylist = null,
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    // Buscar
-                    item {
-                        KairoSearchBar(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = "Buscar músicas, artistas, álbuns...",
-                            onSubmit = {
-                                focus.clearFocus()
-                                onSearch(query)
-                            },
-                        )
-                    }
-                    if (isLoading) {
-                        item { LoadingRow("Buscando músicas...") }
-                    } else if (searchResults.isEmpty() && query.isNotBlank()) {
-                        item { EmptyBox("Nenhum resultado para \"$query\".") }
-                    } else if (searchResults.isEmpty()) {
-                        item { EmptyBox("Digite o nome de uma música ou artista para buscar e tocar direto.") }
-                    } else {
-                        itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
-                            val isOff = downloadedIds.contains(track.id)
-                            val isLiked = library.savedTracks.any { it.id == track.id && it.isLiked }
-                            MusicRichTrackRow(
-                                index = idx + 1,
-                                track = track,
-                                isCurrent = audioState.currentTrack?.id == track.id,
-                                isOffline = isOff,
-                                isDownloading = downloadingIds.contains(track.id),
-                                isLiked = isLiked,
-                                onPlay = { onPlayTracks(searchResults, idx, false) },
-                                onToggleLike = { onToggleLike(track) },
-                                onDownloadOrDelete = {
-                                    if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
-                                },
-                                onAddToPlaylist = if (library.playlists.isNotEmpty()) {
-                                    { playlistPickerTrack = track }
-                                } else null,
                             )
                         }
                     }
@@ -1299,6 +1467,195 @@ private fun CreateOrImportPlaylistModal(
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         color = KairoColors.Bg,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodcastShowSquareCard(
+    show: PodcastShow,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(126.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(KairoColors.Skeleton),
+        ) {
+            if (!show.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = show.thumbnailUrl,
+                    contentDescription = show.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Text(
+            text = show.title,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = KairoColors.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (show.author.isNotBlank()) {
+            Text(
+                text = show.author,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = KairoColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun PodcastShowDetailOverlay(
+    show: PodcastShow,
+    episodes: List<PodcastEpisode>,
+    isLoading: Boolean,
+    isSubscribed: Boolean,
+    audioState: AudioSessionState,
+    likedIds: Set<String>,
+    downloadedIds: Set<String>,
+    downloadingIds: Set<String>,
+    onToggleSubscribe: () -> Unit,
+    onPlayEpisodes: (List<PodcastEpisode>, Int) -> Unit,
+    onToggleLike: (MusicTrack) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onDeleteOfflineTrack: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KairoColors.Bg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KairoActionChip("← VOLTAR", onClick = onClose)
+            KairoActionChip(
+                label = if (isSubscribed) "SEGUINDO" else "+ SEGUIR",
+                accentActive = isSubscribed,
+                onClick = onToggleSubscribe,
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(96.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KairoColors.Skeleton)
+                            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp)),
+                    ) {
+                        if (!show.thumbnailUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = show.thumbnailUrl,
+                                contentDescription = show.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("PODCAST", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                        Text(
+                            text = show.title,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = KairoColors.Text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (show.author.isNotBlank()) {
+                            Text(
+                                text = show.author,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            if (!show.description.isNullOrBlank()) {
+                item {
+                    Text(
+                        text = show.description,
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = KairoColors.Muted,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            item {
+                KairoSectionHeader("Episódios", "${episodes.size} disponíveis")
+            }
+            if (isLoading && episodes.isEmpty()) {
+                item { LoadingRow("Carregando episódios do podcast...") }
+            } else if (episodes.isEmpty()) {
+                item { EmptyBox("Nenhum episódio listado para este programa.") }
+            } else {
+                itemsIndexed(episodes, key = { _, ep -> ep.videoId }) { idx, ep ->
+                    val track = ep.toMusicTrack()
+                    val isOff = downloadedIds.contains(ep.videoId)
+                    MusicRichTrackRow(
+                        index = idx + 1,
+                        track = track,
+                        isCurrent = audioState.currentTrack?.id == ep.videoId,
+                        isOffline = isOff,
+                        isDownloading = downloadingIds.contains(ep.videoId),
+                        isLiked = likedIds.contains(ep.videoId),
+                        onPlay = { onPlayEpisodes(episodes, idx) },
+                        onToggleLike = { onToggleLike(track) },
+                        onDownloadOrDelete = {
+                            if (isOff) onDeleteOfflineTrack(ep.videoId) else onDownloadTrack(track)
+                        },
+                        onAddToPlaylist = null,
                     )
                 }
             }
