@@ -35,6 +35,7 @@ import com.kairo.app.ui.overlays.FullMusicPlayerOverlay
 import com.kairo.app.ui.overlays.GoogleLoginOverlay
 import com.kairo.app.ui.overlays.ImmersiveMangaReaderOverlay
 import com.kairo.app.ui.overlays.MangaDetailOverlay
+import com.kairo.app.ui.overlays.OmniSearchOverlay
 import com.kairo.app.ui.overlays.SettingsOverlay
 import com.kairo.app.ui.overlays.VideoPlayerOverlay
 import com.kairo.app.ui.theme.KairoColors
@@ -77,6 +78,8 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
 
     val settingsOpen by viewModel.settingsOpen.collectAsState()
     val googleLoginOpen by viewModel.googleLoginOpen.collectAsState()
+    val omniSearchOpen by viewModel.omniSearchOpen.collectAsState()
+    val omniResults by viewModel.omniResults.collectAsState()
     val selectedAnime by viewModel.selectedAnime.collectAsState()
     val animeDetailLoading by viewModel.animeDetailLoading.collectAsState()
     val selectedManga by viewModel.selectedManga.collectAsState()
@@ -123,6 +126,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
     // System Back button handling across overlays
     val hasActiveOverlay = readerSession != null ||
         videoSession != null ||
+        omniSearchOpen ||
         googleLoginOpen ||
         musicPlayerOpen ||
         activeMusicCollection != null ||
@@ -140,6 +144,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
             settingsOpen -> viewModel.closeSettings()
             selectedAnime != null -> viewModel.closeAnimeDetail()
             selectedManga != null -> viewModel.closeMangaDetail()
+            omniSearchOpen -> viewModel.closeOmniSearch()
             activeTab != KairoTab.HOME -> viewModel.goHome()
         }
     }
@@ -157,6 +162,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                     scope.launch { homeListState.animateScrollToItem(0) }
                 },
                 onOfflineToggle = { viewModel.toggleOfflineMode() },
+                onSearchClick = { viewModel.openOmniSearch() },
                 onSettingsClick = { viewModel.openSettings() },
             )
 
@@ -293,6 +299,7 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                 offlineMode = offlineMode,
                 offlineCounts = offlineCounts,
                 onTapTab = { viewModel.tapNav(it) },
+                onOpenOmniSearch = { viewModel.openOmniSearch() },
             )
         }
 
@@ -319,6 +326,34 @@ private fun KairoRootScreen(viewModel: KairoViewModel) {
                 onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
                 onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
                 onClose = { viewModel.closeMusicCollection() },
+            )
+        }
+
+        // Busca Global (Omni-Search) — detalhes abertos a partir daqui ficam por cima
+        if (omniSearchOpen) {
+            OmniSearchOverlay(
+                state = omniResults,
+                activeTab = activeTab,
+                offlineMode = offlineMode,
+                currentTrackId = audioState.currentTrack?.id,
+                downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet(),
+                onQueryChange = { viewModel.runOmniSearch(it) },
+                onResumeContinue = { viewModel.resumeContinueItem(it) },
+                onOpenFavorite = { viewModel.openFavoriteItem(it) },
+                onOpenDownloadedManga = { dl ->
+                    val ch = MangaChapter(
+                        id = dl.chapterId,
+                        number = dl.chapterNumber,
+                        lang = dl.lang,
+                        pagesCount = dl.pageCount,
+                    )
+                    viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
+                },
+                onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
+                onPlayVideo = { viewModel.playYouTubeVideo(it) },
+                onOpenAnime = { viewModel.openAnimeDetail(it) },
+                onOpenManga = { viewModel.openMangaDetail(it) },
+                onClose = { viewModel.closeOmniSearch() },
             )
         }
 
