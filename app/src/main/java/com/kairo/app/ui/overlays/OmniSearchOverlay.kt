@@ -61,6 +61,7 @@ import com.kairo.app.ui.components.PosterArtCard
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
+import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.SilkscreenFamily
 import com.kairo.app.ui.views.KairoActionChip
 import com.kairo.app.ui.views.KairoSearchBar
@@ -100,6 +101,7 @@ fun OmniSearchOverlay(
     offlineMode: Boolean,
     currentTrackId: String?,
     downloadedAudioIds: Set<String>,
+    onQueryChange: (String) -> Unit,
     onResumeContinue: (ContinueItem) -> Unit,
     onOpenFavorite: (FavoriteItem) -> Unit,
     onOpenDownloadedManga: (DownloadedMangaChapter) -> Unit,
@@ -164,6 +166,7 @@ fun OmniSearchOverlay(
             value = query,
             onValueChange = {
                 query = it
+                onQueryChange(it)
             },
             placeholder = "Buscar em YouTube, Animes, Mangás, Música...",
             onSubmit = { focus.clearFocus() },
