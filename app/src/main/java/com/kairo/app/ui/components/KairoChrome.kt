@@ -5,7 +5,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,12 +31,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -92,6 +96,7 @@ fun KairoHeader(
     offlineMode: Boolean,
     onBrandClick: () -> Unit,
     onOfflineToggle: () -> Unit,
+    onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
@@ -164,6 +169,16 @@ fun KairoHeader(
                                 color = if (offlineMode) accent else Color(0xFF4A4A56),
                                 shape = CircleShape,
                             ),
+                    )
+                }
+
+                // Busca Global (Omni-Search) — SPEC §3
+                HeaderIconButton(onClick = onSearchClick) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = "Busca Global",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
@@ -445,8 +460,11 @@ fun KairoBottomNav(
     offlineMode: Boolean,
     offlineCounts: Map<KairoTab, Int>,
     onTapTab: (KairoTab) -> Unit,
+    onOpenOmniSearch: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    var lastTapTab by remember { mutableStateOf<KairoTab?>(null) }
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -475,7 +493,19 @@ fun KairoBottomNav(
                         .weight(1f)
                         .height(50.dp)
                         .alpha(if (dimmed) 0.35f else 1f)
-                        .clickable { onTapTab(tab) },
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (tab == lastTapTab && now - lastTapTimeMs < 400L) {
+                                // Toque duplo na aba ativa abre a Busca Global (SPEC §3)
+                                lastTapTab = null
+                                lastTapTimeMs = 0L
+                                onOpenOmniSearch()
+                            } else {
+                                lastTapTab = tab
+                                lastTapTimeMs = now
+                                onTapTab(tab)
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isActive) {
