@@ -73,9 +73,8 @@ data class MangaReaderSession(
 )
 
 /**
- * Estado da Busca Global (Omni-Search). É dedicado e NÃO sobrescreve os
- * estados de busca por aba (catálogo de animes/mangás, busca de YouTube etc.),
- * permitindo uma consulta paralela sem poluir as abas.
+ * Estado da Busca Global (Omni-Search). Dedicado e NÃO sobrescreve os
+ * estados de busca por aba, permitindo consulta paralela sem poluir as abas.
  */
 data class OmniSearchState(
     val query: String = "",
@@ -381,3 +380,687 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /* ==================== YouTube ==================== */
+
+    fun refreshYouTubeFeeds() {
+        if (offlineManager.offlineMode.value) return
+        val channels = store.library.value.followedChannels
+        val cookie = googleAuth.state.value.cookieHeader
+        if (channels.isEmpty() && cookie.isBlank()) {
+            _ytFeed.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _ytLoading.value = true
+            val list = coroutineScope {
+                val googleTask = async {
+                    if (cookie.isNotBlank()) {
+                        runCatching { app.youtubeProvider.fetchAccountSubscriptions(cookie) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val rssTask = async {
+                    channels.take(12).map { ch ->
+                        async { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) }
+                    }.awaitAll().flatten().sortedByDescending { it.publishedText }
+                }
+                (googleTask.await() + rssTask.await()).distinctBy { it.videoId }
+            }
+            _ytFeed.value = list
+            _ytLoading.value = false
+        }
+    }
+
+    fun searchYouTube(query: String) {
+        if (query.isBlank()) {
+            _ytSearchResults.value = emptyList()
+            _ytChannelResults.value = emptyList()
+            return
+        }
+        // Direct video URL/ID shortcut
+        val directId = YouTubeParser.extractVideoId(query)
+        if (directId != null && query.contains("http", ignoreCase = true)) {
+            playYouTubeVideo(
+                YouTubeVideo(
+                    videoId = directId,
+                    title = "Vídeo $directId",
+                    channel = "YouTube",
+                    thumbnailUrl = "https://i.ytimg.com/vi/$directId/hqdefault.jpg",
+                ),
+            )
+            return
+        }
+        viewModelScope.launch {
+            _ytLoading.value = true
+            val cfg = store.settings.value
+            val res = runCatching {
+                app.youtubeProvider.search(query, cfg.youtubeEndpoint, cfg.youtubeMode)
+            }.getOrNull()
+            _ytSearchResults.value = res?.videos ?: emptyList()
+            _ytChannelResults.value = res?.channels ?: emptyList()
+            _ytLoading.value = false
+        }
+    }
+
+    fun followChannelByInput(input: String) {
+        if (input.isBlank()) return
+        viewModelScope.launch {
+            _ytLoading.value = true
+            val ch = app.youtubeProvider.resolveChannel(input, store.settings.value.youtubeEndpoint)
+            if (ch != null) {
+                store.toggleFollowChannel(ch)
+                refreshYouTubeFeeds()
+            }
+            _ytLoading.value = false
+        }
+    }
+
+    fun toggleFollowChannel(channel: FollowedChannel) {
+        store.toggleFollowChannel(channel)
+        refreshYouTubeFeeds()
+    }
+
+    fun playYouTubeVideo(video: YouTubeVideo, initialPosMs: Long = video.lastPositionMs) {
+        mediaManager.acquireVideoFocus(video.title, "YOUTUBE")
+        _videoSession.value = VideoPlayerSession(
+            mediaType = ContinueMediaType.YOUTUBE,
+            title = video.title,
+            sourceBadge = "YOUTUBE · ${video.channel}",
+            streams = emptyList(),
+            initialPositionMs = initialPosMs,
+            ytVideo = video,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            val cfg = store.settings.value
+            val streams = app.youtubeProvider.resolveVideoStreams(
+                video.videoId,
+                cfg.youtubeEndpoint,
+                cfg.youtubeMode,
+            )
+            val cur = _videoSession.value ?: return@launch
+            if (cur.ytVideo?.videoId == video.videoId) {
+                _videoSession.value = if (streams.isEmpty()) {
+                    cur.copy(isLoading = false, error = "Nenhum stream encontrado para este vídeo. Verifique a instância Piped/Invidious nos Ajustes.")
+                } else {
+                    cur.copy(streams = streams, isLoading = false, error = null)
+                }
+            }
+            store.recordYouTubeHistory(video, initialPosMs, video.progressPercent)
+        }
+    }
+
+    /* ==================== Animes ==================== */
+
+    private fun loadAnimeCategories() {
+        viewModelScope.launch {
+            _animeCategories.value = app.animeProvider.fetchCategories()
+        }
+    }
+
+    fun loadAnimeCatalog(categoryId: String? = _selectedAnimeCategoryId.value, resetCategory: Boolean = false) {
+        if (offlineManager.offlineMode.value) return
+        val cat = if (resetCategory) null else categoryId
+        _selectedAnimeCategoryId.value = cat
+        viewModelScope.launch {
+            _animeLoading.value = true
+            val pref = store.settings.value.animeAudioPref
+            _animeCatalog.value = if (cat != null) {
+                app.animeProvider.fetchByCategory(cat, 0, 24, pref)
+            } else {
+                app.animeProvider.fetchLatest(0, 24, pref)
+            }
+            _animeLoading.value = false
+        }
+    }
+
+    fun setAnimeAudioPref(pref: AnimeAudioPref) {
+        store.updateSettings { it.copy(animeAudioPref = pref) }
+        loadAnimeCatalog()
+    }
+
+    fun searchAnimes(query: String) {
+        if (query.isBlank()) {
+            loadAnimeCatalog()
+            return
+        }
+        viewModelScope.launch {
+            _animeLoading.value = true
+            _animeCatalog.value = app.animeProvider.searchAnimes(query, 24)
+            _animeLoading.value = false
+        }
+    }
+
+    fun openAnimeDetail(item: AnimeItem, upstreamTid: Int? = null) {
+        _animeDetailLoading.value = true
+        val prev = _selectedAnime.value
+        _selectedAnime.value = if (prev != null && prev.anime.id == item.id && upstreamTid != null) {
+            prev.copy(selectedSeasonTid = upstreamTid)
+        } else {
+            AnimeDetailData(item, emptyList(), emptyList(), selectedSeasonTid = upstreamTid)
+        }
+        viewModelScope.launch {
+            val detail = runCatching { app.animeProvider.fetchAnimeDetail(item, upstreamTid) }.getOrNull()
+            if (detail != null) {
+                _selectedAnime.value = detail
+            }
+            _animeDetailLoading.value = false
+            // Stage 2 (non-blocking): enrich PT-BR episode titles (ani.zip) + recommendations
+            if (detail != null) {
+                val enriched = runCatching { app.animeProvider.fetchAnimeDetailExtras(detail) }.getOrNull()
+                if (enriched != null && _selectedAnime.value?.anime?.id == detail.anime.id) {
+                    _selectedAnime.value = enriched
+                }
+            }
+        }
+    }
+
+    fun selectAnimeSeason(season: AnimeSeason) {
+        val cur = _selectedAnime.value ?: return
+        val seriesId = season.targetSeriesId
+        if (!seriesId.isNullOrBlank()) {
+            openAnimeDetail(cur.anime.copy(source = "sfhd", sfhdSeriesId = seriesId), upstreamTid = season.upstreamTid)
+        } else {
+            openAnimeDetail(cur.anime, upstreamTid = season.upstreamTid)
+        }
+    }
+
+    fun closeAnimeDetail() {
+        _selectedAnime.value = null
+    }
+
+    fun playAnimeEpisode(
+        anime: AnimeItem,
+        episode: AnimeEpisode,
+        allEpisodes: List<AnimeEpisode>,
+        initialPositionMs: Long = 0L,
+    ) {
+        mediaManager.acquireVideoFocus("${anime.title} · Ep. ${episode.number}", "ANIME")
+        _videoSession.value = VideoPlayerSession(
+            mediaType = ContinueMediaType.ANIME,
+            title = "${anime.title} — Ep. ${episode.number}",
+            sourceBadge = "ANIME · ${episode.audioType ?: anime.audioMix ?: "HLS"}",
+            streams = emptyList(),
+            initialPositionMs = initialPositionMs,
+            anime = anime,
+            animeEpisode = episode,
+            animeEpisodesList = allEpisodes,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            // Start playback as soon as primary streams resolve (0ms for direct Otakulogia URLs)
+            val streams = app.animeProvider.resolveEpisodeStreams(anime, episode)
+            val cur = _videoSession.value ?: return@launch
+            if (cur.animeEpisode?.id == episode.id) {
+                _videoSession.value = if (streams.isEmpty()) {
+                    cur.copy(isLoading = false, error = "Nenhuma fonte de vídeo disponível para este episódio.")
+                } else {
+                    cur.copy(streams = streams, isLoading = false, error = null)
+                }
+            }
+        }
+        // Load AniSkip intervals asynchronously without delaying video startup
+        anime.malId?.let { malId ->
+            viewModelScope.launch {
+                val skips = runCatching { app.animeProvider.aniSkip.fetchSkipTimes(malId, episode.number) }.getOrNull()
+                val cur = _videoSession.value ?: return@launch
+                if (skips != null && cur.animeEpisode?.id == episode.id) {
+                    _videoSession.value = cur.copy(skipTimes = skips)
+                }
+            }
+        }
+    }
+
+    fun requestAnimeFailoverStreams() {
+        val cur = _videoSession.value ?: return
+        val anime = cur.anime ?: return
+        val ep = cur.animeEpisode ?: return
+        if (cur.streams.any { it.provider == "animesfhd" }) return
+        viewModelScope.launch {
+            val extra = runCatching { app.animeProvider.resolveFailoverStreams(anime, ep) }.getOrDefault(emptyList())
+            val latest = _videoSession.value ?: return@launch
+            if (extra.isNotEmpty() && latest.animeEpisode?.id == ep.id) {
+                val combined = (latest.streams + extra).distinctBy { it.url }
+                val firstNewIdx = latest.streams.size.coerceAtMost(combined.lastIndex)
+                _videoSession.value = latest.copy(
+                    streams = combined,
+                    selectedStreamIdx = firstNewIdx,
+                    error = null,
+                    isLoading = false,
+                )
+            }
+        }
+    }
+
+    fun selectVideoStream(index: Int) {
+        val cur = _videoSession.value ?: return
+        if (index in cur.streams.indices) {
+            _videoSession.value = cur.copy(selectedStreamIdx = index)
+        }
+    }
+
+    fun saveVideoProgress(positionMs: Long, durationMs: Long) {
+        val cur = _videoSession.value ?: return
+        val pct = if (durationMs > 0) ((positionMs * 100) / durationMs).toInt().coerceIn(0, 100) else 0
+        if (cur.mediaType == ContinueMediaType.ANIME && cur.anime != null && cur.animeEpisode != null) {
+            val a = cur.anime
+            val ep = cur.animeEpisode
+            store.upsertContinue(
+                ContinueItem(
+                    id = "anime_${a.id}",
+                    mediaType = ContinueMediaType.ANIME,
+                    title = a.title,
+                    subtitle = "Ep. ${"%02d".format(ep.number)} · ${ep.audioType ?: a.audioMix ?: "LEG"}",
+                    coverUrl = a.posterUrl,
+                    progressPercent = pct,
+                    animeSource = a.source,
+                    animeCid = a.upstreamCid,
+                    animeSfhdSeriesId = a.sfhdSeriesId,
+                    animeEpisodeNumber = ep.number,
+                    animeEpisodeId = ep.id,
+                    animeMalId = a.malId,
+                    animeAudioPref = ep.audioType ?: a.audioMix,
+                    videoPositionMs = positionMs,
+                    videoDurationMs = durationMs,
+                ),
+            )
+        } else if (cur.mediaType == ContinueMediaType.YOUTUBE && cur.ytVideo != null) {
+            val y = cur.ytVideo
+            store.recordYouTubeHistory(y, positionMs, pct)
+            store.upsertContinue(
+                ContinueItem(
+                    id = "yt_${y.videoId}",
+                    mediaType = ContinueMediaType.YOUTUBE,
+                    title = y.title,
+                    subtitle = "${y.channel} · ${y.durationText}".trim(' ', '·'),
+                    coverUrl = y.thumbnailUrl,
+                    progressPercent = pct,
+                    ytVideoId = y.videoId,
+                    ytChannel = y.channel,
+                    videoPositionMs = positionMs,
+                    videoDurationMs = durationMs,
+                ),
+            )
+        }
+    }
+
+    fun closeVideoPlayer() {
+        _videoSession.value = null
+        mediaManager.releaseVideoFocus()
+    }
+
+    /* ==================== Mangas ==================== */
+
+    fun loadMangaCatalog(filter: MangaFilter = _mangaFilter.value) {
+        if (offlineManager.offlineMode.value) return
+        _mangaFilter.value = filter
+        viewModelScope.launch {
+            _mangaLoading.value = true
+            _mangaCatalog.value = app.mangaProvider.popularMangas(0, 24, filter)
+            _mangaLoading.value = false
+        }
+    }
+
+    fun searchMangas(query: String) {
+        if (query.isBlank()) {
+            loadMangaCatalog()
+            return
+        }
+        viewModelScope.launch {
+            _mangaLoading.value = true
+            _mangaCatalog.value = app.mangaProvider.searchMangas(query, 0, 24, _mangaFilter.value.copy(sort = "relevance"))
+            _mangaLoading.value = false
+        }
+    }
+
+    fun openMangaDetail(manga: MangaItem, lang: String = "pt-br", forceSource: String? = null) {
+        _mangaDetailLoading.value = true
+        _selectedManga.value = MangaDetailData(
+            manga = manga,
+            author = null,
+            chapters = emptyList(),
+            source = forceSource ?: "mangadex",
+            loadedLang = lang,
+            langTotals = emptyMap(),
+        )
+        viewModelScope.launch {
+            val detail = runCatching { app.mangaProvider.mangaDetail(manga.id, lang, forceSource) }.getOrNull()
+            if (detail != null) {
+                _selectedManga.value = detail
+            }
+            _mangaDetailLoading.value = false
+            // Stage 2 (non-blocking): load all language totals, fallback cover & recommendations
+            if (detail != null) {
+                val enriched = runCatching { app.mangaProvider.fetchMangaDetailExtras(detail) }.getOrNull()
+                if (enriched != null && _selectedManga.value?.manga?.id == detail.manga.id) {
+                    _selectedManga.value = enriched
+                }
+            }
+        }
+    }
+
+    fun switchMangaLanguage(lang: String) {
+        val cur = _selectedManga.value ?: return
+        openMangaDetail(cur.manga, lang = lang, forceSource = null)
+    }
+
+    fun switchMangaKakaFallback() {
+        val cur = _selectedManga.value ?: return
+        openMangaDetail(cur.manga, lang = "en", forceSource = "kakamanga")
+    }
+
+    fun closeMangaDetail() {
+        _selectedManga.value = null
+    }
+
+    fun openMangaReader(
+        mangaId: String,
+        mangaTitle: String,
+        mangaCoverUrl: String?,
+        chapter: MangaChapter,
+        allChaptersAsc: List<MangaChapter>,
+        startPage: Int = 0,
+    ) {
+        val localFiles = offlineManager.getOfflineMangaPages(chapter.id)
+        if (localFiles != null) {
+            _readerSession.value = MangaReaderSession(
+                mangaId = mangaId,
+                mangaTitle = mangaTitle,
+                mangaCoverUrl = mangaCoverUrl,
+                chapter = chapter,
+                allChaptersAsc = allChaptersAsc,
+                offlineFiles = localFiles,
+                currentPage = startPage.coerceIn(0, (localFiles.size - 1).coerceAtLeast(0)),
+                isLoading = false,
+            )
+            saveMangaProgress(mangaId, mangaTitle, mangaCoverUrl, chapter, startPage, localFiles.size)
+            return
+        }
+
+        _readerSession.value = MangaReaderSession(
+            mangaId = mangaId,
+            mangaTitle = mangaTitle,
+            mangaCoverUrl = mangaCoverUrl,
+            chapter = chapter,
+            allChaptersAsc = allChaptersAsc,
+            currentPage = startPage,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            val pages = runCatching { app.mangaProvider.chapterPages(chapter.id) }.getOrDefault(emptyList())
+            val cur = _readerSession.value ?: return@launch
+            if (cur.chapter.id == chapter.id) {
+                _readerSession.value = if (pages.isEmpty()) {
+                    cur.copy(isLoading = false, error = "Não foi possível carregar as páginas deste capítulo.")
+                } else {
+                    val safePage = startPage.coerceIn(0, pages.lastIndex)
+                    saveMangaProgress(mangaId, mangaTitle, mangaCoverUrl, chapter, safePage, pages.size)
+                    cur.copy(onlinePages = pages, currentPage = safePage, isLoading = false)
+                }
+            }
+        }
+    }
+
+    fun updateReaderPage(pageIndex: Int) {
+        val cur = _readerSession.value ?: return
+        val total = cur.offlineFiles.size.takeIf { it > 0 } ?: cur.onlinePages.size
+        if (total <= 0) return
+        val clamped = pageIndex.coerceIn(0, total - 1)
+        if (clamped != cur.currentPage) {
+            _readerSession.value = cur.copy(currentPage = clamped)
+            saveMangaProgress(cur.mangaId, cur.mangaTitle, cur.mangaCoverUrl, cur.chapter, clamped, total)
+        }
+    }
+
+    private fun saveMangaProgress(
+        mangaId: String,
+        mangaTitle: String,
+        mangaCoverUrl: String?,
+        chapter: MangaChapter,
+        pageIndex: Int,
+        totalPages: Int,
+    ) {
+        val pct = if (totalPages > 0) (((pageIndex + 1) * 100) / totalPages).coerceIn(1, 100) else 0
+        val chLabel = chapter.number?.let { "Cap. $it" } ?: "Cap."
+        store.upsertContinue(
+            ContinueItem(
+                id = "manga_$mangaId",
+                mediaType = ContinueMediaType.MANGA,
+                title = mangaTitle,
+                subtitle = "$chLabel · Pág ${pageIndex + 1}/$totalPages",
+                coverUrl = mangaCoverUrl,
+                progressPercent = pct,
+                mangaId = mangaId,
+                mangaSource = chapter.source,
+                mangaChapterId = chapter.id,
+                mangaChapterNumber = chapter.number,
+                mangaPageIndex = pageIndex,
+                mangaTotalPages = totalPages,
+                mangaLang = chapter.lang,
+            ),
+        )
+    }
+
+    fun closeMangaReader() {
+        _readerSession.value = null
+    }
+
+    /* ==================== Music & Playlists ==================== */
+
+    fun searchMusic(query: String) {
+        if (query.isBlank()) {
+            _musicSearchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _musicLoading.value = true
+            val cfg = store.settings.value
+            _musicSearchResults.value = app.musicProvider.searchMusic(query, cfg.musicEndpoint, cfg.youtubeEndpoint)
+            _musicLoading.value = false
+        }
+    }
+
+    fun playMusicTracks(tracks: List<MusicTrack>, startIndex: Int, enableShuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        if (enableShuffle && !mediaManager.state.value.shuffleEnabled) {
+            mediaManager.toggleShuffle()
+        }
+        mediaManager.playTracks(tracks, startIndex)
+    }
+
+    fun openMusicCollection(card: MusicCollectionCard) {
+        _activeMusicCollection.value = card
+        val browseId = card.cloudBrowseId ?: return
+        if (card.tracks.isNotEmpty()) return
+        viewModelScope.launch {
+            _musicCollectionLoading.value = true
+            val cookie = googleAuth.state.value.cookieHeader
+            val (_, tracks) = runCatching {
+                app.musicProvider.fetchPlaylistTracks(browseId, cookie)
+            }.getOrDefault(null to emptyList())
+            val cur = _activeMusicCollection.value
+            if (cur?.id == card.id) {
+                _activeMusicCollection.value = cur.copy(
+                    tracks = tracks,
+                    coverUrls = tracks.mapNotNull { it.artworkUrl }.distinct().take(4).ifEmpty { cur.coverUrls },
+                )
+            }
+            _musicCollectionLoading.value = false
+        }
+    }
+
+    fun closeMusicCollection() {
+        _activeMusicCollection.value = null
+    }
+
+    fun quickPlayMusicCollection(card: MusicCollectionCard) {
+        if (card.tracks.isNotEmpty()) {
+            mediaManager.playTracks(card.tracks, 0)
+            return
+        }
+        val browseId = card.cloudBrowseId ?: return
+        viewModelScope.launch {
+            val cookie = googleAuth.state.value.cookieHeader
+            val (_, tracks) = runCatching {
+                app.musicProvider.fetchPlaylistTracks(browseId, cookie)
+            }.getOrDefault(null to emptyList())
+            if (tracks.isNotEmpty()) {
+                mediaManager.playTracks(tracks, 0)
+            }
+        }
+    }
+
+    fun importMusicPlaylistFromUrl(customName: String, url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _musicImportingPlaylist.value = true
+            val cookie = googleAuth.state.value.cookieHeader
+            val (fetchedTitle, tracks) = runCatching {
+                app.musicProvider.fetchPlaylistTracks(url, cookie)
+            }.getOrDefault(null to emptyList())
+            val finalName = customName.trim().ifBlank { fetchedTitle ?: "Playlist Importada" }
+            if (tracks.isNotEmpty()) {
+                store.createPlaylistWithTracks(finalName, tracks)
+            } else {
+                store.createPlaylist(finalName)
+            }
+            _musicImportingPlaylist.value = false
+        }
+    }
+
+    fun downloadPlaylistOffline(tracks: List<MusicTrack>) {
+        tracks.forEach { tr ->
+            if (store.library.value.downloadedAudio.none { it.trackId == tr.id }) {
+                offlineManager.downloadAudioTrack(tr)
+            }
+        }
+    }
+
+    fun openFavoriteItem(fav: FavoriteItem) {
+        when (fav.mediaType) {
+            ContinueMediaType.MANGA -> openMangaDetail(
+                MangaItem(id = fav.id, title = fav.title, coverUrl = fav.coverUrl),
+            )
+            ContinueMediaType.ANIME -> openAnimeDetail(
+                AnimeItem(
+                    id = fav.id,
+                    source = fav.source ?: "otakulogia",
+                    upstreamCid = fav.numericCid ?: 0,
+                    title = fav.title,
+                    posterUrl = fav.coverUrl,
+                ),
+            )
+            ContinueMediaType.YOUTUBE -> Unit
+        }
+    }
+
+    /* ==================== Resume From Home ==================== */
+
+    fun resumeContinueItem(item: ContinueItem) {
+        when (item.mediaType) {
+            ContinueMediaType.MANGA -> {
+                val mid = item.mangaId ?: return
+                val chId = item.mangaChapterId ?: return
+                val ch = MangaChapter(
+                    id = chId,
+                    number = item.mangaChapterNumber,
+                    lang = item.mangaLang ?: "pt-br",
+                    pagesCount = item.mangaTotalPages,
+                    source = item.mangaSource ?: "mangadex",
+                )
+                openMangaReader(
+                    mangaId = mid,
+                    mangaTitle = item.title,
+                    mangaCoverUrl = item.coverUrl,
+                    chapter = ch,
+                    allChaptersAsc = listOf(ch),
+                    startPage = item.mangaPageIndex,
+                )
+                // Load full chapter list in background if online so Next/Prev chapter works!
+                if (!offlineManager.offlineMode.value) {
+                    viewModelScope.launch {
+                        val detail = runCatching {
+                            app.mangaProvider.mangaDetail(mid, item.mangaLang ?: "pt-br", item.mangaSource)
+                        }.getOrNull() ?: return@launch
+                        val asc = detail.chapters.reversed()
+                        _readerSession.value = _readerSession.value?.let { cur ->
+                            if (cur.mangaId == mid) cur.copy(allChaptersAsc = asc) else cur
+                        }
+                    }
+                }
+            }
+            ContinueMediaType.ANIME -> {
+                val anime = AnimeItem(
+                    id = item.id.removePrefix("anime_"),
+                    source = item.animeSource ?: "otakulogia",
+                    upstreamCid = item.animeCid ?: 0,
+                    sfhdSeriesId = item.animeSfhdSeriesId,
+                    title = item.title,
+                    posterUrl = item.coverUrl,
+                    audioMix = item.animeAudioPref,
+                    malId = item.animeMalId,
+                )
+                val epNum = item.animeEpisodeNumber ?: 1
+                val ep = AnimeEpisode(
+                    id = item.animeEpisodeId ?: "ep_$epNum",
+                    number = epNum,
+                    audioType = item.animeAudioPref,
+                )
+                playAnimeEpisode(anime, ep, listOf(ep), initialPositionMs = item.videoPositionMs)
+                viewModelScope.launch {
+                    val detail = runCatching { app.animeProvider.fetchAnimeDetail(anime) }.getOrNull() ?: return@launch
+                    val exactEp = detail.episodes.firstOrNull { it.number == epNum } ?: ep
+                    _videoSession.value = _videoSession.value?.let { cur ->
+                        if (cur.anime?.id == anime.id) {
+                            cur.copy(anime = detail.anime, animeEpisodesList = detail.episodes, animeEpisode = exactEp)
+                        } else cur
+                    }
+                }
+            }
+            ContinueMediaType.YOUTUBE -> {
+                val vid = item.ytVideoId ?: return
+                playYouTubeVideo(
+                    YouTubeVideo(
+                        videoId = vid,
+                        title = item.title,
+                        channel = item.ytChannel ?: "YouTube",
+                        thumbnailUrl = item.coverUrl,
+                        lastPositionMs = item.videoPositionMs,
+                        progressPercent = item.progressPercent,
+                    ),
+                    initialPosMs = item.videoPositionMs,
+                )
+            }
+        }
+    }
+
+    /* ==================== Settings Actions ==================== */
+
+    fun setAccent(accent: KairoAccent) = store.updateSettings { it.copy(accent = accent) }
+    fun setMangaReadingMode(mode: MangaReadingMode) = store.updateSettings { it.copy(mangaReadingMode = mode) }
+
+    fun toggleFavoriteAnime(anime: AnimeItem) {
+        store.toggleFavorite(
+            FavoriteItem(
+                id = anime.id,
+                mediaType = ContinueMediaType.ANIME,
+                title = anime.title,
+                subtitle = listOfNotNull(anime.audioMix, anime.year?.toString()).joinToString(" · "),
+                coverUrl = anime.posterUrl,
+                source = anime.source,
+                numericCid = anime.upstreamCid,
+            ),
+        )
+    }
+
+    fun toggleFavoriteManga(manga: MangaItem) {
+        store.toggleFavorite(
+            FavoriteItem(
+                id = manga.id,
+                mediaType = ContinueMediaType.MANGA,
+                title = manga.title,
+                subtitle = manga.status ?: "Mangá",
+                coverUrl = manga.coverUrl,
+                source = "mangadex",
+            ),
+        )
+    }
+}
