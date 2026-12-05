@@ -1128,7 +1128,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _musicCollectionLoading.value = true
             val cookie = googleAuth.state.value.cookieHeader
-            val fallbackArtist = card.subtitle.substringBefore(" ·").takeIf { card.tag == "ÁLBUM" }
+            val fallbackArtist = card.subtitleOverride?.substringBefore(" ·")?.takeIf { card.tag == "ÁLBUM" }
             val (_, tracks) = runCatching {
                 app.musicProvider.fetchPlaylistTracks(browseId, cookie, fallbackArtist = fallbackArtist)
             }.getOrDefault(null to emptyList())
