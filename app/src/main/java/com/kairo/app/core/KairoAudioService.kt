@@ -75,6 +75,7 @@ class KairoAudioService : MediaSessionService() {
             .build()
     }
 
+    @OptIn(UnstableApi::class)
     private fun attachLoudnessEnhancer(sessionId: Int) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
         runCatching {
