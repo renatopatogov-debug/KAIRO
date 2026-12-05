@@ -1,6 +1,7 @@
 package com.kairo.app.core
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -66,8 +67,13 @@ class KairoNotificationHelper(private val context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun notifyNewRelease(notificationId: Int, title: String, message: String) {
-        if (!hasNotificationPermission()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         ensureChannel()
 
         val intent = Intent(context, MainActivity::class.java).apply {
