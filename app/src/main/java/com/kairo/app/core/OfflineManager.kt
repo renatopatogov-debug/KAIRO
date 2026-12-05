@@ -6,6 +6,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.StatFs
+import coil3.SingletonImageLoader
+import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.CachePreset
 import com.kairo.app.model.DownloadedAudioTrack
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.MangaChapter
@@ -38,8 +41,37 @@ data class StorageStats(
     val mangaBytes: Long = 0L,
     val audioBytes: Long = 0L,
     val cacheBytes: Long = 0L,
+    val imageCacheBytes: Long = 0L,
+    val httpCacheBytes: Long = 0L,
+    val updatesCacheBytes: Long = 0L,
     val availableDeviceBytes: Long = 0L,
 )
+
+/**
+ * Pure JVM policy deciding when automatic cache pruning / low-space protection should run.
+ */
+object SmartCachePolicy {
+    const val LOW_DEVICE_FREE_BYTES = 500L * 1024L * 1024L
+    const val LOW_STORAGE_MIN_CACHE_BYTES = 24L * 1024L * 1024L
+    const val STALE_TEMP_AGE_MS = 24L * 60L * 60L * 1000L
+
+    fun budgetBytes(preset: CachePreset): Long =
+        (preset.imageMaxMb.toLong() + preset.httpMaxMb.toLong()) * 1024L * 1024L
+
+    fun shouldAutoPrune(
+        cacheBytes: Long,
+        availableDeviceBytes: Long,
+        preset: CachePreset,
+        autoCleanEnabled: Boolean,
+    ): Boolean {
+        if (!autoCleanEnabled) return false
+        if (availableDeviceBytes in 1L until LOW_DEVICE_FREE_BYTES && cacheBytes > LOW_STORAGE_MIN_CACHE_BYTES) {
+            return true
+        }
+        val softLimit = (budgetBytes(preset) * 1.15).toLong()
+        return cacheBytes > softLimit
+    }
+}
 
 class OfflineManager(
     private val context: Context,
@@ -57,6 +89,9 @@ class OfflineManager(
     private val _isOnline = MutableStateFlow(checkCurrentNetwork())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
+    private val _isWifi = MutableStateFlow(checkCurrentWifi())
+    val isWifi: StateFlow<Boolean> = _isWifi.asStateFlow()
+
     private val _offlineMode = MutableStateFlow(!_isOnline.value)
     val offlineMode: StateFlow<Boolean> = _offlineMode.asStateFlow()
 
@@ -73,7 +108,7 @@ class OfflineManager(
 
     init {
         registerNetworkCallback()
-        refreshStorageStats()
+        runSmartCacheMaintenance(force = false)
     }
 
     private fun checkCurrentNetwork(): Boolean {
@@ -81,6 +116,14 @@ class OfflineManager(
         val active = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(active) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun checkCurrentWifi(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     private fun registerNetworkCallback() {
@@ -94,14 +137,21 @@ class OfflineManager(
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
                         _isOnline.value = true
+                        _isWifi.value = checkCurrentWifi()
                         if (!userExplicitOffline) {
                             _offlineMode.value = false
                         }
                     }
 
+                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                        _isWifi.value = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    }
+
                     override fun onLost(network: Network) {
                         val stillOnline = checkCurrentNetwork()
                         _isOnline.value = stillOnline
+                        _isWifi.value = checkCurrentWifi()
                         if (!stillOnline) {
                             _offlineMode.value = true
                         }
@@ -117,20 +167,30 @@ class OfflineManager(
         _offlineMode.value = next
     }
 
+    private fun computeStorageStats(): StorageStats {
+        val mangaBytes = dirSize(mangaRoot)
+        val audioBytes = dirSize(audioRoot)
+        val imageCacheBytes = dirSize(File(context.cacheDir, "image_cache"))
+        val httpCacheBytes = dirSize(File(context.cacheDir, "http_cache"))
+        val updatesCacheBytes = dirSize(File(context.cacheDir, "updates"))
+        val totalCacheBytes = dirSize(context.cacheDir)
+        val stat = runCatching { StatFs(context.filesDir.absolutePath) }.getOrNull()
+        val avail = stat?.availableBytes ?: 0L
+        return StorageStats(
+            usedBytes = mangaBytes + audioBytes + totalCacheBytes,
+            mangaBytes = mangaBytes,
+            audioBytes = audioBytes,
+            cacheBytes = totalCacheBytes,
+            imageCacheBytes = imageCacheBytes,
+            httpCacheBytes = httpCacheBytes,
+            updatesCacheBytes = updatesCacheBytes,
+            availableDeviceBytes = avail,
+        )
+    }
+
     fun refreshStorageStats() {
         scope.launch {
-            val mangaBytes = dirSize(mangaRoot)
-            val audioBytes = dirSize(audioRoot)
-            val cacheBytes = dirSize(context.cacheDir)
-            val stat = runCatching { StatFs(context.filesDir.absolutePath) }.getOrNull()
-            val avail = stat?.availableBytes ?: 0L
-            _storageStats.value = StorageStats(
-                usedBytes = mangaBytes + audioBytes + cacheBytes,
-                mangaBytes = mangaBytes,
-                audioBytes = audioBytes,
-                cacheBytes = cacheBytes,
-                availableDeviceBytes = avail,
-            )
+            _storageStats.value = computeStorageStats()
         }
     }
 
@@ -263,21 +323,32 @@ class OfflineManager(
             _audioDownloadingIds.value = _audioDownloadingIds.value + track.id
             try {
                 val cfg = store.settings.value
+                val effectiveQuality = if (cfg.audioQuality == AudioQuality.HIFI && cfg.hifiWifiOnly && !_isWifi.value) {
+                    AudioQuality.HIGH
+                } else {
+                    cfg.audioQuality
+                }
                 val resolved = if (!track.streamUrl.isNullOrBlank()) {
                     null
                 } else {
                     musicProvider.resolveAudioStream(
-                        track.id,
-                        cfg.musicEndpoint,
-                        cfg.youtubeEndpoint,
-                        cfg.audioQuality,
+                        trackId = track.id,
+                        customMusicEndpoint = cfg.musicEndpoint,
+                        customYtEndpoint = cfg.youtubeEndpoint,
+                        quality = effectiveQuality,
+                        trackTitle = track.title,
+                        trackArtist = track.artist,
                     )
                 }
                 val url = track.streamUrl ?: resolved?.url ?: return@launch
                 val headers = resolved?.headers ?: emptyMap()
                 val bytes = http.getBytesDirect(url, headers = headers, timeoutMs = 30_000L)
                 if (bytes.isEmpty()) return@launch
-                val ext = if (resolved?.mimeType?.contains("webm", ignoreCase = true) == true) "webm" else "m4a"
+                val ext = when {
+                    resolved?.mimeType?.contains("flac", ignoreCase = true) == true -> "flac"
+                    resolved?.mimeType?.contains("webm", ignoreCase = true) == true -> "webm"
+                    else -> "m4a"
+                }
                 val safeId = track.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 val outFile = File(audioRoot, "$safeId.$ext")
                 outFile.writeBytes(bytes)
@@ -308,11 +379,66 @@ class OfflineManager(
         refreshStorageStats()
     }
 
+    /**
+     * Limpeza e manutenção inteligente de cache sem corromper journals ativos do OkHttp/Coil:
+     * usa as APIs oficiais de evicção em memória/disco e remove apenas temporários órfãos.
+     */
+    fun runSmartCacheMaintenance(force: Boolean = false) {
+        scope.launch {
+            val now = System.currentTimeMillis()
+            cleanStaleTempFiles(now, removeAllUpdates = false)
+
+            val stats = computeStorageStats()
+            val cfg = store.settings.value
+            val nonUpdateCacheBytes = (stats.cacheBytes - stats.updatesCacheBytes).coerceAtLeast(0L)
+            if (force || SmartCachePolicy.shouldAutoPrune(
+                    cacheBytes = nonUpdateCacheBytes,
+                    availableDeviceBytes = stats.availableDeviceBytes,
+                    preset = cfg.cachePreset,
+                    autoCleanEnabled = cfg.autoSmartCacheClean,
+                )
+            ) {
+                evictManagedCaches(clearCoilDisk = force || stats.imageCacheBytes > cfg.cachePreset.imageMaxMb.toLong() * 1024L * 1024L)
+            }
+            _storageStats.value = computeStorageStats()
+        }
+    }
+
     fun clearHttpAndImageCaches() {
         scope.launch {
-            context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-            http.cache.clear()
-            refreshStorageStats()
+            evictManagedCaches(clearCoilDisk = true)
+            cleanStaleTempFiles(System.currentTimeMillis(), removeAllUpdates = true)
+            _storageStats.value = computeStorageStats()
+        }
+    }
+
+    private fun evictManagedCaches(clearCoilDisk: Boolean) {
+        http.cache.clear()
+        runCatching { http.okHttp.cache?.evictAll() }
+        runCatching {
+            val loader = SingletonImageLoader.get(context)
+            loader.memoryCache?.clear()
+            if (clearCoilDisk) {
+                loader.diskCache?.clear()
+            }
+        }
+    }
+
+    private fun cleanStaleTempFiles(nowMs: Long, removeAllUpdates: Boolean) {
+        val updatesDir = File(context.cacheDir, "updates")
+        if (updatesDir.exists()) {
+            updatesDir.listFiles()?.forEach { f ->
+                val isStaleTemp = f.name.endsWith(".part") && (nowMs - f.lastModified() > SmartCachePolicy.STALE_TEMP_AGE_MS)
+                val isOldApk = f.name.endsWith(".apk") && (nowMs - f.lastModified() > SmartCachePolicy.STALE_TEMP_AGE_MS)
+                if (removeAllUpdates || isStaleTemp || isOldApk) {
+                    f.delete()
+                }
+            }
+        }
+        context.cacheDir.listFiles()?.forEach { f ->
+            if (f.isFile && (f.name.endsWith(".tmp") || f.name.endsWith(".part"))) {
+                f.delete()
+            }
         }
     }
 

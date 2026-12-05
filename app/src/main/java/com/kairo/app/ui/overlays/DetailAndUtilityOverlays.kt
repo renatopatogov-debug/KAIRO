@@ -60,6 +60,7 @@ import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.CachePreset
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
@@ -103,6 +104,11 @@ fun SettingsOverlay(
     onDownloadAndInstallUpdate: () -> Unit,
     onInstallDownloadedUpdate: () -> Unit,
     onSetAudioQuality: (AudioQuality) -> Unit,
+    onSetHifiWifiOnly: (Boolean) -> Unit,
+    onSetMusicEndpoint: (String) -> Unit,
+    onSetCachePreset: (CachePreset) -> Unit,
+    onSetAutoSmartCacheClean: (Boolean) -> Unit,
+    onOptimizeCache: () -> Unit,
     onSetVideoDataSaver: (Boolean) -> Unit,
     onSetAutoSkipIntro: (Boolean) -> Unit,
     onSetAnimeAudioPref: (AnimeAudioPref) -> Unit,
@@ -430,6 +436,59 @@ fun SettingsOverlay(
                             )
                         }
                     }
+                    if (settings.audioQuality == AudioQuality.HIFI) {
+                        var endpointDraft by remember(settings.musicEndpoint) { mutableStateOf(settings.musicEndpoint) }
+                        Text(
+                            text = "Servidor HiFi / OpenSubsonic (FLAC)",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = KairoColors.Text,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoSearchBar(
+                                    value = endpointDraft,
+                                    onValueChange = { endpointDraft = it },
+                                    placeholder = "https://seu-hifi.vercel.app ou ?u=user&p=...",
+                                    onSubmit = { onSetMusicEndpoint(endpointDraft) },
+                                )
+                            }
+                            KairoActionChip("SALVAR", accentActive = true) {
+                                onSetMusicEndpoint(endpointDraft)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "HiFi apenas no Wi-Fi",
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    color = KairoColors.Text,
+                                )
+                                Text(
+                                    text = "No 4G/5G alterna para OPUS automaticamente (fallback seguro)",
+                                    fontFamily = InterFamily,
+                                    fontSize = 11.sp,
+                                    color = KairoColors.Muted,
+                                )
+                            }
+                            KairoFilterChip(
+                                label = if (settings.hifiWifiOnly) "SÓ WI-FI" else "SEMPRE",
+                                selected = settings.hifiWifiOnly,
+                                onClick = { onSetHifiWifiOnly(!settings.hifiWifiOnly) },
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -610,9 +669,9 @@ fun SettingsOverlay(
                 }
             }
 
-            // 4. Armazenamento Offline
+            // 7. Armazenamento Offline & Cache Inteligente
             item {
-                SettingGroup("ARMAZENAMENTO OFFLINE") {
+                SettingGroup("ARMAZENAMENTO & CACHE INTELIGENTE") {
                     val totalPool = (storageStats.usedBytes + storageStats.availableDeviceBytes).coerceAtLeast(1L)
                     val pct = ((storageStats.usedBytes * 100) / totalPool).toInt().coerceIn(2, 100)
                     Row(
@@ -633,20 +692,70 @@ fun SettingsOverlay(
                         )
                     }
                     KairoProgressBar(pct)
+                    Text(
+                        text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Áudio ${formatBytes(storageStats.audioBytes)} · Cache ${formatBytes(storageStats.cacheBytes)}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = KairoColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Cache detalhado · Imagens ${formatBytes(storageStats.imageCacheBytes)} · HTTP ${formatBytes(storageStats.httpCacheBytes)} · Updates ${formatBytes(storageStats.updatesCacheBytes)}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = KairoColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Limite do Cache Inteligente",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = KairoColors.Muted,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CachePreset.entries.forEach { preset ->
+                            KairoFilterChip(
+                                label = preset.label,
+                                selected = settings.cachePreset == preset,
+                                onClick = { onSetCachePreset(preset) },
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Áudio ${formatBytes(storageStats.audioBytes)} · Cache ${formatBytes(storageStats.cacheBytes)}",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.sp,
-                            color = KairoColors.Muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Limpeza inteligente automática",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Poda cache se ultrapassar o limite ou espaço < 500 MB",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.autoSmartCacheClean) "ATIVA" else "MANUAL",
+                            selected = settings.autoSmartCacheClean,
+                            onClick = { onSetAutoSmartCacheClean(!settings.autoSmartCacheClean) },
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("OTIMIZAR", onClick = onOptimizeCache)
+                        }
                         Box(modifier = Modifier.weight(1f)) {
                             KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
                         }

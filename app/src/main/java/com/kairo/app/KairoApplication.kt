@@ -62,7 +62,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         youtubeProvider = YouTubeProvider(httpClient)
         musicProvider = MusicProvider(httpClient, youtubeProvider)
         offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider)
-        mediaManager = MediaManager(this, store, musicProvider)
+        mediaManager = MediaManager(this, store, musicProvider, isWifiProvider = { offlineManager.isWifi.value })
         appUpdateManager = AppUpdateManager(this, httpClient)
         notifications = KairoNotificationHelper(this)
 
@@ -84,9 +84,10 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
                     .build()
             }
             .diskCache {
+                val maxDiskBytes = store.settings.value.cachePreset.imageMaxMb.toLong() * 1024L * 1024L
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .maxSizeBytes(maxDiskBytes)
                     .build()
             }
             .crossfade(true)

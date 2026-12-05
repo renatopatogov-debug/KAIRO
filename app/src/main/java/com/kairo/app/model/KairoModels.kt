@@ -39,9 +39,17 @@ enum class YouTubeProviderMode(val label: String) {
 
 @Serializable
 enum class AudioQuality(val label: String, val maxBitrateBps: Long?) {
+    HIFI("HiFi (FLAC · Servidor)", null),
     HIGH("Máxima (OPUS/AAC)", null),
     BALANCED("Equilibrada (~128 kbps)", 135_000L),
     DATA_SAVER("Economia (<=64 kbps)", 72_000L),
+}
+
+@Serializable
+enum class CachePreset(val label: String, val imageMaxMb: Int, val httpMaxMb: Int) {
+    COMPACT("Compacto · 80 MB", 60, 20),
+    BALANCED("Padrão · 190 MB", 150, 40),
+    GENEROUS("Amplo · 360 MB", 300, 60),
 }
 
 @Serializable
@@ -315,9 +323,12 @@ data class KairoSettings(
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
     val audioQuality: AudioQuality = AudioQuality.HIGH,
+    val hifiWifiOnly: Boolean = true,
     val videoDataSaver: Boolean = false,
     val autoSkipIntro: Boolean = false,
     val notifyNewReleases: Boolean = true,
+    val cachePreset: CachePreset = CachePreset.BALANCED,
+    val autoSmartCacheClean: Boolean = true,
 )
 
 @Serializable

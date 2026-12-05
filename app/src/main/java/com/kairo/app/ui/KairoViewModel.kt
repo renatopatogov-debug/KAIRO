@@ -11,6 +11,7 @@ import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.CachePreset
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedMangaChapter
@@ -1158,6 +1159,16 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         store.updateSettings { it.copy(audioQuality = quality) }
         mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
     }
+
+    fun setHifiWifiOnly(enabled: Boolean) = store.updateSettings { it.copy(hifiWifiOnly = enabled) }
+    fun setMusicEndpoint(endpoint: String) = store.updateSettings { it.copy(musicEndpoint = endpoint.trim()) }
+    fun setCachePreset(preset: CachePreset) {
+        store.updateSettings { it.copy(cachePreset = preset) }
+        offlineManager.runSmartCacheMaintenance(force = false)
+    }
+
+    fun setAutoSmartCacheClean(enabled: Boolean) = store.updateSettings { it.copy(autoSmartCacheClean = enabled) }
+    fun optimizeCacheNow() = offlineManager.runSmartCacheMaintenance(force = true)
 
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }

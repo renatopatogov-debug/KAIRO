@@ -8,17 +8,23 @@ import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastShow
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.Request
 import java.net.URLEncoder
 
 data class LyricLine(
@@ -34,6 +40,181 @@ data class CloudMusicPlaylist(
     val artworkUrl: String? = null,
     val isAccountPlaylist: Boolean = true,
 )
+
+object SpotifyPlaylistParser {
+    private val TARGET_REGEX = Regex("(playlist|album)[/:]([A-Za-z0-9]{10,40})")
+    private val NEXT_DATA_REGEX = Regex(
+        "<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    data class TrackSeed(
+        val title: String,
+        val artist: String,
+        val durationMs: Long = 0L,
+    )
+
+    fun isSpotifyInput(input: String): Boolean {
+        val lower = input.trim().lowercase()
+        return lower.contains("open.spotify.com/") ||
+            lower.contains("spotify.link/") ||
+            lower.contains("spoti.fi/") ||
+            lower.startsWith("spotify:playlist:") ||
+            lower.startsWith("spotify:album:")
+    }
+
+    fun isShortUrl(input: String): Boolean {
+        val lower = input.trim().lowercase()
+        return lower.contains("spotify.link/") || lower.contains("spoti.fi/")
+    }
+
+    fun extractTarget(input: String): Pair<String, String>? {
+        val m = TARGET_REGEX.find(input.trim()) ?: return null
+        return m.groupValues[1].lowercase() to m.groupValues[2]
+    }
+
+    fun formatDurationMs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        if (totalSec <= 0L) return "03:30"
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return "%02d:%02d".format(mins, secs)
+    }
+
+    fun parseEmbedHtml(html: String): Pair<String?, List<TrackSeed>> {
+        val nextJson = NEXT_DATA_REGEX.find(html)?.groupValues?.getOrNull(1) ?: return null to emptyList()
+        val root = runCatching { KairoJson.parseToJsonElement(nextJson).jsonObject }.getOrNull()
+            ?: return null to emptyList()
+        val entity = (((((root["props"] as? JsonObject)
+            ?.get("pageProps") as? JsonObject)
+            ?.get("state") as? JsonObject)
+            ?.get("data") as? JsonObject)
+            ?.get("entity") as? JsonObject) ?: return null to emptyList()
+
+        val name = entity["title"]?.jsonPrimitive?.contentOrNull?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: entity["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+
+        val seeds = (entity["trackList"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.mapNotNull { t ->
+                val title = t["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (title.isBlank()) return@mapNotNull null
+                val artist = t["subtitle"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val dur = t["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+                TrackSeed(title = title, artist = artist, durationMs = dur)
+            } ?: emptyList()
+
+        return name to seeds
+    }
+}
+
+data class HifiTrackMatch(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val suffix: String = "flac",
+    val bitRateKbps: Int = 900,
+    val directStreamUrl: String? = null,
+)
+
+/**
+ * Pure JVM helper for OpenSubsonic/Subsonic (`sachinsenal0x64/hifi`) & simple HiFi REST APIs.
+ */
+object HifiMusicHelper {
+    fun isSubsonicEndpoint(endpoint: String): Boolean {
+        val lower = endpoint.trim().lowercase()
+        return lower.contains("/rest") || lower.contains("u=")
+    }
+
+    private fun baseAndParams(endpoint: String): Pair<String, String> {
+        val trimmed = endpoint.trim()
+        val qIdx = trimmed.indexOf('?')
+        val pathPart = (if (qIdx >= 0) trimmed.substring(0, qIdx) else trimmed).trimEnd('/')
+        val cleanBase = pathPart.removeSuffix("/rest/search3.view").removeSuffix("/rest")
+        val existingQuery = if (qIdx >= 0) trimmed.substring(qIdx + 1) else ""
+        return cleanBase to existingQuery
+    }
+
+    fun buildSubsonicSearchUrl(endpoint: String, query: String): String {
+        val (base, existingQuery) = baseAndParams(endpoint)
+        val encQ = URLEncoder.encode(query.trim(), "UTF-8")
+        val authPart = if (existingQuery.isNotBlank()) "$existingQuery&" else ""
+        return "$base/rest/search3.view?${authPart}v=1.16.1&c=KAIRO&f=json&query=$encQ"
+    }
+
+    fun buildSubsonicStreamUrl(endpoint: String, songId: String): String {
+        val (base, existingQuery) = baseAndParams(endpoint)
+        val encId = URLEncoder.encode(songId.trim(), "UTF-8")
+        val authPart = if (existingQuery.isNotBlank()) "$existingQuery&" else ""
+        return "$base/rest/stream.view?${authPart}v=1.16.1&c=KAIRO&id=$encId&format=raw"
+    }
+
+    fun parseSubsonicSongs(rawJson: String): List<HifiTrackMatch> {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return emptyList()
+        val sr = ((root["subsonic-response"] as? JsonObject)
+            ?.get("searchResult3") as? JsonObject) ?: return emptyList()
+        val songs = (sr["song"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return emptyList()
+        return songs.mapNotNull { s ->
+            val id = s["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val title = s["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (title.isBlank()) return@mapNotNull null
+            val artist = s["artist"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val suffix = s["suffix"]?.jsonPrimitive?.contentOrNull?.lowercase() ?: "flac"
+            val br = s["bitRate"]?.jsonPrimitive?.intOrNull ?: if (suffix == "flac") 900 else 320
+            HifiTrackMatch(id = id, title = title, artist = artist, suffix = suffix, bitRateKbps = br)
+        }
+    }
+
+    fun parseHifiRestSongs(rawJson: String): List<HifiTrackMatch> {
+        val el = runCatching { KairoJson.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
+        val arr = when (el) {
+            is JsonArray -> el
+            is JsonObject -> (el["items"] as? JsonArray)
+                ?: (el["tracks"] as? JsonArray)
+                ?: (el["results"] as? JsonArray)
+                ?: ((el["data"] as? JsonObject)?.get("items") as? JsonArray)
+                ?: (el["data"] as? JsonArray)
+                ?: return emptyList()
+            else -> return emptyList()
+        }
+        return arr.mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: o["name"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: return@mapNotNull null
+            val artist = o["artist"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: ((o["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.trim())
+                ?: ((o["artists"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                    ?.get("name")?.jsonPrimitive?.contentOrNull?.trim()
+                ?: ""
+            val direct = o["OriginalTrackUrl"]?.jsonPrimitive?.contentOrNull
+                ?: o["streamUrl"]?.jsonPrimitive?.contentOrNull
+                ?: o["url"]?.jsonPrimitive?.contentOrNull
+            val quality = o["audioQuality"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                ?: o["suffix"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                ?: "flac"
+            val br = o["bitRate"]?.jsonPrimitive?.intOrNull ?: 900
+            HifiTrackMatch(id = id, title = title, artist = artist, suffix = quality, bitRateKbps = br, directStreamUrl = direct)
+        }
+    }
+
+    fun pickBestMatch(targetTitle: String, targetArtist: String, candidates: List<HifiTrackMatch>): HifiTrackMatch? {
+        if (candidates.isEmpty()) return null
+        val scored = candidates.mapNotNull { c ->
+            val titleSim = TitleMatcher.similarity(targetTitle, c.title)
+            val artistSim = if (targetArtist.isBlank() || c.artist.isBlank()) {
+                0.5
+            } else {
+                TitleMatcher.similarity(targetArtist, c.artist)
+            }
+            val score = titleSim * 0.72 + artistSim * 0.28
+            if (score >= 0.45) c to score else null
+        }
+        return scored.maxByOrNull { it.second }?.first
+    }
+}
 
 object MusicPlaylistParser {
     private val LIST_PARAM_REGEX = Regex("[?&]list=([A-Za-z0-9_-]+)")
@@ -301,9 +482,20 @@ class MusicProvider(
         customMusicEndpoint: String,
         customYtEndpoint: String = "",
         quality: AudioQuality = AudioQuality.HIGH,
+        trackTitle: String = "",
+        trackArtist: String = "",
     ): ResolvedAudioStream? {
-        if (isUsableCustomEndpoint(customMusicEndpoint)) {
-            val base = customMusicEndpoint.trim().trimEnd('/')
+        // 1. Optional HiFi / Lossless (FLAC) mode via Subsonic / OpenSubsonic / HiFi REST instance
+        if (quality == AudioQuality.HIFI && isUsableCustomEndpoint(customMusicEndpoint) && trackTitle.isNotBlank()) {
+            val hifi = runCatching {
+                resolveViaHifiServer(customMusicEndpoint, trackTitle, trackArtist)
+            }.getOrNull()
+            if (hifi != null) return hifi
+        }
+
+        // 2. Optional self-hosted Metrolist/Vivi/FastAPI track endpoint
+        if (isUsableCustomEndpoint(customMusicEndpoint) && !HifiMusicHelper.isSubsonicEndpoint(customMusicEndpoint)) {
+            val base = customMusicEndpoint.trim().trimEnd('/').substringBefore('?')
             val customUrl = runCatching {
                 val raw = http.getTextDirect("$base/stream/$trackId", timeoutMs = 1_800L)
                 val obj = KairoJson.parseToJsonElement(raw).jsonObject
@@ -320,7 +512,69 @@ class MusicProvider(
                 )
             }
         }
-        return youtube.resolveAudioStream(trackId, customYtEndpoint, quality)
+
+        val ytQuality = if (quality == AudioQuality.HIFI) AudioQuality.HIGH else quality
+        return youtube.resolveAudioStream(trackId, customYtEndpoint, ytQuality)
+    }
+
+    private suspend fun resolveViaHifiServer(
+        endpoint: String,
+        trackTitle: String,
+        trackArtist: String,
+    ): ResolvedAudioStream? {
+        val query = "$trackTitle $trackArtist".trim()
+        if (query.isBlank()) return null
+
+        if (HifiMusicHelper.isSubsonicEndpoint(endpoint)) {
+            val searchUrl = HifiMusicHelper.buildSubsonicSearchUrl(endpoint, query)
+            val raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = 4_500L) }.getOrNull() ?: return null
+            val songs = HifiMusicHelper.parseSubsonicSongs(raw)
+            val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
+            val streamUrl = HifiMusicHelper.buildSubsonicStreamUrl(endpoint, best.id)
+            val codec = if (best.suffix.contains("flac", ignoreCase = true)) "FLAC" else best.suffix.uppercase().take(6)
+            return ResolvedAudioStream(
+                url = streamUrl,
+                codec = codec,
+                bitrateKbps = best.bitRateKbps,
+                mimeType = if (codec == "FLAC") "audio/flac" else "audio/mp4",
+                sourceLabel = "KAIRO AUDIO · HIFI",
+            )
+        }
+
+        val base = endpoint.trim().trimEnd('/').substringBefore('?')
+        val encQ = URLEncoder.encode(query, "UTF-8")
+        val raw = runCatching { http.getTextDirect("$base/search/?s=$encQ", timeoutMs = 4_500L) }.getOrNull()
+            ?: runCatching { http.getTextDirect("$base/search?q=$encQ", timeoutMs = 4_500L) }.getOrNull()
+            ?: return null
+        val songs = HifiMusicHelper.parseHifiRestSongs(raw)
+        val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
+
+        var streamUrl = best.directStreamUrl
+        if (streamUrl.isNullOrBlank()) {
+            val trRaw = runCatching { http.getTextDirect("$base/track/?id=${best.id}", timeoutMs = 4_500L) }.getOrNull()
+            if (!trRaw.isNullOrBlank()) {
+                val arr = runCatching { KairoJson.parseToJsonElement(trRaw).jsonArray }.getOrNull()
+                val firstObj = (arr?.firstOrNull() as? JsonObject)
+                    ?: runCatching { KairoJson.parseToJsonElement(trRaw).jsonObject }.getOrNull()
+                streamUrl = firstObj?.get("OriginalTrackUrl")?.jsonPrimitive?.contentOrNull
+                    ?: firstObj?.get("url")?.jsonPrimitive?.contentOrNull
+                    ?: firstObj?.get("streamUrl")?.jsonPrimitive?.contentOrNull
+            }
+        }
+        if (streamUrl.isNullOrBlank()) return null
+
+        val codec = if (best.suffix.contains("flac", ignoreCase = true) || best.suffix == "lossless") {
+            "FLAC"
+        } else {
+            best.suffix.uppercase().take(6).ifBlank { "HIFI" }
+        }
+        return ResolvedAudioStream(
+            url = streamUrl,
+            codec = codec,
+            bitrateKbps = best.bitRateKbps,
+            mimeType = if (codec == "FLAC") "audio/flac" else "audio/mp4",
+            sourceLabel = "KAIRO AUDIO · HIFI",
+        )
     }
 
     suspend fun resolveAudioStreamUrl(
@@ -328,8 +582,10 @@ class MusicProvider(
         customMusicEndpoint: String,
         customYtEndpoint: String = "",
         quality: AudioQuality = AudioQuality.HIGH,
+        trackTitle: String = "",
+        trackArtist: String = "",
     ): String? {
-        return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint, quality)?.url
+        return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint, quality, trackTitle, trackArtist)?.url
     }
 
     fun invalidateAudioCache(trackId: String) {
@@ -383,13 +639,17 @@ class MusicProvider(
     }
 
     /**
-     * Busca título + faixas de qualquer playlist do YT Music / YouTube (por URL ou browseId).
-     * Funciona autenticado (playlists privadas/curtidas) e também sem login para playlists públicas!
+     * Busca título + faixas de playlists do YT Music, YouTube ou Spotify público (por link/URI).
+     * Playlists do Spotify são lidas via página Embed pública (sem API key/Premium) e casadas no YT Music.
      */
     suspend fun fetchPlaylistTracks(
         browseIdOrUrl: String,
         cookieHeader: String? = null,
     ): Pair<String?, List<MusicTrack>> {
+        if (SpotifyPlaylistParser.isSpotifyInput(browseIdOrUrl)) {
+            return importSpotifyPlaylist(browseIdOrUrl)
+        }
+
         val browseId = MusicPlaylistParser.extractPlaylistBrowseId(browseIdOrUrl)
             ?: browseIdOrUrl.trim().takeIf { it.startsWith("VL") || it.startsWith("FE") }
             ?: return null to emptyList()
@@ -399,6 +659,56 @@ class MusicProvider(
         val out = ArrayList<MusicTrack>()
         collectMusicItems(root, out)
         return title to out.distinctBy { it.id }.take(120)
+    }
+
+    private suspend fun importSpotifyPlaylist(rawUrl: String): Pair<String?, List<MusicTrack>> = coroutineScope {
+        var resolvedUrl = rawUrl.trim()
+        if (SpotifyPlaylistParser.isShortUrl(resolvedUrl)) {
+            val redirected = runCatching {
+                val req = Request.Builder()
+                    .url(resolvedUrl)
+                    .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                    .get()
+                    .build()
+                http.directOkHttp.newCall(req).execute().use { res -> res.request.url.toString() }
+            }.getOrNull()
+            if (!redirected.isNullOrBlank()) resolvedUrl = redirected
+        }
+
+        val (targetType, targetId) = SpotifyPlaylistParser.extractTarget(resolvedUrl)
+            ?: return@coroutineScope null to emptyList()
+        val embedHtml = runCatching {
+            http.getTextDirect(
+                "https://open.spotify.com/embed/$targetType/$targetId",
+                headers = mapOf("User-Agent" to KairoHttpClient.BROWSER_UA),
+                timeoutMs = 10_000L,
+            )
+        }.getOrNull() ?: return@coroutineScope null to emptyList()
+
+        val (plTitle, seeds) = SpotifyPlaylistParser.parseEmbedHtml(embedHtml)
+        if (seeds.isEmpty()) return@coroutineScope plTitle to emptyList()
+
+        val sem = Semaphore(6)
+        val matched = seeds.take(35).mapIndexed { index, seed ->
+            async {
+                sem.withPermit {
+                    val q = "${seed.title} ${seed.artist}".trim()
+                    val candidate = runCatching { searchYtMusicInnerTube(q).firstOrNull() }.getOrNull()
+                    index to candidate?.let { c ->
+                        if (c.durationText == "03:30" && seed.durationMs > 0L) {
+                            c.copy(durationText = SpotifyPlaylistParser.formatDurationMs(seed.durationMs))
+                        } else {
+                            c
+                        }
+                    }
+                }
+            }
+        }.awaitAll()
+            .sortedBy { it.first }
+            .mapNotNull { it.second }
+            .distinctBy { it.id }
+
+        plTitle to matched
     }
 
     private fun extractHeaderTitle(el: JsonElement): String? {

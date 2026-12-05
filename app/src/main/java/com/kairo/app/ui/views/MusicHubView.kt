@@ -1448,7 +1448,7 @@ private fun CreateOrImportPlaylistModal(
                 onSubmit = {},
             )
             Text(
-                text = "OU IMPORTAR DO YOUTUBE MUSIC (URL)",
+                text = "OU IMPORTAR DO SPOTIFY / YOUTUBE MUSIC (URL)",
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 10.sp,
                 color = KairoColors.Muted,
@@ -1456,7 +1456,7 @@ private fun CreateOrImportPlaylistModal(
             KairoSearchBar(
                 value = url,
                 onValueChange = { url = it },
-                placeholder = "https://music.youtube.com/playlist?list=...",
+                placeholder = "https://open.spotify.com/playlist/... ou music.youtube.com/...",
                 onSubmit = {},
             )
             Spacer(modifier = Modifier.height(4.dp))

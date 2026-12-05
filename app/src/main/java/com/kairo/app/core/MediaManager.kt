@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.MusicProvider
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,7 @@ class MediaManager(
     private val context: Context,
     private val store: KairoStore,
     private val musicProvider: MusicProvider,
+    private val isWifiProvider: () -> Boolean = { true },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val coordinator = MediaSessionCoordinator()
@@ -359,12 +361,19 @@ class MediaManager(
                 )
             } else {
                 val cfg = store.settings.value
+                val effectiveQuality = if (cfg.audioQuality == AudioQuality.HIFI && cfg.hifiWifiOnly && !isWifiProvider()) {
+                    AudioQuality.HIGH
+                } else {
+                    cfg.audioQuality
+                }
                 val resolved = runCatching {
                     musicProvider.resolveAudioStream(
-                        track.id,
-                        cfg.musicEndpoint,
-                        cfg.youtubeEndpoint,
-                        cfg.audioQuality,
+                        trackId = track.id,
+                        customMusicEndpoint = cfg.musicEndpoint,
+                        customYtEndpoint = cfg.youtubeEndpoint,
+                        quality = effectiveQuality,
+                        trackTitle = track.title,
+                        trackArtist = track.artist,
                     )
                 }.getOrNull()
                 resolvedUrl = resolved?.url

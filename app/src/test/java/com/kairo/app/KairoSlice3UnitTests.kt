@@ -7,13 +7,17 @@ import com.kairo.app.core.GitHubReleaseAssetDto
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.PodcastProgressPolicy
 import com.kairo.app.core.ReleaseAlertPolicy
+import com.kairo.app.core.SmartCachePolicy
 import com.kairo.app.core.YoutubeChunkRangePlanner
 import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.CachePreset
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.providers.AnimeEpisodeNumbering
+import com.kairo.app.providers.HifiMusicHelper
 import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.SfhdParser
+import com.kairo.app.providers.SpotifyPlaylistParser
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeProvider
 import com.kairo.app.providers.YouTubeQualityPolicy
@@ -294,5 +298,81 @@ class KairoSlice3UnitTests {
         )
         assertEquals(0, YouTubeQualityPolicy.selectDefaultVideoIndex(videoStreams, dataSaver = false))
         assertEquals(2, YouTubeQualityPolicy.selectDefaultVideoIndex(videoStreams, dataSaver = true))
+    }
+
+    // ==================== Spotify Importer, HiFi & Smart Cache ====================
+
+    @Test
+    fun `SpotifyPlaylistParser extracts playlist targets and parses embed trackList JSON`() {
+        assertTrue(SpotifyPlaylistParser.isSpotifyInput("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"))
+        assertTrue(SpotifyPlaylistParser.isShortUrl("https://spotify.link/xyz123"))
+        assertEquals(
+            "playlist" to "37i9dQZF1DXcBWIGoYBM5M",
+            SpotifyPlaylistParser.extractTarget("https://open.spotify.com/intl-pt/playlist/37i9dQZF1DXcBWIGoYBM5M?si=1"),
+        )
+        assertEquals(
+            "album" to "4aawyAB9vmqN3uQ7FjRGTy",
+            SpotifyPlaylistParser.extractTarget("spotify:album:4aawyAB9vmqN3uQ7FjRGTy"),
+        )
+        assertEquals("03:57", SpotifyPlaylistParser.formatDurationMs(237_117L))
+
+        val html = """
+            <html><head></head><body>
+            <script id="__NEXT_DATA__" type="application/json">{
+              "props":{"pageProps":{"state":{"data":{"entity":{
+                "title":"Treino Heavy",
+                "trackList":[
+                  {"title":"DtMF","subtitle":"Bad Bunny","duration":237117},
+                  {"title":"Nights","subtitle":"Frank Ocean","duration":307000}
+                ]
+              }}}}}
+            }</script></body></html>
+        """.trimIndent()
+        val (title, seeds) = SpotifyPlaylistParser.parseEmbedHtml(html)
+        assertEquals("Treino Heavy", title)
+        assertEquals(2, seeds.size)
+        assertEquals("DtMF", seeds[0].title)
+        assertEquals("Bad Bunny", seeds[0].artist)
+        assertEquals(237_117L, seeds[0].durationMs)
+    }
+
+    @Test
+    fun `HifiMusicHelper builds Subsonic URLs and picks best lossless track match`() {
+        assertTrue(HifiMusicHelper.isSubsonicEndpoint("https://hifi.example.com?u=dudu&p=123"))
+        assertFalse(HifiMusicHelper.isSubsonicEndpoint("https://hifi-api.example.com"))
+
+        val searchUrl = HifiMusicHelper.buildSubsonicSearchUrl("https://hifi.example.com?u=dudu&p=123", "Daft Punk")
+        assertTrue(searchUrl.startsWith("https://hifi.example.com/rest/search3.view?u=dudu&p=123&v=1.16.1&c=KAIRO&f=json&query=Daft"))
+
+        val streamUrl = HifiMusicHelper.buildSubsonicStreamUrl("https://hifi.example.com?u=dudu&p=123", "tr-42")
+        assertEquals("https://hifi.example.com/rest/stream.view?u=dudu&p=123&v=1.16.1&c=KAIRO&id=tr-42&format=raw", streamUrl)
+
+        val subsonicJson = """
+            {"subsonic-response":{"searchResult3":{"song":[
+              {"id":"1","title":"Random Cover","artist":"Unknown","suffix":"mp3","bitRate":128},
+              {"id":"2","title":"Get Lucky","artist":"Daft Punk","suffix":"flac","bitRate":960}
+            ]}}}
+        """.trimIndent()
+        val songs = HifiMusicHelper.parseSubsonicSongs(subsonicJson)
+        val best = HifiMusicHelper.pickBestMatch("Get Lucky", "Daft Punk", songs)
+        assertNotNull(best)
+        assertEquals("2", best?.id)
+        assertEquals("flac", best?.suffix)
+    }
+
+    @Test
+    fun `SmartCachePolicy respects auto-clean flag, budget limit and low device storage`() {
+        val mb = 1024L * 1024L
+        assertEquals(80L * mb, SmartCachePolicy.budgetBytes(CachePreset.COMPACT))
+        assertEquals(190L * mb, SmartCachePolicy.budgetBytes(CachePreset.BALANCED))
+
+        // Disabled -> never auto-prunes
+        assertFalse(SmartCachePolicy.shouldAutoPrune(300L * mb, 100L * mb, CachePreset.COMPACT, autoCleanEnabled = false))
+        // Healthy cache & space -> keep cache intact
+        assertFalse(SmartCachePolicy.shouldAutoPrune(100L * mb, 2000L * mb, CachePreset.BALANCED, autoCleanEnabled = true))
+        // Exceeds 1.15x budget -> prunes
+        assertTrue(SmartCachePolicy.shouldAutoPrune(120L * mb, 2000L * mb, CachePreset.COMPACT, autoCleanEnabled = true))
+        // Device storage low (< 500 MB) and cache > 24 MB -> prunes
+        assertTrue(SmartCachePolicy.shouldAutoPrune(40L * mb, 350L * mb, CachePreset.GENEROUS, autoCleanEnabled = true))
     }
 }

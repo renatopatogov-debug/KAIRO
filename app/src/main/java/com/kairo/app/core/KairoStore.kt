@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.CachePreset
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedAudioTrack
@@ -80,9 +81,12 @@ class KairoStore(private val context: Context) {
         val MANGA_MODE = stringPreferencesKey("manga_mode")
         val ANIME_AUDIO = stringPreferencesKey("anime_audio")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
+        val HIFI_WIFI_ONLY = booleanPreferencesKey("hifi_wifi_only")
         val VIDEO_DATA_SAVER = booleanPreferencesKey("video_data_saver")
         val AUTO_SKIP_INTRO = booleanPreferencesKey("auto_skip_intro")
         val NOTIFY_NEW_RELEASES = booleanPreferencesKey("notify_new_releases")
+        val CACHE_PRESET = stringPreferencesKey("cache_preset")
+        val AUTO_SMART_CACHE_CLEAN = booleanPreferencesKey("auto_smart_cache_clean")
     }
 
     init {
@@ -102,9 +106,13 @@ class KairoStore(private val context: Context) {
                     ?: AnimeAudioPref.ALL,
                 audioQuality = prefs[Keys.AUDIO_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
                     ?: AudioQuality.HIGH,
+                hifiWifiOnly = prefs[Keys.HIFI_WIFI_ONLY] ?: true,
                 videoDataSaver = prefs[Keys.VIDEO_DATA_SAVER] ?: false,
                 autoSkipIntro = prefs[Keys.AUTO_SKIP_INTRO] ?: false,
                 notifyNewReleases = prefs[Keys.NOTIFY_NEW_RELEASES] ?: true,
+                cachePreset = prefs[Keys.CACHE_PRESET]?.let { runCatching { CachePreset.valueOf(it) }.getOrNull() }
+                    ?: CachePreset.BALANCED,
+                autoSmartCacheClean = prefs[Keys.AUTO_SMART_CACHE_CLEAN] ?: true,
             )
         }
     }
@@ -148,9 +156,12 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.MANGA_MODE] = next.mangaReadingMode.name
                 prefs[Keys.ANIME_AUDIO] = next.animeAudioPref.name
                 prefs[Keys.AUDIO_QUALITY] = next.audioQuality.name
+                prefs[Keys.HIFI_WIFI_ONLY] = next.hifiWifiOnly
                 prefs[Keys.VIDEO_DATA_SAVER] = next.videoDataSaver
                 prefs[Keys.AUTO_SKIP_INTRO] = next.autoSkipIntro
                 prefs[Keys.NOTIFY_NEW_RELEASES] = next.notifyNewReleases
+                prefs[Keys.CACHE_PRESET] = next.cachePreset.name
+                prefs[Keys.AUTO_SMART_CACHE_CLEAN] = next.autoSmartCacheClean
             }
         }
     }
