@@ -11,6 +11,7 @@ import com.kairo.app.core.SmartCachePolicy
 import com.kairo.app.core.YoutubeChunkRangePlanner
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
+import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.providers.AnimeEpisodeNumbering
@@ -20,10 +21,14 @@ import com.kairo.app.providers.SfhdParser
 import com.kairo.app.providers.SpotifyPlaylistParser
 import com.kairo.app.providers.TidalDecodedManifest
 import com.kairo.app.providers.TitleMatcher
+import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeProvider
 import com.kairo.app.providers.YouTubeQualityPolicy
+import com.kairo.app.providers.YtmCatalogParser
+import com.kairo.app.core.KairoJson
 import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -440,5 +445,108 @@ class KairoSlice3UnitTests {
         assertTrue(removedCurrent2)
         assertEquals(1, afterCurRemoved.queue.size)
         assertEquals("3", afterCurRemoved.currentTrack?.id)
+
+        // Enqueue Next & Enqueue Last
+        coord.setQueueAndPlay(tracks, 0) // playing Track 1
+        val track4 = MusicTrack("4", "Track 4", "Art 4")
+        val track5 = MusicTrack("5", "Track 5", "Art 5")
+        val (afterNext, startNow1) = coord.enqueueNext(track4)
+        assertFalse(startNow1)
+        assertEquals(listOf("1", "4", "2", "3"), afterNext.queue.map { it.id })
+
+        val (afterLast, startNow2) = coord.enqueueLast(track5)
+        assertFalse(startNow2)
+        assertEquals(listOf("1", "4", "2", "3", "5"), afterLast.queue.map { it.id })
+
+        coord.updateStreamInfo("OPUS · 160KBPS", "KAIRO AUDIO · YT FALLBACK", false, hifiFallbackNote = "HiFi offline")
+        assertEquals("HiFi offline", coord.state.hifiFallbackNote)
+    }
+
+    @Test
+    fun `YouTubeParser parses channel browse lockupViewModel and metadata`() {
+        val raw = """
+            {
+              "metadata": {
+                "channelMetadataRenderer": {
+                  "title": "Dev Channel",
+                  "description": "Coding tutorials",
+                  "avatar": {"thumbnails": [{"url": "https://yt3.ggpht.com/avatar.jpg"}]}
+                }
+              },
+              "header": {
+                "pageHeaderViewModel": {
+                  "metadata": {
+                    "contentMetadataViewModel": {
+                      "metadataRows": [
+                        {"metadataParts": [{"text": {"content": "@devchan"}}, {"text": {"content": "1,2 mi de inscritos"}}]}
+                      ]
+                    }
+                  }
+                }
+              },
+              "contents": {
+                "lockupViewModel": {
+                  "contentId": "abc12345678",
+                  "metadata": {
+                    "lockupMetadataViewModel": {
+                      "title": {"content": "Kotlin Deep Dive"},
+                      "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [{"text": {"content": "10 mil"}}]}]}}
+                    }
+                  },
+                  "contentImage": {
+                    "thumbnailViewModel": {
+                      "image": {"sources": [{"url": "https://i.ytimg.com/vi/abc12345678/hq720.jpg"}]},
+                      "overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": {"text": "12:34"}}]}}]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val detail = YouTubeParser.parseChannelBrowseJson(
+            KairoJson.parseToJsonElement(raw).jsonObject,
+            FollowedChannel("UC1234567890123456789012", "Fallback"),
+        )
+        assertEquals("Dev Channel", detail.channel.name)
+        assertEquals("@devchan", detail.channel.handle)
+        assertEquals("1,2 mi de inscritos", detail.subscriberText)
+        assertEquals(1, detail.videos.size)
+        assertEquals("abc12345678", detail.videos[0].videoId)
+        assertEquals("12:34", detail.videos[0].durationText)
+    }
+
+    @Test
+    fun `YtmCatalogParser parses artists, albums, and artist discography`() {
+        val artistSearchJson = """
+            {"contents":{"musicResponsiveListItemRenderer":{
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"UCRr1xG_2WIDs18a6cIiCxeA","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}},
+              "flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Daft Punk"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artista • 67 mi ouvintes"}]}}}
+              ],
+              "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/x=w120-h120"}]}}}
+            }}}
+        """.trimIndent()
+        val artists = YtmCatalogParser.parseArtists(KairoJson.parseToJsonElement(artistSearchJson).jsonObject)
+        assertEquals(1, artists.size)
+        assertEquals("UCRr1xG_2WIDs18a6cIiCxeA", artists[0].browseId)
+        assertEquals("Daft Punk", artists[0].name)
+        assertTrue(artists[0].thumbnailUrl?.contains("=w544-h544") == true)
+
+        val albumSearchJson = """
+            {"contents":{"musicResponsiveListItemRenderer":{
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_K8qWMWVqXGi","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}},
+              "flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Random Access Memories"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Álbum • Daft Punk • 2013"}]}}}
+              ]
+            }}}
+        """.trimIndent()
+        val albums = YtmCatalogParser.parseAlbums(KairoJson.parseToJsonElement(albumSearchJson).jsonObject)
+        assertEquals(1, albums.size)
+        assertEquals("MPREb_K8qWMWVqXGi", albums[0].browseId)
+        assertEquals("Random Access Memories", albums[0].title)
+        assertEquals("Daft Punk", albums[0].artist)
+        assertEquals("2013", albums[0].yearText)
     }
 }

@@ -378,6 +378,7 @@ fun KairoMiniPlayer(
         0f
     }
     val shortCodec = audio.codecLabel.substringBefore(" · ").ifBlank { "AUDIO" }
+    val codecPill = if (audio.hifiFallbackNote != null) "${shortCodec}·YT" else shortCodec
 
     Column(
         modifier = modifier
@@ -431,7 +432,7 @@ fun KairoMiniPlayer(
                     else -> "PAUSADO"
                 }
                 Text(
-                    text = "${track.artist} · $status · $shortCodec",
+                    text = "${track.artist} · $status · $codecPill",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 10.sp,
                     color = KairoColors.Muted,
@@ -725,5 +726,40 @@ fun formatBytes(bytes: Long): String {
         "%.1f GB".format(mb / 1024.0)
     } else {
         "%.0f MB".format(mb)
+    }
+}
+
+@Composable
+fun KairoToastPill(
+    message: String?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (message.isNullOrBlank()) return
+    val accent = LocalKairoAccent.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(KairoColors.Surface2.copy(alpha = 0.96f))
+            .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onDismiss)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accent),
+        )
+        Text(
+            text = message,
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = 11.sp,
+            color = KairoColors.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

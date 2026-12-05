@@ -17,6 +17,8 @@ import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -24,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -34,12 +38,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.ui.KairoViewModel
 import com.kairo.app.ui.components.KairoBottomNav
 import com.kairo.app.ui.components.KairoHeader
 import com.kairo.app.ui.components.KairoMiniPlayer
+import com.kairo.app.ui.components.KairoToastPill
 import com.kairo.app.ui.components.OfflineBanner
 import com.kairo.app.ui.components.formatBytes
 import com.kairo.app.ui.overlays.AnimeDetailOverlay
@@ -53,10 +59,12 @@ import com.kairo.app.ui.overlays.VideoPlayerOverlay
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.KairoTheme
 import com.kairo.app.ui.views.HomeTabView
+import com.kairo.app.ui.views.MusicArtistDetailOverlay
 import com.kairo.app.ui.views.MusicHubTabView
 import com.kairo.app.ui.views.MusicPlaylistDetailOverlay
 import com.kairo.app.ui.views.OtakuHubTabView
 import com.kairo.app.ui.views.PodcastShowDetailOverlay
+import com.kairo.app.ui.views.YouTubeChannelDetailOverlay
 import com.kairo.app.ui.views.YouTubeTabView
 import kotlinx.coroutines.launch
 
@@ -153,6 +161,8 @@ private fun KairoRootScreen(
     val ytSearchResults by viewModel.ytSearchResults.collectAsState()
     val ytChannelResults by viewModel.ytChannelResults.collectAsState()
     val ytLoading by viewModel.ytLoading.collectAsState()
+    val selectedYouTubeChannel by viewModel.selectedYouTubeChannel.collectAsState()
+    val ytChannelLoading by viewModel.ytChannelLoading.collectAsState()
 
     val animeCatalog by viewModel.animeCatalog.collectAsState()
     val animeCategories by viewModel.animeCategories.collectAsState()
@@ -163,11 +173,19 @@ private fun KairoRootScreen(
     val mangaFilter by viewModel.mangaFilter.collectAsState()
     val mangaLoading by viewModel.mangaLoading.collectAsState()
 
+    val musicSearchFilter by viewModel.musicSearchFilter.collectAsState()
     val musicSearchResults by viewModel.musicSearchResults.collectAsState()
+    val musicArtistResults by viewModel.musicArtistResults.collectAsState()
+    val musicAlbumResults by viewModel.musicAlbumResults.collectAsState()
+    val selectedMusicArtist by viewModel.selectedMusicArtist.collectAsState()
+    val musicArtistLoading by viewModel.musicArtistLoading.collectAsState()
     val musicCloudPlaylists by viewModel.musicCloudPlaylists.collectAsState()
     val musicAccountLikedTracks by viewModel.musicAccountLikedTracks.collectAsState()
     val musicLoading by viewModel.musicLoading.collectAsState()
     val musicImportingPlaylist by viewModel.musicImportingPlaylist.collectAsState()
+    val hifiTestResult by viewModel.hifiTestResult.collectAsState()
+    val hifiTesting by viewModel.hifiTesting.collectAsState()
+    val toastMessage by viewModel.toastMessage.collectAsState()
     val podcastEpisodes by viewModel.podcastEpisodes.collectAsState()
     val podcastShows by viewModel.podcastShows.collectAsState()
     val podcastSearchShows by viewModel.podcastSearchShows.collectAsState()
@@ -194,6 +212,8 @@ private fun KairoRootScreen(
         googleLoginOpen ||
         musicPlayerOpen ||
         activeMusicCollection != null ||
+        selectedMusicArtist != null ||
+        selectedYouTubeChannel != null ||
         selectedPodcastShow != null ||
         settingsOpen ||
         selectedAnime != null ||
@@ -206,6 +226,8 @@ private fun KairoRootScreen(
             googleLoginOpen -> viewModel.closeGoogleLogin()
             musicPlayerOpen -> viewModel.closeMusicPlayer()
             activeMusicCollection != null -> viewModel.closeMusicCollection()
+            selectedMusicArtist != null -> viewModel.closeMusicArtist()
+            selectedYouTubeChannel != null -> viewModel.closeYouTubeChannel()
             selectedPodcastShow != null -> viewModel.closePodcastShow()
             settingsOpen -> viewModel.closeSettings()
             selectedAnime != null -> viewModel.closeAnimeDetail()
@@ -272,11 +294,15 @@ private fun KairoRootScreen(
                         accountWatchLater = ytAccountWatchLater,
                         searchResults = ytSearchResults,
                         channelResults = ytChannelResults,
+                        recentSearches = library.recentYouTubeSearches,
                         isLoading = ytLoading,
                         onSearch = { viewModel.searchYouTube(it) },
+                        onClearSearchHistory = { viewModel.clearSearchHistory("youtube") },
                         onFollowInput = { viewModel.followChannelByInput(it) },
                         onToggleFollow = { viewModel.toggleFollowChannel(it) },
-                        onToggleQueue = { viewModel.store.toggleYouTubeQueue(it) },
+                        onOpenChannel = { viewModel.openYouTubeChannel(it) },
+                        onOpenChannelFromVideo = { viewModel.openYouTubeChannelFromVideo(it) },
+                        onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
                         onRefreshFeed = {
                             if (googleAccount.isConnected) viewModel.syncGoogleAccount()
                             else viewModel.refreshYouTubeFeeds()
@@ -326,6 +352,10 @@ private fun KairoRootScreen(
                         cloudPlaylists = musicCloudPlaylists,
                         accountLikedTracks = musicAccountLikedTracks,
                         searchResults = musicSearchResults,
+                        artistResults = musicArtistResults,
+                        albumResults = musicAlbumResults,
+                        searchFilter = musicSearchFilter,
+                        recentSearches = library.recentMusicSearches,
                         audioState = audioState,
                         downloadingIds = audioDownloadingIds,
                         isLoading = musicLoading,
@@ -336,6 +366,15 @@ private fun KairoRootScreen(
                         podcastSearchEpisodes = podcastSearchEpisodes,
                         podcastLoading = podcastLoading,
                         onSearch = { viewModel.searchMusic(it) },
+                        onSelectSearchFilter = { f, q -> viewModel.setMusicSearchFilter(f, q) },
+                        onClearSearchHistory = { viewModel.clearSearchHistory("music") },
+                        onOpenArtist = { a -> viewModel.openMusicArtist(a.browseId, a.name, a.thumbnailUrl) },
+                        onOpenArtistByTrack = { tr ->
+                            viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+                        },
+                        onOpenAlbum = { alb -> viewModel.openMusicAlbum(alb) },
+                        onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+                        onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
                         onLoadPodcasts = { viewModel.loadPodcastHome() },
                         onSearchPodcasts = { viewModel.searchPodcasts(it) },
                         onOpenPodcastShow = { viewModel.openPodcastShow(it) },
@@ -343,12 +382,12 @@ private fun KairoRootScreen(
                         onPlayTracks = { list, idx, shuf -> viewModel.playMusicTracks(list, idx, shuf) },
                         onOpenCollection = { viewModel.openMusicCollection(it) },
                         onQuickPlayCollection = { viewModel.quickPlayMusicCollection(it) },
-                        onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
-                        onDownloadTrack = { viewModel.offlineManager.downloadAudioTrack(it) },
+                        onToggleLike = { viewModel.toggleLikeTrack(it) },
+                        onDownloadTrack = { viewModel.downloadMusicTrack(it) },
                         onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
                         onCreateLocalPlaylist = { viewModel.store.createPlaylist(it) },
                         onImportPlaylistUrl = { name, url -> viewModel.importMusicPlaylistFromUrl(name, url) },
-                        onAddToPlaylist = { plId, tr -> viewModel.store.addTrackToPlaylist(plId, tr) },
+                        onAddToPlaylist = { plId, tr -> viewModel.addMusicTrackToPlaylist(plId, tr) },
                         onConnectGoogle = { viewModel.openGoogleLogin() },
                         bottomPaddingDp = contentBottomPaddingDp,
                     )
@@ -379,7 +418,48 @@ private fun KairoRootScreen(
             )
         }
 
-        // Music Playlist Detail Overlay
+        // Music Artist Detail Overlay (rendered beneath Playlist/Album detail so opening an album stacks cleanly)
+        selectedMusicArtist?.let { artist ->
+            val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
+            val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
+            MusicArtistDetailOverlay(
+                artist = artist,
+                isLoading = musicArtistLoading,
+                audioState = audioState,
+                likedIds = likedIds,
+                downloadedIds = downloadedAudioIds,
+                downloadingIds = audioDownloadingIds,
+                onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
+                onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+                onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
+                onOpenAlbum = { viewModel.openMusicAlbum(it) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onDownloadTrack = { viewModel.downloadMusicTrack(it) },
+                onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+                onOpenMusicPlayer = { viewModel.openMusicPlayer() },
+                onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
+                onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
+                onClose = { viewModel.closeMusicArtist() },
+            )
+        }
+
+        // YouTube Channel Detail Overlay
+        selectedYouTubeChannel?.let { detail ->
+            val queueIds = library.youtubeQueue.map { it.videoId }.toSet()
+            val followed = library.followedChannels.any { it.channelId == detail.channel.channelId }
+            YouTubeChannelDetailOverlay(
+                detail = detail,
+                isLoading = ytChannelLoading,
+                isFollowed = followed,
+                queueVideoIds = queueIds,
+                onToggleFollow = { viewModel.toggleFollowChannel(detail.channel) },
+                onPlayVideo = { viewModel.playYouTubeVideo(it) },
+                onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
+                onClose = { viewModel.closeYouTubeChannel() },
+            )
+        }
+
+        // Music Playlist / Album Detail Overlay
         activeMusicCollection?.let { col ->
             val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
             val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
@@ -391,13 +471,19 @@ private fun KairoRootScreen(
                 downloadedIds = downloadedAudioIds,
                 downloadingIds = audioDownloadingIds,
                 onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
-                onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
-                onDownloadTrack = { viewModel.offlineManager.downloadAudioTrack(it) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onDownloadTrack = { viewModel.downloadMusicTrack(it) },
                 onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
                 onDownloadAllOffline = { tracks -> viewModel.downloadPlaylistOffline(tracks) },
                 onDeleteLocalPlaylist = if (col.localPlaylistId != null) {
                     { id -> viewModel.store.deletePlaylist(id) }
                 } else null,
+                onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+                onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
+                onOpenArtistByTrack = { tr ->
+                    viewModel.closeMusicCollection()
+                    viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+                },
                 onOpenMusicPlayer = { viewModel.openMusicPlayer() },
                 onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
                 onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
@@ -413,7 +499,10 @@ private fun KairoRootScreen(
                 offlineMode = offlineMode,
                 currentTrackId = audioState.currentTrack?.id,
                 downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet(),
+                recentSearches = library.recentOmniSearches,
                 onQueryChange = { viewModel.runOmniSearch(it) },
+                onRecordHistory = { viewModel.recordSearchHistory("omni", it) },
+                onClearHistory = { viewModel.clearSearchHistory("omni") },
                 onResumeContinue = { viewModel.resumeContinueItem(it) },
                 onOpenFavorite = { viewModel.openFavoriteItem(it) },
                 onOpenDownloadedManga = { dl ->
@@ -508,6 +597,8 @@ private fun KairoRootScreen(
                 googleAccount = googleAccount,
                 appUpdate = appUpdateState,
                 releaseCheckStatus = releaseCheckStatus,
+                hifiTestResult = hifiTestResult,
+                hifiTesting = hifiTesting,
                 library = library,
                 storageStats = storageStats,
                 onConnectGoogle = { viewModel.openGoogleLogin() },
@@ -519,6 +610,7 @@ private fun KairoRootScreen(
                 onSetAudioQuality = { viewModel.setAudioQuality(it) },
                 onSetHifiWifiOnly = { viewModel.setHifiWifiOnly(it) },
                 onSetMusicEndpoint = { viewModel.setMusicEndpoint(it) },
+                onTestHifiConnection = { viewModel.testHifiConnection(it) },
                 onSetNormalizeAudio = { viewModel.setNormalizeAudio(it) },
                 onSetSoftAudioFade = { viewModel.setSoftAudioFade(it) },
                 onSetCachePreset = { viewModel.setCachePreset(it) },
@@ -581,8 +673,12 @@ private fun KairoRootScreen(
                 onSelectQueueIndex = { viewModel.mediaManager.playQueueIndex(it) },
                 onRemoveQueueIndex = { viewModel.mediaManager.removeQueueIndex(it) },
                 onSaveQueueAsPlaylist = { viewModel.saveCurrentQueueAsPlaylist() },
-                onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
-                onDownloadTrack = { viewModel.offlineManager.downloadAudioTrack(it) },
+                onOpenArtist = { tr ->
+                    viewModel.closeMusicPlayer()
+                    viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+                },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onDownloadTrack = { viewModel.downloadMusicTrack(it) },
                 onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
                 onCollapse = { viewModel.closeMusicPlayer() },
             )
@@ -624,6 +720,22 @@ private fun KairoRootScreen(
                     }
                 },
                 onClose = { viewModel.closeVideoPlayer() },
+            )
+        }
+
+        // Subtle Industrial Toast Feedback
+        AnimatedVisibility(
+            visible = !toastMessage.isNullOrBlank() && !isInPipMode,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = if (hasMiniPlayer && !musicPlayerOpen) 136.dp else 72.dp),
+        ) {
+            KairoToastPill(
+                message = toastMessage,
+                onDismiss = { viewModel.dismissToast() },
             )
         }
     }

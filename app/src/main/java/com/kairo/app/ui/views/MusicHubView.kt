@@ -35,9 +35,12 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +66,10 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.model.KairoLibrarySnapshot
+import com.kairo.app.model.MusicAlbumSummary
+import com.kairo.app.model.MusicArtistDetail
+import com.kairo.app.model.MusicArtistSummary
+import com.kairo.app.model.MusicSearchFilter
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastPlaybackProgress
@@ -99,6 +106,10 @@ fun MusicHubTabView(
     cloudPlaylists: List<CloudMusicPlaylist>,
     accountLikedTracks: List<MusicTrack>,
     searchResults: List<MusicTrack>,
+    artistResults: List<MusicArtistSummary> = emptyList(),
+    albumResults: List<MusicAlbumSummary> = emptyList(),
+    searchFilter: MusicSearchFilter = MusicSearchFilter.ALL,
+    recentSearches: List<String> = emptyList(),
     audioState: AudioSessionState,
     downloadingIds: Set<String>,
     isLoading: Boolean,
@@ -109,6 +120,13 @@ fun MusicHubTabView(
     podcastSearchEpisodes: List<PodcastEpisode> = emptyList(),
     podcastLoading: Boolean = false,
     onSearch: (String) -> Unit,
+    onSelectSearchFilter: (MusicSearchFilter, String) -> Unit = { _, _ -> },
+    onClearSearchHistory: () -> Unit = {},
+    onOpenArtist: (MusicArtistSummary) -> Unit = {},
+    onOpenArtistByTrack: (MusicTrack) -> Unit = {},
+    onOpenAlbum: (MusicAlbumSummary) -> Unit = {},
+    onPlayNextTrack: (MusicTrack) -> Unit = {},
+    onEnqueueTrack: (MusicTrack) -> Unit = {},
     onLoadPodcasts: () -> Unit = {},
     onSearchPodcasts: (String) -> Unit = {},
     onOpenPodcastShow: (PodcastShow) -> Unit = {},
@@ -332,51 +350,219 @@ fun MusicHubTabView(
                                 )
                             }
                         }
+                        if (recentSearches.isNotEmpty() && !showingMusicSearch && effectiveTab != 2) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "RECENTES:",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 10.sp,
+                                    color = KairoColors.Muted,
+                                )
+                                recentSearches.forEach { term ->
+                                    KairoFilterChip(
+                                        label = term,
+                                        selected = false,
+                                        onClick = {
+                                            query = term
+                                            submittedMusicQuery = term
+                                            onSearch(term)
+                                        },
+                                    )
+                                }
+                                KairoActionChip("×", onClick = onClearSearchHistory)
+                            }
+                        }
                     }
                 }
             }
 
             if (showingMusicSearch) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoSectionHeader("Resultados", "\"$submittedMusicQuery\"")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoSectionHeader("Resultados", "\"$submittedMusicQuery\"")
+                            }
+                            KairoActionChip("× LIMPAR") {
+                                query = ""
+                                submittedMusicQuery = ""
+                                onSearch("")
+                            }
                         }
-                        KairoActionChip("× LIMPAR") {
-                            query = ""
-                            submittedMusicQuery = ""
-                            onSearch("")
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            MusicSearchFilter.entries.forEach { f ->
+                                KairoFilterChip(
+                                    label = f.label,
+                                    selected = searchFilter == f,
+                                    onClick = { onSelectSearchFilter(f, submittedMusicQuery) },
+                                )
+                            }
                         }
                     }
                 }
                 if (isLoading) {
-                    item { LoadingRow("Buscando músicas...") }
-                } else if (searchResults.isEmpty()) {
+                    item { LoadingRow("Buscando músicas, artistas e álbuns...") }
+                } else if (searchResults.isEmpty() && artistResults.isEmpty() && albumResults.isEmpty()) {
                     item { EmptyBox("Nenhum resultado para \"$submittedMusicQuery\".") }
                 } else {
-                    itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
-                        val isOff = downloadedIds.contains(track.id)
-                        val isLiked = library.savedTracks.any { it.id == track.id && it.isLiked }
-                        MusicRichTrackRow(
-                            index = idx + 1,
-                            track = track,
-                            isCurrent = audioState.currentTrack?.id == track.id,
-                            isOffline = isOff,
-                            isDownloading = downloadingIds.contains(track.id),
-                            isLiked = isLiked,
-                            onPlay = { onPlayTracks(searchResults, idx, false) },
-                            onToggleLike = { onToggleLike(track) },
-                            onDownloadOrDelete = {
-                                if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
-                            },
-                            onAddToPlaylist = if (library.playlists.isNotEmpty()) {
-                                { playlistPickerTrack = track }
-                            } else null,
-                        )
+                    if (artistResults.isNotEmpty()) {
+                        item {
+                            KairoSectionHeader("Artistas", "${artistResults.size}")
+                        }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(artistResults, key = { it.browseId }) { artist ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(116.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(KairoColors.Surface)
+                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+                                            .clickable { onOpenArtist(artist) }
+                                            .padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(72.dp)
+                                                .clip(CircleShape)
+                                                .background(KairoColors.Skeleton)
+                                                .border(1.dp, KairoColors.LineStrong, CircleShape),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (!artist.thumbnailUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = artist.thumbnailUrl,
+                                                    contentDescription = artist.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = artist.name.take(2).uppercase(),
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = KairoColors.Muted,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = artist.name,
+                                            fontFamily = InterFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            color = KairoColors.Text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = artist.subtitle,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 9.sp,
+                                            color = KairoColors.Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (albumResults.isNotEmpty()) {
+                        item {
+                            KairoSectionHeader("Álbuns", "${albumResults.size}")
+                        }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(albumResults, key = { it.browseId }) { album ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(126.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(KairoColors.Surface)
+                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                            .clickable { onOpenAlbum(album) }
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(KairoColors.Skeleton),
+                                        ) {
+                                            if (!album.thumbnailUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = album.thumbnailUrl,
+                                                    contentDescription = album.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = album.title,
+                                            fontFamily = InterFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            color = KairoColors.Text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, album.yearText.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 10.sp,
+                                            color = KairoColors.Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (searchResults.isNotEmpty()) {
+                        item {
+                            KairoSectionHeader("Faixas", "${searchResults.size}")
+                        }
+                        itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
+                            val isOff = downloadedIds.contains(track.id)
+                            val isLiked = library.savedTracks.any { it.id == track.id && it.isLiked }
+                            MusicRichTrackRow(
+                                index = idx + 1,
+                                track = track,
+                                isCurrent = audioState.currentTrack?.id == track.id,
+                                isOffline = isOff,
+                                isDownloading = downloadingIds.contains(track.id),
+                                isLiked = isLiked,
+                                onPlay = { onPlayTracks(searchResults, idx, false) },
+                                onToggleLike = { onToggleLike(track) },
+                                onDownloadOrDelete = {
+                                    if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
+                                },
+                                onAddToPlaylist = if (library.playlists.isNotEmpty()) {
+                                    { playlistPickerTrack = track }
+                                } else null,
+                                onPlayNext = { onPlayNextTrack(track) },
+                                onEnqueue = { onEnqueueTrack(track) },
+                                onOpenArtist = { onOpenArtistByTrack(track) },
+                            )
+                        }
                     }
                 }
             } else when (effectiveTab) {
@@ -741,6 +927,9 @@ fun MusicPlaylistDetailOverlay(
     onDeleteOfflineTrack: (String) -> Unit,
     onDownloadAllOffline: (List<MusicTrack>) -> Unit,
     onDeleteLocalPlaylist: ((String) -> Unit)?,
+    onPlayNextTrack: ((MusicTrack) -> Unit)? = null,
+    onEnqueueTrack: ((MusicTrack) -> Unit)? = null,
+    onOpenArtistByTrack: ((MusicTrack) -> Unit)? = null,
     onOpenMusicPlayer: () -> Unit,
     onToggleMiniPlay: () -> Unit,
     onNextMiniTrack: () -> Unit,
@@ -947,6 +1136,9 @@ fun MusicPlaylistDetailOverlay(
                             if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
                         },
                         onAddToPlaylist = null,
+                        onPlayNext = onPlayNextTrack?.let { cb -> { cb(track) } },
+                        onEnqueue = onEnqueueTrack?.let { cb -> { cb(track) } },
+                        onOpenArtist = onOpenArtistByTrack?.let { cb -> { cb(track) } },
                     )
                 }
             }
@@ -1292,8 +1484,12 @@ private fun MusicRichTrackRow(
     onToggleLike: () -> Unit,
     onDownloadOrDelete: () -> Unit,
     onAddToPlaylist: (() -> Unit)?,
+    onPlayNext: (() -> Unit)? = null,
+    onEnqueue: (() -> Unit)? = null,
+    onOpenArtist: (() -> Unit)? = null,
 ) {
     val accent = LocalKairoAccent.current
+    var menuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1354,7 +1550,13 @@ private fun MusicRichTrackRow(
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .let { mod ->
+                            if (onOpenArtist != null && track.artist.isNotBlank()) {
+                                mod.clickable(onClick = onOpenArtist)
+                            } else mod
+                        },
                 )
                 if (!resumeLabel.isNullOrBlank()) {
                     Text(
@@ -1397,6 +1599,74 @@ private fun MusicRichTrackRow(
                     .size(21.dp)
                     .clickable(onClick = onDownloadOrDelete),
             )
+        }
+        if (onPlayNext != null || onEnqueue != null || onOpenArtist != null) {
+            Box {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = "Mais ações",
+                    tint = KairoColors.Muted,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable { menuExpanded = true },
+                )
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier.background(KairoColors.Surface2),
+                ) {
+                    if (onPlayNext != null) {
+                        DropdownMenuItem(
+                            text = { Text("Tocar a seguir", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
+                            onClick = {
+                                menuExpanded = false
+                                onPlayNext()
+                            },
+                        )
+                    }
+                    if (onEnqueue != null) {
+                        DropdownMenuItem(
+                            text = { Text("Adicionar à fila", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
+                            onClick = {
+                                menuExpanded = false
+                                onEnqueue()
+                            },
+                        )
+                    }
+                    if (onOpenArtist != null && track.artist.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text("Ir para o Artista", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenArtist()
+                            },
+                        )
+                    }
+                    if (onAddToPlaylist != null) {
+                        DropdownMenuItem(
+                            text = { Text("Adicionar à playlist", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isOffline) "Remover do offline" else "Baixar offline",
+                                fontFamily = InterFamily,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDownloadOrDelete()
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -1688,6 +1958,227 @@ fun PodcastShowDetailOverlay(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun MusicArtistDetailOverlay(
+    artist: MusicArtistDetail,
+    isLoading: Boolean,
+    audioState: AudioSessionState,
+    likedIds: Set<String>,
+    downloadedIds: Set<String>,
+    downloadingIds: Set<String>,
+    onPlayTracks: (List<MusicTrack>, Int, Boolean) -> Unit,
+    onPlayNextTrack: (MusicTrack) -> Unit,
+    onEnqueueTrack: (MusicTrack) -> Unit,
+    onOpenAlbum: (MusicAlbumSummary) -> Unit,
+    onToggleLike: (MusicTrack) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit,
+    onDeleteOfflineTrack: (String) -> Unit,
+    onOpenMusicPlayer: () -> Unit,
+    onToggleMiniPlay: () -> Unit,
+    onNextMiniTrack: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KairoColors.Bg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KairoActionChip("← VOLTAR", onClick = onClose)
+                if (artist.topTracks.isNotEmpty()) {
+                    KairoActionChip("▶ TOCAR TOP", accentActive = true) {
+                        onPlayTracks(artist.topTracks, 0, false)
+                    }
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(92.dp)
+                                .clip(CircleShape)
+                                .background(KairoColors.Skeleton)
+                                .border(1.dp, KairoColors.LineStrong, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!artist.avatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = artist.avatarUrl,
+                                    contentDescription = artist.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Text(
+                                    text = artist.name.take(2).uppercase(),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    color = KairoColors.Muted,
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("ARTISTA", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                            Text(
+                                text = artist.name,
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                color = KairoColors.Text,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (artist.subtitle.isNotBlank()) {
+                                Text(
+                                    text = artist.subtitle,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.sp,
+                                    color = KairoColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!artist.description.isNullOrBlank()) {
+                    item {
+                        Text(
+                            text = artist.description,
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (isLoading && artist.topTracks.isEmpty() && artist.albums.isEmpty()) {
+                    item { LoadingRow("Carregando discografia do artista...") }
+                }
+
+                if (artist.topTracks.isNotEmpty()) {
+                    item {
+                        KairoSectionHeader("Músicas Populares", "${artist.topTracks.size}")
+                    }
+                    itemsIndexed(artist.topTracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+                        val isOff = downloadedIds.contains(track.id)
+                        MusicRichTrackRow(
+                            index = idx + 1,
+                            track = track,
+                            isCurrent = audioState.currentTrack?.id == track.id,
+                            isOffline = isOff,
+                            isDownloading = downloadingIds.contains(track.id),
+                            isLiked = likedIds.contains(track.id),
+                            onPlay = { onPlayTracks(artist.topTracks, idx, false) },
+                            onToggleLike = { onToggleLike(track) },
+                            onDownloadOrDelete = {
+                                if (isOff) onDeleteOfflineTrack(track.id) else onDownloadTrack(track)
+                            },
+                            onAddToPlaylist = null,
+                            onPlayNext = { onPlayNextTrack(track) },
+                            onEnqueue = { onEnqueueTrack(track) },
+                        )
+                    }
+                }
+
+                if (artist.albums.isNotEmpty()) {
+                    item {
+                        KairoSectionHeader("Álbuns & Singles", "${artist.albums.size}")
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(artist.albums, key = { it.browseId }) { album ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(126.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(KairoColors.Surface)
+                                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                        .clickable { onOpenAlbum(album) }
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(KairoColors.Skeleton),
+                                    ) {
+                                        if (!album.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = album.thumbnailUrl,
+                                                contentDescription = album.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = album.title,
+                                        fontFamily = InterFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = KairoColors.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (album.yearText.isNotBlank()) {
+                                        Text(
+                                            text = album.yearText,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 10.sp,
+                                            color = KairoColors.Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (audioState.hasTrack) {
+            KairoMiniPlayer(
+                audio = audioState,
+                onOpenMusic = onOpenMusicPlayer,
+                onTogglePlay = onToggleMiniPlay,
+                onNext = onNextMiniTrack,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }

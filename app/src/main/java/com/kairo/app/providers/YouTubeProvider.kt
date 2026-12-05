@@ -6,6 +6,7 @@ import com.kairo.app.core.SapisidAuth
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.VideoStreamCandidate
+import com.kairo.app.model.YouTubeChannelDetail
 import com.kairo.app.model.YouTubeProviderMode
 import com.kairo.app.model.YouTubeVideo
 import kotlinx.serialization.json.JsonArray
@@ -91,6 +92,7 @@ data class ResolvedAudioStream(
     val headers: Map<String, String> = emptyMap(),
     val sourceLabel: String = "KAIRO AUDIO · DIRECT",
     val inlineDashMpdXml: String? = null,
+    val hifiFallbackNote: String? = null,
 ) {
     val codecBadge: String
         get() = if (bitrateKbps > 0) "$codec · ${bitrateKbps}KBPS" else codec
@@ -168,6 +170,146 @@ object YouTubeParser {
         }.toList()
 
         return channelName to videos
+    }
+
+    /**
+     * Parses YouTube Web InnerTube `/browse` channel response (`lockupViewModel`,
+     * `videoRenderer`, `channelMetadataRenderer`, `pageHeaderViewModel`).
+     */
+    fun parseChannelBrowseJson(root: JsonObject, fallback: FollowedChannel): YouTubeChannelDetail {
+        val channelMeta = findFirstObj(root, "channelMetadataRenderer")
+        val pageHeader = findFirstObj(root, "pageHeaderViewModel")
+        val title = channelMeta?.get("title")?.jsonPrimitive?.contentOrNull?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: fallback.name
+        val description = channelMeta?.get("description")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val avatar = ((channelMeta?.get("avatar") as? JsonObject)?.get("thumbnails") as? JsonArray)
+            ?.lastOrNull()?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+            ?: fallback.avatarUrl
+        val banner = findAllObjs(root, "imageBannerViewModel")
+            .firstOrNull()
+            ?.let { (it["image"] as? JsonObject)?.get("sources") as? JsonArray }
+            ?.lastOrNull()
+            ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+
+        val headerParts = ArrayList<String>()
+        val metaRows = (((pageHeader?.get("metadata") as? JsonObject)
+            ?.get("contentMetadataViewModel") as? JsonObject)
+            ?.get("metadataRows") as? JsonArray)
+        metaRows?.forEach { row ->
+            val parts = (row as? JsonObject)?.get("metadataParts") as? JsonArray
+            parts?.forEach { p ->
+                val txt = (((p as? JsonObject)?.get("text") as? JsonObject)?.get("content") as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.contentOrNull?.trim()
+                if (!txt.isNullOrBlank()) headerParts.add(txt)
+            }
+        }
+        val handle = headerParts.firstOrNull { it.startsWith("@") } ?: fallback.handle
+        val subscriberText = headerParts.filterNot { it.startsWith("@") }.joinToString(" · ")
+
+        val videos = ArrayList<YouTubeVideo>()
+        for (lv in findAllObjs(root, "lockupViewModel")) {
+            val vid = lv["contentId"]?.jsonPrimitive?.contentOrNull ?: continue
+            val meta = lv["metadata"] as? JsonObject ?: continue
+            val lockupMeta = meta["lockupMetadataViewModel"] as? JsonObject ?: continue
+            val vTitle = (lockupMeta["title"] as? JsonObject)?.get("content")?.jsonPrimitive?.contentOrNull?.trim()
+                ?: continue
+            val vMetaParts = (((lockupMeta["metadata"] as? JsonObject)
+                ?.get("contentMetadataViewModel") as? JsonObject)
+                ?.get("metadataRows") as? JsonArray)
+                ?.flatMap { row ->
+                    ((row as? JsonObject)?.get("metadataParts") as? JsonArray)
+                        ?.mapNotNull { p ->
+                            (((p as? JsonObject)?.get("text") as? JsonObject)?.get("content")?.jsonPrimitive?.contentOrNull?.trim())
+                        }.orEmpty()
+                }.orEmpty()
+            val pubText = vMetaParts.joinToString(" · ")
+            val thumbVm = (lv["contentImage"] as? JsonObject)?.get("thumbnailViewModel") as? JsonObject
+            val thumbUrl = (thumbVm?.get("image") as? JsonObject)?.get("sources")?.let { arr ->
+                (arr as? JsonArray)?.lastOrNull()?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+            } ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+            val durText = (thumbVm?.get("overlays") as? JsonArray)
+                ?.flatMap { ov ->
+                    (((ov as? JsonObject)?.get("thumbnailBottomOverlayViewModel") as? JsonObject)
+                        ?.get("badges") as? JsonArray).orEmpty()
+                }
+                ?.firstNotNullOfOrNull { b ->
+                    ((b as? JsonObject)?.get("thumbnailBadgeViewModel") as? JsonObject)
+                        ?.get("text")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.contains(":") }
+                }.orEmpty()
+
+            videos.add(
+                YouTubeVideo(
+                    videoId = vid,
+                    title = vTitle,
+                    channel = title,
+                    channelId = fallback.channelId,
+                    durationText = durText,
+                    thumbnailUrl = thumbUrl,
+                    publishedText = pubText,
+                ),
+            )
+        }
+
+        // Legacy fallback if InnerTube returns videoRenderer / gridVideoRenderer
+        if (videos.isEmpty()) {
+            for (k in listOf("gridVideoRenderer", "videoRenderer")) {
+                for (r in findAllObjs(root, k)) {
+                    val vid = r["videoId"]?.jsonPrimitive?.contentOrNull ?: continue
+                    val vTitle = readObjRunsText(r["title"] as? JsonObject) ?: continue
+                    val durText = readObjRunsText(r["lengthText"] as? JsonObject).orEmpty()
+                    val pubText = listOfNotNull(
+                        readObjRunsText(r["shortViewCountText"] as? JsonObject),
+                        readObjRunsText(r["publishedTimeText"] as? JsonObject),
+                    ).joinToString(" · ")
+                    videos.add(
+                        YouTubeVideo(
+                            videoId = vid,
+                            title = vTitle,
+                            channel = title,
+                            channelId = fallback.channelId,
+                            durationText = durText,
+                            thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                            publishedText = pubText,
+                        ),
+                    )
+                }
+            }
+        }
+
+        return YouTubeChannelDetail(
+            channel = fallback.copy(name = title, handle = handle, avatarUrl = avatar),
+            bannerUrl = banner,
+            subscriberText = subscriberText,
+            description = description,
+            videos = videos.distinctBy { it.videoId }.take(40),
+        )
+    }
+
+    private fun readObjRunsText(obj: JsonObject?): String? {
+        obj ?: return null
+        obj["simpleText"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+        val runs = obj["runs"] as? JsonArray ?: return null
+        return runs.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+            .joinToString("").takeIf { it.isNotBlank() }
+    }
+
+    private fun findFirstObj(root: JsonElement, key: String): JsonObject? = findAllObjs(root, key).firstOrNull()
+
+    private fun findAllObjs(root: JsonElement, key: String): List<JsonObject> {
+        val out = ArrayList<JsonObject>()
+        fun walk(el: JsonElement) {
+            when (el) {
+                is JsonObject -> {
+                    (el[key] as? JsonObject)?.let(out::add)
+                    el.values.forEach(::walk)
+                }
+                is JsonArray -> el.forEach(::walk)
+                else -> Unit
+            }
+        }
+        walk(root)
+        return out
     }
 }
 
@@ -616,6 +758,43 @@ class YouTubeProvider(private val http: KairoHttpClient) {
             }.getOrNull() ?: return@cached emptyList()
             YouTubeParser.parseChannelAtomXml(xml, channelId).second
         } ?: emptyList()
+    }
+
+    suspend fun fetchChannelDetail(channel: FollowedChannel): YouTubeChannelDetail {
+        val cid = channel.channelId.trim()
+        if (!cid.startsWith("UC")) {
+            return YouTubeChannelDetail(channel = channel)
+        }
+        return http.cached("yt:channel_detail_v1:$cid", 10 * 60_000L) {
+            val visitor = getVisitorData()
+            val body = buildJsonObject {
+                put("context", innertubeWebContext(visitor))
+                put("browseId", cid)
+                put("params", "EgZ2aWRlb3PyBgQKAjoA") // Videos tab
+            }.toString()
+            val hdrs = LinkedHashMap<String, String>().apply {
+                put("User-Agent", KairoHttpClient.BROWSER_UA)
+                put("Origin", "https://www.youtube.com")
+                put("Referer", "https://www.youtube.com/")
+                put("X-YouTube-Client-Name", "1")
+                put("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+                if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+            }
+            val parsed = runCatching {
+                val raw = http.postJsonDirect("$YT_WEB_API/browse?prettyPrint=false", body, headers = hdrs, timeoutMs = 8_000L)
+                val root = KairoJson.parseToJsonElement(raw).jsonObject
+                YouTubeParser.parseChannelBrowseJson(root, channel)
+            }.getOrNull()
+
+            if (parsed != null && parsed.videos.isNotEmpty()) {
+                parsed
+            } else {
+                val rssVideos = fetchChannelFeed(cid)
+                (parsed ?: YouTubeChannelDetail(channel = channel)).copy(
+                    videos = rssVideos,
+                )
+            }
+        } ?: YouTubeChannelDetail(channel = channel)
     }
 
     suspend fun resolveChannel(input: String, customEndpoint: String): FollowedChannel? {

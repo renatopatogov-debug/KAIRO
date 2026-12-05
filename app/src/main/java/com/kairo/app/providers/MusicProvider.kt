@@ -4,6 +4,12 @@ import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
 import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.HifiDiagnosticResult
+import com.kairo.app.model.MusicAlbumSummary
+import com.kairo.app.model.MusicArtistDetail
+import com.kairo.app.model.MusicArtistSummary
+import com.kairo.app.model.MusicSearchBundle
+import com.kairo.app.model.MusicSearchFilter
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastShow
@@ -404,6 +410,8 @@ class MusicProvider(
         private const val YTM_API = "https://music.youtube.com/youtubei/v1"
         private const val YTM_CLIENT_VERSION = "1.20250310.01.00"
         private const val YTM_SONGS_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
+        private const val YTM_ARTISTS_PARAMS = "EgWKAQIgAWoMEAMQBBAJEAoQBRAV"
+        private const val YTM_ALBUMS_PARAMS = "EgWKAQIYAWoMEAMQBBAJEAoQBRAV"
         const val YTM_PODCAST_SHOWS_PARAMS = "EgWKAQJQAWoKEAkQChAFEAMQBA=="
         const val YTM_PODCAST_EPISODES_PARAMS = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
         private const val LRCLIB_API = "https://lrclib.net/api"
@@ -428,6 +436,148 @@ class MusicProvider(
         // Skip dead legacy placeholder if user hasn't configured a real server
         if (base == "http://localhost:8000/api/music") return false
         return true
+    }
+
+    suspend fun searchMusicRich(
+        query: String,
+        filter: MusicSearchFilter = MusicSearchFilter.ALL,
+        customMusicEndpoint: String,
+        customYtEndpoint: String,
+    ): MusicSearchBundle = coroutineScope {
+        val q = query.trim()
+        if (q.isEmpty()) return@coroutineScope MusicSearchBundle()
+        val songsJob = if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.SONGS) {
+            async { runCatching { searchMusic(q, customMusicEndpoint, customYtEndpoint) }.getOrDefault(emptyList()) }
+        } else null
+        val artistsJob = if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.ARTISTS) {
+            async { runCatching { searchYtMusicArtists(q) }.getOrDefault(emptyList()) }
+        } else null
+        val albumsJob = if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.ALBUMS) {
+            async { runCatching { searchYtMusicAlbums(q) }.getOrDefault(emptyList()) }
+        } else null
+        MusicSearchBundle(
+            tracks = songsJob?.await().orEmpty(),
+            artists = artistsJob?.await().orEmpty(),
+            albums = albumsJob?.await().orEmpty(),
+        )
+    }
+
+    private suspend fun searchYtMusicArtists(query: String): List<MusicArtistSummary> {
+        val root = postWebRemix(
+            "search",
+            buildJsonObject {
+                put("query", query)
+                put("params", YTM_ARTISTS_PARAMS)
+            },
+        ) ?: return emptyList()
+        return YtmCatalogParser.parseArtists(root)
+    }
+
+    private suspend fun searchYtMusicAlbums(query: String): List<MusicAlbumSummary> {
+        val root = postWebRemix(
+            "search",
+            buildJsonObject {
+                put("query", query)
+                put("params", YTM_ALBUMS_PARAMS)
+            },
+        ) ?: return emptyList()
+        return YtmCatalogParser.parseAlbums(root)
+    }
+
+    suspend fun fetchArtistDetail(
+        artistIdOrName: String,
+        fallbackName: String = "",
+        fallbackThumb: String? = null,
+    ): MusicArtistDetail? {
+        val clean = artistIdOrName.trim()
+        if (clean.isBlank()) return null
+        val resolvedId = if (clean.startsWith("UC") && clean.length >= 20) {
+            clean
+        } else {
+            searchYtMusicArtists(clean).firstOrNull()?.browseId ?: return null
+        }
+        return http.cached("ytm:artist_v1:$resolvedId", 15 * 60_000L) {
+            val root = ytmBrowse(resolvedId) ?: return@cached null
+            val baseName = fallbackName.ifBlank { if (clean.startsWith("UC")) "Artista" else clean }
+            YtmCatalogParser.parseArtistBrowse(resolvedId, root, baseName, fallbackThumb) { r, out, fbArtist ->
+                collectMusicItems(r, out, fbArtist)
+            }
+        }
+    }
+
+    suspend fun testHifiConnection(endpointInput: String): HifiDiagnosticResult {
+        val target = endpointInput.trim().takeIf { isUsableCustomEndpoint(it) }
+            ?: HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS.first()
+        val label = target.removePrefix("https://").removePrefix("http://").substringBefore("/")
+        val startMs = System.currentTimeMillis()
+
+        if (HifiMusicHelper.isSubsonicEndpoint(target)) {
+            val res = runCatching {
+                fetchViaHifiServerUncached(target, "One More Time", "Daft Punk", preferSingleFileBts = true, timeoutMs = 4_500L)
+            }
+            val elapsed = System.currentTimeMillis() - startMs
+            val stream = res.getOrNull()
+            return if (stream != null) {
+                HifiDiagnosticResult(
+                    ok = true,
+                    endpointLabel = label,
+                    codec = stream.codecBadge,
+                    latencyMs = elapsed,
+                    message = "Subsonic OK · ${stream.codecBadge} (${elapsed} ms)",
+                )
+            } else {
+                HifiDiagnosticResult(
+                    ok = false,
+                    endpointLabel = label,
+                    latencyMs = elapsed,
+                    message = "Subsonic sem resposta FLAC válida (${elapsed} ms). Verifique URL e usuário/token.",
+                )
+            }
+        }
+
+        val base = target.trimEnd('/').substringBefore('?')
+        val encQ = URLEncoder.encode("Daft Punk", "UTF-8")
+        val searchRaw = runCatching { http.getTextDirect("$base/search/?s=$encQ", timeoutMs = 4_000L) }.getOrNull()
+            ?: runCatching { http.getTextDirect("$base/search/tracks?q=$encQ&limit=3", timeoutMs = 4_000L) }.getOrNull()
+            ?: runCatching { http.getTextDirect("$base/search?q=$encQ", timeoutMs = 4_000L) }.getOrNull()
+        val elapsedSearch = System.currentTimeMillis() - startMs
+        if (searchRaw.isNullOrBlank()) {
+            return HifiDiagnosticResult(
+                ok = false,
+                endpointLabel = label,
+                latencyMs = elapsedSearch,
+                message = "Servidor $label não respondeu na busca (${elapsedSearch} ms).",
+            )
+        }
+        val songs = HifiMusicHelper.parseHifiRestSongs(searchRaw)
+        val first = songs.firstOrNull()
+            ?: return HifiDiagnosticResult(
+                ok = false,
+                endpointLabel = label,
+                latencyMs = elapsedSearch,
+                message = "Busca em $label não retornou faixas compatíveis.",
+            )
+
+        val stream = runCatching {
+            fetchViaHifiServerUncached(target, first.title, first.artist, preferSingleFileBts = false, timeoutMs = 4_500L)
+        }.getOrNull()
+        val totalMs = System.currentTimeMillis() - startMs
+        return if (stream != null) {
+            HifiDiagnosticResult(
+                ok = true,
+                endpointLabel = label,
+                codec = stream.codecBadge,
+                latencyMs = totalMs,
+                message = "HiFi ativo em $label · ${stream.codecBadge} (${totalMs} ms)",
+            )
+        } else {
+            HifiDiagnosticResult(
+                ok = false,
+                endpointLabel = label,
+                latencyMs = totalMs,
+                message = "Busca OK em $label, mas streaming/manifesto FLAC falhou/expirou (${totalMs} ms).",
+            )
+        }
     }
 
     suspend fun searchMusic(
@@ -544,7 +694,11 @@ class MusicProvider(
         return url.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w544-h544-l90-rj")
     }
 
-    private fun collectMusicItems(el: JsonElement, out: MutableList<MusicTrack>) {
+    private fun collectMusicItems(
+        el: JsonElement,
+        out: MutableList<MusicTrack>,
+        fallbackArtist: String? = null,
+    ) {
         when (el) {
             is JsonObject -> {
                 (el["musicResponsiveListItemRenderer"] as? JsonObject)?.let { item ->
@@ -563,10 +717,31 @@ class MusicProvider(
                     val cols = (item["flexColumns"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
                     val title = readFlexText(cols.getOrNull(0))
                     val meta = readFlexText(cols.getOrNull(1)).orEmpty()
+                    val col1Runs = ((cols.getOrNull(1)?.get("musicResponsiveListItemFlexColumnRenderer") as? JsonObject)
+                        ?.get("text") as? JsonObject)
+                        ?.get("runs") as? JsonArray
+                    val artistBrowseId = col1Runs?.firstNotNullOfOrNull { runEl ->
+                        val be = ((runEl as? JsonObject)?.get("navigationEndpoint") as? JsonObject)
+                            ?.get("browseEndpoint") as? JsonObject
+                        val bid = be?.get("browseId")?.jsonPrimitive?.contentOrNull
+                        val pageType = ((be?.get("browseEndpointContextSupportedConfigs") as? JsonObject)
+                            ?.get("browseEndpointContextMusicConfig") as? JsonObject)
+                            ?.get("pageType")?.jsonPrimitive?.contentOrNull
+                        if (bid != null && (pageType == "MUSIC_PAGE_TYPE_ARTIST" || bid.startsWith("UC"))) bid else null
+                    }
                     val parts = meta.split("•").map { it.trim() }.filter { it.isNotEmpty() }
-                    val artist = parts.firstOrNull() ?: "YT Music"
+                    val rawArtist = parts.firstOrNull()?.takeIf { !it.contains("Tocou", ignoreCase = true) && !it.contains("plays", ignoreCase = true) }
+                    val artist = rawArtist ?: fallbackArtist?.takeIf { it.isNotBlank() } ?: "YT Music"
                     val album = if (parts.size >= 3) parts[1] else null
-                    val duration = parts.lastOrNull()?.takeIf { it.contains(":") } ?: "03:30"
+                    val fixedCols = (item["fixedColumns"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+                    val fixedDuration = fixedCols.firstNotNullOfOrNull { fc ->
+                        val runs = ((fc["musicResponsiveListItemFixedColumnRenderer"] as? JsonObject)
+                            ?.get("text") as? JsonObject)
+                            ?.get("runs") as? JsonArray
+                        runs?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                            ?.joinToString("")?.trim()?.takeIf { it.contains(":") }
+                    }
+                    val duration = fixedDuration ?: parts.lastOrNull()?.takeIf { it.contains(":") } ?: "03:30"
                     val rawThumb = (((item["thumbnail"] as? JsonObject)
                         ?.get("musicThumbnailRenderer") as? JsonObject)
                         ?.get("thumbnail") as? JsonObject)
@@ -581,6 +756,7 @@ class MusicProvider(
                                 id = videoId,
                                 title = title,
                                 artist = artist,
+                                artistBrowseId = artistBrowseId,
                                 album = album,
                                 durationText = duration,
                                 artworkUrl = thumb,
@@ -590,9 +766,9 @@ class MusicProvider(
                     }
                     return
                 }
-                el.values.forEach { collectMusicItems(it, out) }
+                el.values.forEach { collectMusicItems(it, out, fallbackArtist) }
             }
-            is JsonArray -> el.forEach { collectMusicItems(it, out) }
+            is JsonArray -> el.forEach { collectMusicItems(it, out, fallbackArtist) }
             else -> Unit
         }
     }
@@ -607,6 +783,7 @@ class MusicProvider(
         preferSingleFileBts: Boolean = false,
     ): ResolvedAudioStream? {
         // 1. HiFi automático (instância configurada ou fallback público com proteção de cooldown)
+        var hifiFallbackNote: String? = null
         if (quality == AudioQuality.HIFI && trackTitle.isNotBlank()) {
             if (isUsableCustomEndpoint(customMusicEndpoint)) {
                 val hifi = runCatching {
@@ -619,6 +796,7 @@ class MusicProvider(
                     )
                 }.getOrNull()
                 if (hifi != null) return hifi
+                hifiFallbackNote = "Servidor HiFi configurado offline · Fallback YT"
             } else {
                 val now = System.currentTimeMillis()
                 for (publicHost in HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS) {
@@ -636,6 +814,7 @@ class MusicProvider(
                     if (hifi != null) return hifi
                     publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
                 }
+                hifiFallbackNote = "HiFi público indisponível · Configure URL nos Ajustes"
             }
         }
 
@@ -660,7 +839,15 @@ class MusicProvider(
         }
 
         val ytQuality = if (quality == AudioQuality.HIFI) AudioQuality.HIGH else quality
-        return youtube.resolveAudioStream(trackId, customYtEndpoint, ytQuality)
+        val ytStream = youtube.resolveAudioStream(trackId, customYtEndpoint, ytQuality) ?: return null
+        return if (hifiFallbackNote != null) {
+            ytStream.copy(
+                sourceLabel = "KAIRO AUDIO · YT FALLBACK",
+                hifiFallbackNote = hifiFallbackNote,
+            )
+        } else {
+            ytStream
+        }
     }
 
     private suspend fun resolveViaHifiServer(
@@ -858,19 +1045,20 @@ class MusicProvider(
     suspend fun fetchPlaylistTracks(
         browseIdOrUrl: String,
         cookieHeader: String? = null,
+        fallbackArtist: String? = null,
     ): Pair<String?, List<MusicTrack>> {
         if (SpotifyPlaylistParser.isSpotifyInput(browseIdOrUrl)) {
             return importSpotifyPlaylist(browseIdOrUrl)
         }
 
         val browseId = MusicPlaylistParser.extractPlaylistBrowseId(browseIdOrUrl)
-            ?: browseIdOrUrl.trim().takeIf { it.startsWith("VL") || it.startsWith("FE") }
+            ?: browseIdOrUrl.trim().takeIf { it.startsWith("VL") || it.startsWith("FE") || it.startsWith("MPRE") || it.startsWith("OLAK") }
             ?: return null to emptyList()
 
         val root = ytmBrowse(browseId, cookieHeader) ?: return null to emptyList()
         val title = extractHeaderTitle(root)
         val out = ArrayList<MusicTrack>()
-        collectMusicItems(root, out)
+        collectMusicItems(root, out, fallbackArtist)
         return title to out.distinctBy { it.id }.take(120)
     }
 
@@ -1283,5 +1471,154 @@ object PodcastParser {
                 .obj("description").runsText().takeIf { it.isNotBlank() } ?: fallbackShow?.description,
         )
         return show to episodesIn(root, show)
+    }
+}
+
+/**
+ * Pure JVM parser for YouTube Music Artists, Albums, and Artist Detail browse payloads.
+ */
+object YtmCatalogParser {
+    private fun JsonElement?.obj(key: String): JsonObject? = (this as? JsonObject)?.get(key) as? JsonObject
+    private fun JsonElement?.arr(key: String): JsonArray? = (this as? JsonObject)?.get(key) as? JsonArray
+    private fun JsonElement?.str(key: String): String? =
+        ((this as? JsonObject)?.get(key) as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonElement?.runsText(): String {
+        val runs = this.arr("runs") ?: return ""
+        return runs.mapNotNull { it.str("text") }.joinToString("").trim()
+    }
+
+    private fun JsonElement?.bestThumb(): String? {
+        val raw = this?.arr("thumbnails")?.lastOrNull()?.str("url") ?: return null
+        return raw.replace(Regex("=w\\d+-h\\d+[^&]*"), "=w544-h544-l90-rj")
+    }
+
+    private fun collectNamed(root: JsonElement, key: String): List<JsonObject> {
+        val out = ArrayList<JsonObject>()
+        fun walk(el: JsonElement) {
+            when (el) {
+                is JsonObject -> {
+                    (el[key] as? JsonObject)?.let(out::add)
+                    el.values.forEach(::walk)
+                }
+                is JsonArray -> el.forEach(::walk)
+                else -> Unit
+            }
+        }
+        walk(root)
+        return out
+    }
+
+    fun parseArtists(root: JsonObject): List<MusicArtistSummary> {
+        return collectNamed(root, "musicResponsiveListItemRenderer").mapNotNull { r ->
+            val be = r.obj("navigationEndpoint").obj("browseEndpoint")
+            val bid = be.str("browseId") ?: return@mapNotNull null
+            val pageType = be.obj("browseEndpointContextSupportedConfigs")
+                .obj("browseEndpointContextMusicConfig").str("pageType")
+            if (pageType != null && pageType != "MUSIC_PAGE_TYPE_ARTIST") return@mapNotNull null
+            val cols = r.arr("flexColumns").orEmpty().map {
+                it.obj("musicResponsiveListItemFlexColumnRenderer").obj("text").runsText()
+            }
+            val name = cols.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            MusicArtistSummary(
+                browseId = bid,
+                name = name,
+                subtitle = cols.getOrNull(1).orEmpty().ifBlank { "Artista" },
+                thumbnailUrl = r.obj("thumbnail").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb(),
+            )
+        }.distinctBy { it.browseId }.take(15)
+    }
+
+    fun parseAlbums(root: JsonObject): List<MusicAlbumSummary> {
+        return collectNamed(root, "musicResponsiveListItemRenderer").mapNotNull { r ->
+            val be = r.obj("navigationEndpoint").obj("browseEndpoint")
+            val bid = be.str("browseId") ?: return@mapNotNull null
+            val pageType = be.obj("browseEndpointContextSupportedConfigs")
+                .obj("browseEndpointContextMusicConfig").str("pageType")
+            if (pageType != null && pageType != "MUSIC_PAGE_TYPE_ALBUM" && !bid.startsWith("MPRE")) {
+                return@mapNotNull null
+            }
+            val cols = r.arr("flexColumns").orEmpty().map {
+                it.obj("musicResponsiveListItemFlexColumnRenderer").obj("text").runsText()
+            }
+            val title = cols.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val metaRuns = r.arr("flexColumns")?.getOrNull(1)
+                ?.obj("musicResponsiveListItemFlexColumnRenderer")
+                ?.obj("text")?.arr("runs").orEmpty()
+            val artistId = metaRuns.firstNotNullOfOrNull { runEl ->
+                val runBe = runEl.obj("navigationEndpoint").obj("browseEndpoint")
+                val id = runBe.str("browseId")
+                if (id != null && id.startsWith("UC")) id else null
+            }
+            val parts = cols.getOrNull(1).orEmpty().split("•").map { it.trim() }.filter { it.isNotEmpty() }
+            val filteredParts = parts.filterNot {
+                it.equals("Álbum", ignoreCase = true) ||
+                    it.equals("Album", ignoreCase = true) ||
+                    it.equals("EP", ignoreCase = true) ||
+                    it.equals("Single", ignoreCase = true)
+            }
+            val year = filteredParts.lastOrNull()?.takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+            val artist = filteredParts.firstOrNull { it != year }.orEmpty()
+            MusicAlbumSummary(
+                browseId = bid,
+                title = title,
+                artist = artist,
+                artistBrowseId = artistId,
+                yearText = year,
+                thumbnailUrl = r.obj("thumbnail").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb(),
+            )
+        }.distinctBy { it.browseId }.take(15)
+    }
+
+    fun parseArtistBrowse(
+        browseId: String,
+        root: JsonObject,
+        fallbackName: String,
+        fallbackThumb: String?,
+        collectTracks: (JsonElement, MutableList<MusicTrack>, String?) -> Unit,
+    ): MusicArtistDetail {
+        val hdr = collectNamed(root, "musicImmersiveHeaderRenderer").firstOrNull()
+            ?: collectNamed(root, "musicVisualHeaderRenderer").firstOrNull()
+            ?: collectNamed(root, "musicResponsiveHeaderRenderer").firstOrNull()
+        val name = hdr?.obj("title").runsText().ifBlank { fallbackName }
+        val desc = hdr?.obj("description").runsText().takeIf { it.isNotBlank() }
+        val sub = hdr?.obj("subscriptionButton")?.obj("subscribeButtonRenderer")
+            ?.obj("subscriberCountText").runsText()
+            ?.takeIf { it.isNotBlank() }
+            ?: "Artista · YT Music"
+        val avatar = hdr?.obj("thumbnail")?.obj("musicThumbnailRenderer")?.obj("thumbnail")?.bestThumb()
+            ?: hdr?.obj("foregroundThumbnail")?.obj("musicThumbnailRenderer")?.obj("thumbnail")?.bestThumb()
+            ?: fallbackThumb
+
+        val topTracks = ArrayList<MusicTrack>()
+        collectTracks(root, topTracks, name)
+
+        val albums = collectNamed(root, "musicTwoRowItemRenderer").mapNotNull { r ->
+            val be = r.obj("navigationEndpoint").obj("browseEndpoint")
+            val bid = be.str("browseId") ?: return@mapNotNull null
+            val pageType = be.obj("browseEndpointContextSupportedConfigs")
+                .obj("browseEndpointContextMusicConfig").str("pageType")
+            if (pageType != "MUSIC_PAGE_TYPE_ALBUM" && !bid.startsWith("MPRE")) return@mapNotNull null
+            val aTitle = r.obj("title").runsText().ifBlank { return@mapNotNull null }
+            val aSub = r.obj("subtitle").runsText()
+            MusicAlbumSummary(
+                browseId = bid,
+                title = aTitle,
+                artist = name,
+                artistBrowseId = browseId,
+                yearText = aSub,
+                thumbnailUrl = r.obj("thumbnailRenderer").obj("musicThumbnailRenderer").obj("thumbnail").bestThumb(),
+            )
+        }.distinctBy { it.browseId }.take(20)
+
+        return MusicArtistDetail(
+            browseId = browseId,
+            name = name,
+            subtitle = sub,
+            description = desc,
+            avatarUrl = avatar,
+            topTracks = topTracks.distinctBy { it.id }.take(20),
+            albums = albums,
+        )
     }
 }

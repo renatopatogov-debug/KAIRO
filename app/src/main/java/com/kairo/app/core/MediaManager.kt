@@ -267,6 +267,22 @@ class MediaManager(
         }
     }
 
+    fun playNextInQueue(track: MusicTrack) {
+        val (nextState, shouldStart) = coordinator.enqueueNext(track)
+        _state.value = nextState
+        if (shouldStart) {
+            playTracks(listOf(track), 0)
+        }
+    }
+
+    fun enqueueTrack(track: MusicTrack) {
+        val (nextState, shouldStart) = coordinator.enqueueLast(track)
+        _state.value = nextState
+        if (shouldStart) {
+            playTracks(listOf(track), 0)
+        }
+    }
+
     fun toggleAudio() {
         val cur = coordinator.state
         val track = cur.currentTrack ?: return
@@ -495,6 +511,7 @@ class MediaManager(
                         codecLabel = resolved.codecBadge,
                         sourceLabel = resolved.sourceLabel,
                         isOffline = false,
+                        hifiFallbackNote = resolved.hifiFallbackNote,
                     )
                 } else {
                     resolvedUrl = null

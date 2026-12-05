@@ -61,6 +61,7 @@ import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
+import com.kairo.app.model.HifiDiagnosticResult
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
@@ -95,6 +96,8 @@ fun SettingsOverlay(
     googleAccount: GoogleAccountState,
     appUpdate: AppUpdateState,
     releaseCheckStatus: String?,
+    hifiTestResult: HifiDiagnosticResult? = null,
+    hifiTesting: Boolean = false,
     library: KairoLibrarySnapshot,
     storageStats: StorageStats,
     onConnectGoogle: () -> Unit,
@@ -106,6 +109,7 @@ fun SettingsOverlay(
     onSetAudioQuality: (AudioQuality) -> Unit,
     onSetHifiWifiOnly: (Boolean) -> Unit,
     onSetMusicEndpoint: (String) -> Unit,
+    onTestHifiConnection: (String) -> Unit = {},
     onSetNormalizeAudio: (Boolean) -> Unit,
     onSetSoftAudioFade: (Boolean) -> Unit,
     onSetCachePreset: (CachePreset) -> Unit,
@@ -459,14 +463,32 @@ fun SettingsOverlay(
                                     onSetMusicEndpoint(endpointDraft)
                                 }
                             }
-                            if (endpointDraft.isNotBlank() || settings.musicEndpoint.isNotBlank()) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    KairoActionChip("USAR AUTOMÁTICO") {
-                                        endpointDraft = ""
-                                        onSetMusicEndpoint("")
-                                    }
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoActionChip(if (hifiTesting) "TESTANDO..." else "TESTAR HIFI") {
+                                    if (!hifiTesting) onTestHifiConnection(endpointDraft)
                                 }
                             }
+                        }
+                        if (endpointDraft.isNotBlank() || settings.musicEndpoint.isNotBlank()) {
+                            KairoActionChip("LIMPAR E USAR AUTOMÁTICO") {
+                                endpointDraft = ""
+                                onSetMusicEndpoint("")
+                            }
+                        }
+                        if (hifiTestResult != null) {
+                            Text(
+                                text = hifiTestResult.message,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp,
+                                color = if (hifiTestResult.ok) KairoColors.SavedGreen else accent,
+                            )
+                        } else {
+                            Text(
+                                text = "Dica: instâncias públicas HiFi oscilam com frequência. Para FLAC garantido, cole a URL do seu servidor hifi-api / Subsonic acima.",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

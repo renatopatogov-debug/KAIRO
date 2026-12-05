@@ -409,4 +409,32 @@ class KairoStore(private val context: Context) {
             cur.copy(knownContentMarkers = merged)
         }
     }
+
+    /* ---------- Search History ---------- */
+
+    fun addSearchHistory(scope: String, query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        updateLibrary { cur ->
+            fun push(list: List<String>): List<String> =
+                (listOf(clean) + list.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+            when (scope) {
+                "music" -> cur.copy(recentMusicSearches = push(cur.recentMusicSearches))
+                "youtube" -> cur.copy(recentYouTubeSearches = push(cur.recentYouTubeSearches))
+                "omni" -> cur.copy(recentOmniSearches = push(cur.recentOmniSearches))
+                else -> cur
+            }
+        }
+    }
+
+    fun clearSearchHistory(scope: String) {
+        updateLibrary { cur ->
+            when (scope) {
+                "music" -> cur.copy(recentMusicSearches = emptyList())
+                "youtube" -> cur.copy(recentYouTubeSearches = emptyList())
+                "omni" -> cur.copy(recentOmniSearches = emptyList())
+                else -> cur
+            }
+        }
+    }
 }

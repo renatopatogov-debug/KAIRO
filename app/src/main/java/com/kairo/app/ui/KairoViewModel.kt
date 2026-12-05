@@ -17,16 +17,22 @@ import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
+import com.kairo.app.model.HifiDiagnosticResult
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MangaReadingMode
+import com.kairo.app.model.MusicAlbumSummary
+import com.kairo.app.model.MusicArtistDetail
+import com.kairo.app.model.MusicArtistSummary
+import com.kairo.app.model.MusicSearchFilter
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastShow
 import com.kairo.app.model.SkipTimes
 import com.kairo.app.model.VideoStreamCandidate
+import com.kairo.app.model.YouTubeChannelDetail
 import com.kairo.app.model.YouTubeVideo
 import com.kairo.app.providers.AnimeCategory
 import com.kairo.app.providers.AnimeDetailData
@@ -161,6 +167,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val ytChannelResults: StateFlow<List<FollowedChannel>> = _ytChannelResults.asStateFlow()
     private val _ytLoading = MutableStateFlow(false)
     val ytLoading: StateFlow<Boolean> = _ytLoading.asStateFlow()
+    private val _selectedYouTubeChannel = MutableStateFlow<YouTubeChannelDetail?>(null)
+    val selectedYouTubeChannel: StateFlow<YouTubeChannelDetail?> = _selectedYouTubeChannel.asStateFlow()
+    private val _ytChannelLoading = MutableStateFlow(false)
+    val ytChannelLoading: StateFlow<Boolean> = _ytChannelLoading.asStateFlow()
 
     // Tab Data: Animes
     private val _animeCatalog = MutableStateFlow<List<AnimeItem>>(emptyList())
@@ -181,8 +191,18 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val mangaLoading: StateFlow<Boolean> = _mangaLoading.asStateFlow()
 
     // Tab Data: Music
+    private val _musicSearchFilter = MutableStateFlow(MusicSearchFilter.ALL)
+    val musicSearchFilter: StateFlow<MusicSearchFilter> = _musicSearchFilter.asStateFlow()
     private val _musicSearchResults = MutableStateFlow<List<MusicTrack>>(emptyList())
     val musicSearchResults: StateFlow<List<MusicTrack>> = _musicSearchResults.asStateFlow()
+    private val _musicArtistResults = MutableStateFlow<List<MusicArtistSummary>>(emptyList())
+    val musicArtistResults: StateFlow<List<MusicArtistSummary>> = _musicArtistResults.asStateFlow()
+    private val _musicAlbumResults = MutableStateFlow<List<MusicAlbumSummary>>(emptyList())
+    val musicAlbumResults: StateFlow<List<MusicAlbumSummary>> = _musicAlbumResults.asStateFlow()
+    private val _selectedMusicArtist = MutableStateFlow<MusicArtistDetail?>(null)
+    val selectedMusicArtist: StateFlow<MusicArtistDetail?> = _selectedMusicArtist.asStateFlow()
+    private val _musicArtistLoading = MutableStateFlow(false)
+    val musicArtistLoading: StateFlow<Boolean> = _musicArtistLoading.asStateFlow()
     private val _musicCloudPlaylists = MutableStateFlow<List<CloudMusicPlaylist>>(emptyList())
     val musicCloudPlaylists: StateFlow<List<CloudMusicPlaylist>> = _musicCloudPlaylists.asStateFlow()
     private val _musicAccountLikedTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
@@ -215,7 +235,43 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val _releaseCheckStatus = MutableStateFlow<String?>(null)
     val releaseCheckStatus: StateFlow<String?> = _releaseCheckStatus.asStateFlow()
 
+    private val _hifiTestResult = MutableStateFlow<HifiDiagnosticResult?>(null)
+    val hifiTestResult: StateFlow<HifiDiagnosticResult?> = _hifiTestResult.asStateFlow()
+    private val _hifiTesting = MutableStateFlow(false)
+    val hifiTesting: StateFlow<Boolean> = _hifiTesting.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
     private var releaseCheckJob: Job? = null
+    private var toastJob: Job? = null
+
+    fun showToast(message: String) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        toastJob?.cancel()
+        _toastMessage.value = clean
+        toastJob = viewModelScope.launch {
+            delay(2_400L)
+            if (_toastMessage.value == clean) {
+                _toastMessage.value = null
+            }
+        }
+    }
+
+    fun dismissToast() {
+        toastJob?.cancel()
+        _toastMessage.value = null
+    }
+
+    fun recordSearchHistory(scope: String, query: String) {
+        store.addSearchHistory(scope, query)
+    }
+
+    fun clearSearchHistory(scope: String) {
+        store.clearSearchHistory(scope)
+        showToast("Histórico de busca limpo")
+    }
 
     init {
         viewModelScope.launch {
@@ -470,6 +526,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             _ytSearchResults.value = res?.videos ?: emptyList()
             _ytChannelResults.value = res?.channels ?: emptyList()
             _ytLoading.value = false
+            store.addSearchHistory("youtube", query)
         }
     }
 
@@ -479,16 +536,57 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             _ytLoading.value = true
             val ch = app.youtubeProvider.resolveChannel(input, store.settings.value.youtubeEndpoint)
             if (ch != null) {
-                store.toggleFollowChannel(ch)
+                val followed = store.toggleFollowChannel(ch)
                 refreshYouTubeFeeds()
+                showToast(if (followed) "Seguindo ${ch.name}" else "Deixou de seguir ${ch.name}")
+            } else {
+                showToast("Canal não encontrado")
             }
             _ytLoading.value = false
         }
     }
 
     fun toggleFollowChannel(channel: FollowedChannel) {
-        store.toggleFollowChannel(channel)
+        val followed = store.toggleFollowChannel(channel)
         refreshYouTubeFeeds()
+        showToast(if (followed) "Seguindo ${channel.name}" else "Deixou de seguir ${channel.name}")
+    }
+
+    fun toggleYouTubeQueue(video: YouTubeVideo) {
+        val queued = store.toggleYouTubeQueue(video)
+        showToast(if (queued) "Vídeo adicionado à fila" else "Vídeo removido da fila")
+    }
+
+    fun openYouTubeChannel(channel: FollowedChannel) {
+        _selectedYouTubeChannel.value = YouTubeChannelDetail(channel = channel)
+        _ytChannelLoading.value = true
+        viewModelScope.launch {
+            val resolvedChannel = if (channel.channelId.startsWith("UC")) {
+                channel
+            } else {
+                app.youtubeProvider.resolveChannel(channel.handle ?: channel.name, store.settings.value.youtubeEndpoint)
+                    ?: channel
+            }
+            val detail = runCatching { app.youtubeProvider.fetchChannelDetail(resolvedChannel) }
+                .getOrElse { YouTubeChannelDetail(channel = resolvedChannel) }
+            if (_selectedYouTubeChannel.value?.channel?.channelId == channel.channelId) {
+                _selectedYouTubeChannel.value = detail
+            }
+            _ytChannelLoading.value = false
+        }
+    }
+
+    fun openYouTubeChannelFromVideo(video: YouTubeVideo) {
+        val cid = video.channelId?.takeIf { it.startsWith("UC") }
+        val ch = FollowedChannel(
+            channelId = cid ?: video.channel,
+            name = video.channel,
+        )
+        openYouTubeChannel(ch)
+    }
+
+    fun closeYouTubeChannel() {
+        _selectedYouTubeChannel.value = null
     }
 
     fun playYouTubeVideo(video: YouTubeVideo, initialPosMs: Long = video.lastPositionMs) {
@@ -905,17 +1003,114 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     /* ==================== Music & Playlists ==================== */
 
-    fun searchMusic(query: String) {
+    fun setMusicSearchFilter(filter: MusicSearchFilter, activeQuery: String) {
+        _musicSearchFilter.value = filter
+        if (activeQuery.isNotBlank()) {
+            searchMusic(activeQuery, filter)
+        }
+    }
+
+    fun searchMusic(query: String, filter: MusicSearchFilter = _musicSearchFilter.value) {
         if (query.isBlank()) {
             _musicSearchResults.value = emptyList()
+            _musicArtistResults.value = emptyList()
+            _musicAlbumResults.value = emptyList()
             return
         }
         viewModelScope.launch {
             _musicLoading.value = true
             val cfg = store.settings.value
-            _musicSearchResults.value = app.musicProvider.searchMusic(query, cfg.musicEndpoint, cfg.youtubeEndpoint)
+            val bundle = runCatching {
+                app.musicProvider.searchMusicRich(query, filter, cfg.musicEndpoint, cfg.youtubeEndpoint)
+            }.getOrNull()
+            _musicSearchResults.value = bundle?.tracks ?: emptyList()
+            _musicArtistResults.value = bundle?.artists ?: emptyList()
+            _musicAlbumResults.value = bundle?.albums ?: emptyList()
             _musicLoading.value = false
+            store.addSearchHistory("music", query)
         }
+    }
+
+    fun openMusicArtist(
+        artistIdOrName: String,
+        fallbackName: String = "",
+        fallbackThumb: String? = null,
+    ) {
+        val clean = artistIdOrName.trim()
+        if (clean.isBlank()) return
+        val displayTitle = fallbackName.ifBlank { if (clean.startsWith("UC")) "Artista" else clean }
+        _selectedMusicArtist.value = MusicArtistDetail(
+            browseId = clean,
+            name = displayTitle,
+            avatarUrl = fallbackThumb,
+        )
+        _musicArtistLoading.value = true
+        viewModelScope.launch {
+            val detail = runCatching {
+                app.musicProvider.fetchArtistDetail(clean, displayTitle, fallbackThumb)
+            }.getOrNull()
+            if (_selectedMusicArtist.value?.browseId == clean) {
+                if (detail != null) {
+                    _selectedMusicArtist.value = detail
+                } else {
+                    // Fallback: search artist tracks so artist screen never feels broken
+                    val cfg = store.settings.value
+                    val fallbackTracks = runCatching {
+                        app.musicProvider.searchMusic(displayTitle, cfg.musicEndpoint, cfg.youtubeEndpoint)
+                    }.getOrDefault(emptyList())
+                    _selectedMusicArtist.value = _selectedMusicArtist.value?.copy(topTracks = fallbackTracks)
+                }
+            }
+            _musicArtistLoading.value = false
+        }
+    }
+
+    fun closeMusicArtist() {
+        _selectedMusicArtist.value = null
+    }
+
+    fun openMusicAlbum(album: MusicAlbumSummary) {
+        val card = MusicCollectionCard(
+            id = "album_${album.browseId}",
+            title = album.title,
+            tag = "ÁLBUM",
+            sourceLabel = "YT MUSIC",
+            coverUrls = listOfNotNull(album.thumbnailUrl),
+            tracks = emptyList(),
+            isOfflineReady = false,
+            cloudBrowseId = album.browseId,
+            subtitleOverride = listOfNotNull(
+                album.artist.takeIf { it.isNotBlank() },
+                album.yearText.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { null },
+        )
+        openMusicCollection(card)
+    }
+
+    fun playNextMusicTrack(track: MusicTrack) {
+        mediaManager.playNextInQueue(track)
+        showToast("Tocar a seguir: ${track.title}")
+    }
+
+    fun enqueueMusicTrack(track: MusicTrack) {
+        mediaManager.enqueueTrack(track)
+        showToast("Adicionado à fila: ${track.title}")
+    }
+
+    fun toggleLikeTrack(track: MusicTrack) {
+        val wasLiked = store.library.value.savedTracks.any { it.id == track.id && it.isLiked }
+        store.saveOrLikeTrack(track, toggleLike = true)
+        showToast(if (wasLiked) "Removido das curtidas" else "Curtida salva")
+    }
+
+    fun downloadMusicTrack(track: MusicTrack) {
+        offlineManager.downloadAudioTrack(track)
+        showToast("Download offline iniciado")
+    }
+
+    fun addMusicTrackToPlaylist(playlistId: String, track: MusicTrack) {
+        store.addTrackToPlaylist(playlistId, track)
+        showToast("Adicionado à playlist")
     }
 
     fun playMusicTracks(tracks: List<MusicTrack>, startIndex: Int, enableShuffle: Boolean = false) {
@@ -933,8 +1128,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _musicCollectionLoading.value = true
             val cookie = googleAuth.state.value.cookieHeader
+            val fallbackArtist = card.subtitle.substringBefore(" ·").takeIf { card.tag == "ÁLBUM" }
             val (_, tracks) = runCatching {
-                app.musicProvider.fetchPlaylistTracks(browseId, cookie)
+                app.musicProvider.fetchPlaylistTracks(browseId, cookie, fallbackArtist = fallbackArtist)
             }.getOrDefault(null to emptyList())
             val cur = _activeMusicCollection.value
             if (cur?.id == card.id) {
@@ -979,8 +1175,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val finalName = customName.trim().ifBlank { fetchedTitle ?: "Playlist Importada" }
             if (tracks.isNotEmpty()) {
                 store.createPlaylistWithTracks(finalName, tracks)
+                showToast("Playlist \"$finalName\" importada (${tracks.size} faixas)")
             } else {
                 store.createPlaylist(finalName)
+                showToast("Playlist \"$finalName\" criada")
             }
             _musicImportingPlaylist.value = false
         }
@@ -1161,7 +1359,29 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHifiWifiOnly(enabled: Boolean) = store.updateSettings { it.copy(hifiWifiOnly = enabled) }
-    fun setMusicEndpoint(endpoint: String) = store.updateSettings { it.copy(musicEndpoint = endpoint.trim()) }
+    fun setMusicEndpoint(endpoint: String) {
+        store.updateSettings { it.copy(musicEndpoint = endpoint.trim()) }
+        _hifiTestResult.value = null
+        mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
+        showToast(if (endpoint.isBlank()) "Servidor HiFi definido para automático" else "Servidor HiFi salvo")
+    }
+
+    fun testHifiConnection(endpointInput: String) {
+        if (_hifiTesting.value) return
+        viewModelScope.launch {
+            _hifiTesting.value = true
+            val res = runCatching { app.musicProvider.testHifiConnection(endpointInput) }
+                .getOrElse {
+                    HifiDiagnosticResult(
+                        ok = false,
+                        endpointLabel = "HiFi",
+                        message = "Falha inesperada ao testar conexão HiFi.",
+                    )
+                }
+            _hifiTestResult.value = res
+            _hifiTesting.value = false
+        }
+    }
     fun setCachePreset(preset: CachePreset) {
         store.updateSettings { it.copy(cachePreset = preset) }
         offlineManager.runSmartCacheMaintenance(force = false)
@@ -1176,6 +1396,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         val queue = mediaManager.state.value.queue
         if (queue.isEmpty()) return
         store.createPlaylistWithTracks("Fila · ${queue.size} faixas", queue)
+        showToast("Fila salva como playlist (${queue.size} faixas)")
     }
 
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }

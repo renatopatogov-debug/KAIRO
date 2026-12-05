@@ -29,6 +29,7 @@ data class AudioSessionState(
     val sleepTimerEndsAtMs: Long = 0L,
     val codecLabel: String = "OPUS · 160KBPS",
     val sourceLabel: String = "KAIRO AUDIO · DIRECT",
+    val hifiFallbackNote: String? = null,
     val isPlayingOfflineFile: Boolean = false,
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
@@ -59,6 +60,7 @@ class MediaSessionCoordinator {
             positionMs = 0L,
             activeVideoTitle = null,
             activeVideoSource = null,
+            hifiFallbackNote = null,
             error = null,
         )
         return state
@@ -72,6 +74,7 @@ class MediaSessionCoordinator {
             isBuffering = true,
             pausedByVideo = false,
             positionMs = 0L,
+            hifiFallbackNote = null,
             error = null,
         )
         return state
@@ -117,11 +120,17 @@ class MediaSessionCoordinator {
         return state
     }
 
-    fun updateStreamInfo(codecLabel: String, sourceLabel: String, isOffline: Boolean): AudioSessionState {
+    fun updateStreamInfo(
+        codecLabel: String,
+        sourceLabel: String,
+        isOffline: Boolean,
+        hifiFallbackNote: String? = null,
+    ): AudioSessionState {
         state = state.copy(
             codecLabel = codecLabel,
             sourceLabel = sourceLabel,
             isPlayingOfflineFile = isOffline,
+            hifiFallbackNote = hifiFallbackNote,
         )
         return state
     }
@@ -239,6 +248,29 @@ class MediaSessionCoordinator {
             currentIndex = nextIndex,
         )
         return state to removedCurrent
+    }
+
+    fun enqueueNext(track: MusicTrack): Pair<AudioSessionState, Boolean> {
+        if (state.queue.isEmpty() || state.currentIndex !in state.queue.indices) {
+            return setQueueAndPlay(listOf(track), 0) to true
+        }
+        val currentId = state.currentTrack?.id
+        if (currentId == track.id) return state to false
+        val filtered = state.queue.filterNot { it.id == track.id }.toMutableList()
+        val curIdx = filtered.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        val insertAt = (curIdx + 1).coerceIn(0, filtered.size)
+        filtered.add(insertAt, track)
+        state = state.copy(queue = filtered, currentIndex = curIdx)
+        return state to false
+    }
+
+    fun enqueueLast(track: MusicTrack): Pair<AudioSessionState, Boolean> {
+        if (state.queue.isEmpty() || state.currentIndex !in state.queue.indices) {
+            return setQueueAndPlay(listOf(track), 0) to true
+        }
+        if (state.queue.any { it.id == track.id }) return state to false
+        state = state.copy(queue = state.queue + track)
+        return state to false
     }
 }
 

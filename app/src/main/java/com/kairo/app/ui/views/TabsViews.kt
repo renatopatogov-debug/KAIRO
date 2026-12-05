@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -27,14 +29,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -71,6 +77,7 @@ import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.YouTubeChannelDetail
 import com.kairo.app.model.YouTubeVideo
 import com.kairo.app.providers.AnimeCategory
 import com.kairo.app.providers.MangaFilter
@@ -427,10 +434,14 @@ fun YouTubeTabView(
     accountWatchLater: List<YouTubeVideo>,
     searchResults: List<YouTubeVideo>,
     channelResults: List<FollowedChannel>,
+    recentSearches: List<String> = emptyList(),
     isLoading: Boolean,
     onSearch: (String) -> Unit,
+    onClearSearchHistory: () -> Unit = {},
     onFollowInput: (String) -> Unit,
     onToggleFollow: (FollowedChannel) -> Unit,
+    onOpenChannel: (FollowedChannel) -> Unit = {},
+    onOpenChannelFromVideo: (YouTubeVideo) -> Unit = {},
     onToggleQueue: (YouTubeVideo) -> Unit,
     onRefreshFeed: () -> Unit,
     onPlayVideo: (YouTubeVideo) -> Unit,
@@ -533,6 +544,33 @@ fun YouTubeTabView(
 
         when (subTab) {
             0 -> {
+                if (recentSearches.isNotEmpty() && searchResults.isEmpty() && channelResults.isEmpty() && !isLoading) {
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "RECENTES:",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = KairoColors.Muted,
+                            )
+                            recentSearches.forEach { term ->
+                                KairoFilterChip(
+                                    label = term,
+                                    selected = false,
+                                    onClick = {
+                                        query = term
+                                        onSearch(term)
+                                    },
+                                )
+                            }
+                            KairoActionChip("×", onClick = onClearSearchHistory)
+                        }
+                    }
+                }
                 if (isLoading) {
                     item { LoadingRow("Buscando vídeos...") }
                 }
@@ -549,14 +587,16 @@ fun YouTubeTabView(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(KairoColors.Surface)
                                         .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                        .clickable { onOpenChannel(ch) }
                                         .padding(12.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(ch.name, fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = KairoColors.Text)
-                                        Text(ch.handle ?: ch.channelId, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                        Text("${ch.handle ?: ch.channelId} · abrir canal ›", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
                                     }
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     KairoActionChip(
                                         label = if (isFollowed) "SEGUINDO" else "+ SEGUIR",
                                         accentActive = isFollowed,
@@ -579,6 +619,7 @@ fun YouTubeTabView(
                         inQueue = inQueue,
                         onPlay = { onPlayVideo(video) },
                         onToggleQueue = { onToggleQueue(video) },
+                        onOpenChannel = { onOpenChannelFromVideo(video) },
                     )
                 }
             }
@@ -595,6 +636,7 @@ fun YouTubeTabView(
                             inQueue = true,
                             onPlay = { onPlayVideo(video) },
                             onToggleQueue = { onToggleQueue(video) },
+                            onOpenChannel = { onOpenChannelFromVideo(video) },
                         )
                     }
                 }
@@ -633,6 +675,7 @@ fun YouTubeTabView(
                             inQueue = inQueue,
                             onPlay = { onPlayVideo(video) },
                             onToggleQueue = { onToggleQueue(video) },
+                            onOpenChannel = { onOpenChannelFromVideo(video) },
                         )
                     }
                 }
@@ -688,13 +731,27 @@ fun YouTubeTabView(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(KairoColors.Surface)
                                             .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                                            .clickable { onToggleFollow(ch) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Text(ch.name, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Text)
-                                        Text("×", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accent)
+                                        Text(
+                                            text = "${ch.name} ›",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 11.sp,
+                                            color = KairoColors.Text,
+                                            modifier = Modifier.clickable { onOpenChannel(ch) },
+                                        )
+                                        Text(
+                                            text = "×",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 13.sp,
+                                            color = accent,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .clickable { onToggleFollow(ch) }
+                                                .padding(horizontal = 4.dp),
+                                        )
                                     }
                                 }
                             }
@@ -713,6 +770,7 @@ fun YouTubeTabView(
                                 inQueue = inQueue,
                                 onPlay = { onPlayVideo(video) },
                                 onToggleQueue = { onToggleQueue(video) },
+                                onOpenChannel = { onOpenChannelFromVideo(video) },
                             )
                         }
                     }
@@ -728,7 +786,9 @@ private fun YouTubeVideoCard(
     inQueue: Boolean,
     onPlay: () -> Unit,
     onToggleQueue: () -> Unit,
+    onOpenChannel: (() -> Unit)? = null,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -789,30 +849,92 @@ private fun YouTubeVideoCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = listOfNotNull(video.channel, video.publishedText.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    text = listOfNotNull(
+                        video.channel.takeIf { it.isNotBlank() }?.let { if (onOpenChannel != null) "$it ›" else it },
+                        video.publishedText.takeIf { it.isNotBlank() },
+                    ).joinToString(" · "),
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = if (onOpenChannel != null) {
+                        Modifier.clickable(onClick = onOpenChannel)
+                    } else {
+                        Modifier
+                    },
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(KairoColors.Surface2)
-                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                    .clickable(onClick = onToggleQueue),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (inQueue) Icons.Outlined.Check else Icons.Outlined.Add,
-                    contentDescription = "Fila",
-                    tint = KairoColors.Text,
-                    modifier = Modifier.size(18.dp),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(KairoColors.Surface2)
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleQueue),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (inQueue) Icons.Outlined.Check else Icons.Outlined.Add,
+                        contentDescription = "Fila",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { menuExpanded = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "Mais ações",
+                            tint = KairoColors.Muted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(KairoColors.Surface2),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Assistir agora", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
+                            onClick = {
+                                menuExpanded = false
+                                onPlay()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (inQueue) "Remover da fila" else "Adicionar à fila",
+                                    fontFamily = InterFamily,
+                                    fontSize = 13.sp,
+                                    color = KairoColors.Text,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleQueue()
+                            },
+                        )
+                        if (onOpenChannel != null) {
+                            DropdownMenuItem(
+                                text = { Text("Abrir canal", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenChannel()
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1356,5 +1478,152 @@ fun LoadingRow(text: String) {
         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
         Spacer(modifier = Modifier.width(10.dp))
         Text(text, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
+    }
+}
+
+@Composable
+fun YouTubeChannelDetailOverlay(
+    detail: YouTubeChannelDetail,
+    isLoading: Boolean,
+    isFollowed: Boolean,
+    queueVideoIds: Set<String>,
+    onToggleFollow: () -> Unit,
+    onPlayVideo: (YouTubeVideo) -> Unit,
+    onToggleQueue: (YouTubeVideo) -> Unit,
+    onClose: () -> Unit,
+) {
+    val accent = LocalKairoAccent.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KairoColors.Bg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KairoActionChip("← VOLTAR", onClick = onClose)
+            KairoActionChip(
+                label = if (isFollowed) "SEGUINDO" else "+ SEGUIR",
+                accentActive = isFollowed,
+                onClick = onToggleFollow,
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!detail.bannerUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = detail.bannerUrl,
+                            contentDescription = detail.channel.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(92.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp)),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(KairoColors.Skeleton)
+                                .border(1.dp, KairoColors.LineStrong, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!detail.channel.avatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = detail.channel.avatarUrl,
+                                    contentDescription = detail.channel.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Text(
+                                    text = detail.channel.name.take(2).uppercase(),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = KairoColors.Muted,
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("CANAL YOUTUBE", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                            Text(
+                                text = detail.channel.name,
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                                color = KairoColors.Text,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subMeta = listOfNotNull(
+                                detail.channel.handle?.takeIf { it.isNotBlank() },
+                                detail.subscriberText.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            if (subMeta.isNotBlank()) {
+                                Text(
+                                    text = subMeta,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.sp,
+                                    color = KairoColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (detail.description.isNotBlank()) {
+                        Text(
+                            text = detail.description,
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            item {
+                KairoSectionHeader("Vídeos Recentes", "${detail.videos.size}")
+            }
+
+            if (isLoading && detail.videos.isEmpty()) {
+                item { LoadingRow("Carregando vídeos do canal...") }
+            } else if (detail.videos.isEmpty()) {
+                item { EmptyBox("Nenhum vídeo público retornado para este canal.") }
+            } else {
+                items(detail.videos, key = { it.videoId }) { video ->
+                    YouTubeVideoCard(
+                        video = video,
+                        inQueue = queueVideoIds.contains(video.videoId),
+                        onPlay = { onPlayVideo(video) },
+                        onToggleQueue = { onToggleQueue(video) },
+                    )
+                }
+            }
+        }
     }
 }

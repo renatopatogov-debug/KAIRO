@@ -130,6 +130,7 @@ fun FullMusicPlayerOverlay(
     onSelectQueueIndex: (Int) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit = {},
     onSaveQueueAsPlaylist: () -> Unit = {},
+    onOpenArtist: ((MusicTrack) -> Unit)? = null,
     onToggleLike: (MusicTrack) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit,
     onDeleteOfflineTrack: (String) -> Unit,
@@ -267,6 +268,16 @@ fun FullMusicPlayerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!audio.hifiFallbackNote.isNullOrBlank()) {
+                        Text(
+                            text = audio.hifiFallbackNote,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 9.sp,
+                            color = accent.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 // Sleep Timer button (cycles OFF -> 15M -> 30M -> 60M)
@@ -361,12 +372,21 @@ fun FullMusicPlayerOverlay(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = audio.error ?: track.artist,
+                        text = audio.error ?: if (onOpenArtist != null && track.artist.isNotBlank()) {
+                            "${track.artist} ›"
+                        } else {
+                            track.artist
+                        },
                         fontFamily = InterFamily,
                         fontSize = 14.sp,
                         color = if (audio.error != null) accent else KairoColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = if (audio.error == null && onOpenArtist != null && track.artist.isNotBlank()) {
+                            Modifier.clickable { onOpenArtist(track) }
+                        } else {
+                            Modifier
+                        },
                     )
                 }
 

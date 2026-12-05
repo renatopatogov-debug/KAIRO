@@ -229,6 +229,7 @@ data class MusicTrack(
     val id: String,
     val title: String,
     val artist: String,
+    val artistBrowseId: String? = null,
     val album: String? = null,
     val durationText: String = "00:00",
     val durationSec: Long = 0L,
@@ -236,6 +237,63 @@ data class MusicTrack(
     val streamUrl: String? = null,
     val source: String = "innertube",
     val isLiked: Boolean = false,
+)
+
+enum class MusicSearchFilter(val label: String) {
+    ALL("Tudo"),
+    SONGS("Músicas"),
+    ARTISTS("Artistas"),
+    ALBUMS("Álbuns"),
+}
+
+@Serializable
+data class MusicArtistSummary(
+    val browseId: String,
+    val name: String,
+    val subtitle: String = "",
+    val thumbnailUrl: String? = null,
+)
+
+@Serializable
+data class MusicAlbumSummary(
+    val browseId: String,
+    val title: String,
+    val artist: String = "",
+    val artistBrowseId: String? = null,
+    val yearText: String = "",
+    val thumbnailUrl: String? = null,
+)
+
+data class MusicSearchBundle(
+    val tracks: List<MusicTrack> = emptyList(),
+    val artists: List<MusicArtistSummary> = emptyList(),
+    val albums: List<MusicAlbumSummary> = emptyList(),
+)
+
+data class MusicArtistDetail(
+    val browseId: String,
+    val name: String,
+    val subtitle: String = "",
+    val description: String? = null,
+    val avatarUrl: String? = null,
+    val topTracks: List<MusicTrack> = emptyList(),
+    val albums: List<MusicAlbumSummary> = emptyList(),
+)
+
+data class YouTubeChannelDetail(
+    val channel: FollowedChannel,
+    val bannerUrl: String? = null,
+    val subscriberText: String = "",
+    val description: String = "",
+    val videos: List<YouTubeVideo> = emptyList(),
+)
+
+data class HifiDiagnosticResult(
+    val ok: Boolean,
+    val endpointLabel: String,
+    val message: String,
+    val codec: String? = null,
+    val latencyMs: Long = 0L,
 )
 
 @Serializable
@@ -348,4 +406,7 @@ data class KairoLibrarySnapshot(
     val lastAudioTrackId: String? = null,
     val podcastProgress: Map<String, PodcastPlaybackProgress> = emptyMap(),
     val knownContentMarkers: Map<String, String> = emptyMap(),
+    val recentMusicSearches: List<String> = emptyList(),
+    val recentYouTubeSearches: List<String> = emptyList(),
+    val recentOmniSearches: List<String> = emptyList(),
 )

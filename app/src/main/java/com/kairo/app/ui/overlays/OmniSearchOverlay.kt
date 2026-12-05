@@ -3,7 +3,9 @@ package com.kairo.app.ui.overlays
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,6 +60,8 @@ import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.PosterArtCard
+import com.kairo.app.ui.views.KairoActionChip
+import com.kairo.app.ui.views.KairoFilterChip
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
@@ -101,7 +105,10 @@ fun OmniSearchOverlay(
     offlineMode: Boolean,
     currentTrackId: String?,
     downloadedAudioIds: Set<String>,
+    recentSearches: List<String> = emptyList(),
     onQueryChange: (String) -> Unit,
+    onRecordHistory: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     onResumeContinue: (ContinueItem) -> Unit,
     onOpenFavorite: (FavoriteItem) -> Unit,
     onOpenDownloadedManga: (DownloadedMangaChapter) -> Unit,
@@ -169,7 +176,10 @@ fun OmniSearchOverlay(
                 onQueryChange(it)
             },
             placeholder = "Buscar em YouTube, Animes, Mangás, Música...",
-            onSubmit = { focus.clearFocus() },
+            onSubmit = {
+                focus.clearFocus()
+                onRecordHistory(query)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -184,6 +194,36 @@ fun OmniSearchOverlay(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (query.isBlank()) {
+                if (recentSearches.isNotEmpty()) {
+                    item(key = "recent_omni") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KairoSectionHeader("Buscas recentes", "${recentSearches.size}")
+                                KairoActionChip("× LIMPAR", onClick = onClearHistory)
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                recentSearches.forEach { term ->
+                                    KairoFilterChip(
+                                        label = term,
+                                        selected = false,
+                                        onClick = {
+                                            query = term
+                                            onQueryChange(term)
+                                            onRecordHistory(term)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item(key = "hints") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
