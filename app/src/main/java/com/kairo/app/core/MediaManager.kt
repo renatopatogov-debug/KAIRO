@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -42,6 +43,10 @@ class MediaManager(
     private var resolveJob: Job? = null
     private var lyricsJob: Job? = null
     private var tickerJob: Job? = null
+    private var preloadJob: Job? = null
+    private var fadeJob: Job? = null
+    private var preloadedTrackId: String? = null
+    private var isFadingOut: Boolean = false
     private var retriedTrackId: String? = null
     private var lastSavedPodcastPosMs: Long = 0L
 
@@ -160,6 +165,7 @@ class MediaManager(
                 } else if (controller?.isPlaying == true) {
                     syncMetrics()
                     persistCurrentTrackProgress(force = false)
+                    maybePreloadNextTrack()
                 }
                 delay(500)
             }
@@ -169,7 +175,7 @@ class MediaManager(
     private fun syncMetrics() {
         val ctrl = controller ?: return
         val buffering = ctrl.playbackState == Player.STATE_BUFFERING
-        val effectivePlaying = ctrl.isPlaying || (ctrl.playWhenReady && buffering)
+        val effectivePlaying = !isFadingOut && (ctrl.isPlaying || (ctrl.playWhenReady && buffering))
         _state.value = coordinator.syncPlaybackMetrics(
             isPlaying = effectivePlaying,
             isBuffering = buffering && ctrl.playWhenReady,
@@ -178,6 +184,38 @@ class MediaManager(
         )
     }
 
+    private fun maybePreloadNextTrack() {
+        val ctrl = controller ?: return
+        val dur = ctrl.duration
+        if (dur <= 0L) return
+        val remaining = dur - ctrl.currentPosition
+        if (remaining !in 1L..25_000L) return
+        val nextIdx = coordinator.peekNextIndex() ?: return
+        val nextTrack = coordinator.state.queue.getOrNull(nextIdx) ?: return
+        if (preloadedTrackId == nextTrack.id || !nextTrack.streamUrl.isNullOrBlank()) return
+        preloadedTrackId = nextTrack.id
+        preloadJob?.cancel()
+        preloadJob = scope.launch {
+            val offlineExists = store.library.value.downloadedAudio.any { it.trackId == nextTrack.id }
+            if (offlineExists) return@launch
+            val cfg = store.settings.value
+            val effQuality = if (cfg.audioQuality == AudioQuality.HIFI && cfg.hifiWifiOnly && !isWifiProvider()) {
+                AudioQuality.HIGH
+            } else {
+                cfg.audioQuality
+            }
+            runCatching {
+                musicProvider.resolveAudioStream(
+                    trackId = nextTrack.id,
+                    customMusicEndpoint = cfg.musicEndpoint,
+                    customYtEndpoint = cfg.youtubeEndpoint,
+                    quality = effQuality,
+                    trackTitle = nextTrack.title,
+                    trackArtist = nextTrack.artist,
+                )
+            }
+        }
+    }
     private fun persistCurrentTrackProgress(force: Boolean, forceCompleted: Boolean = false) {
         val track = coordinator.state.currentTrack ?: return
         val ctrl = controller ?: return
@@ -241,16 +279,52 @@ class MediaManager(
             if (cur.lyrics.isEmpty() && !cur.lyricsLoading) loadLyricsFor(track)
             return
         }
-        val wantPlay = !ctrl.playWhenReady
+        val wantPlay = if (isFadingOut) true else !ctrl.playWhenReady
+        val useFade = store.settings.value.softAudioFade
+        fadeJob?.cancel()
         if (wantPlay) {
+            isFadingOut = false
             if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
                 if (ctrl.playbackState == Player.STATE_ENDED) ctrl.seekTo(0L)
                 ctrl.prepare()
             }
-            ctrl.play()
+            if (useFade) {
+                ctrl.volume = 0.08f
+                ctrl.play()
+                fadeJob = scope.launch {
+                    try {
+                        for (step in 1..6) {
+                            ctrl.volume = (step / 6f).coerceIn(0f, 1f)
+                            delay(24L)
+                        }
+                    } finally {
+                        ctrl.volume = 1f
+                    }
+                }
+            } else {
+                ctrl.volume = 1f
+                ctrl.play()
+            }
         } else {
-            ctrl.pause()
             persistCurrentTrackProgress(force = true)
+            if (useFade) {
+                isFadingOut = true
+                fadeJob = scope.launch {
+                    try {
+                        for (step in 4 downTo 1) {
+                            ctrl.volume = (step / 5f).coerceIn(0f, 1f)
+                            delay(22L)
+                        }
+                        ctrl.pause()
+                    } finally {
+                        isFadingOut = false
+                        ctrl.volume = 1f
+                    }
+                }
+            } else {
+                isFadingOut = false
+                ctrl.pause()
+            }
         }
         _state.value = coordinator.setPlayingState(wantPlay)
     }
@@ -314,6 +388,34 @@ class MediaManager(
         _state.value = coordinator.setSleepTimer(nextMinutes, System.currentTimeMillis())
     }
 
+    fun cyclePlaybackSpeed() {
+        val steps = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+        val curIdx = steps.indexOfFirst { kotlin.math.abs(it - coordinator.state.playbackSpeed) < 0.05f }
+            .coerceAtLeast(0)
+        val nextSpeed = steps[(curIdx + 1) % steps.size]
+        controller?.setPlaybackSpeed(nextSpeed)
+        _state.value = coordinator.setPlaybackSpeed(nextSpeed)
+    }
+
+    fun seekRelative(deltaMs: Long) {
+        val ctrl = controller ?: return
+        val maxDur = ctrl.duration.takeIf { it > 0L } ?: coordinator.state.durationMs.coerceAtLeast(Long.MAX_VALUE / 2)
+        val target = (ctrl.currentPosition + deltaMs).coerceIn(0L, maxDur)
+        seekTo(target)
+    }
+
+    fun removeQueueIndex(index: Int) {
+        val (nextState, removedCurrent) = coordinator.removeFromQueue(index)
+        _state.value = nextState
+        if (removedCurrent) {
+            val nextTrack = nextState.currentTrack ?: return
+            val startMs = resolveResumeStartMs(nextTrack, 0L)
+            store.setLastAudioTrackId(nextTrack.id)
+            loadAndStartTrack(nextTrack, startMs)
+            loadLyricsFor(nextTrack)
+        }
+    }
+
     fun acquireVideoFocus(title: String, source: String) {
         persistCurrentTrackProgress(force = true)
         controller?.pause()
@@ -344,6 +446,7 @@ class MediaManager(
             val localFile = offlineEntry?.localFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
 
             val resolvedUrl: String?
+            var resolvedMimeType: String? = null
             if (localFile != null) {
                 resolvedUrl = Uri.fromFile(localFile).toString()
                 val ext = localFile.extension.uppercase().ifBlank { "AUDIO" }
@@ -376,13 +479,25 @@ class MediaManager(
                         trackArtist = track.artist,
                     )
                 }.getOrNull()
-                resolvedUrl = resolved?.url
                 if (resolved != null) {
+                    if (!resolved.inlineDashMpdXml.isNullOrBlank()) {
+                        val mpdDir = File(context.cacheDir, "hifi_mpd").apply { mkdirs() }
+                        val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        val mpdFile = File(mpdDir, "track_$safeId.mpd")
+                        mpdFile.writeText(resolved.inlineDashMpdXml, Charsets.UTF_8)
+                        resolvedUrl = Uri.fromFile(mpdFile).toString()
+                        resolvedMimeType = MimeTypes.APPLICATION_MPD
+                    } else {
+                        resolvedUrl = resolved.url
+                        resolvedMimeType = resolved.mimeType
+                    }
                     _state.value = coordinator.updateStreamInfo(
                         codecLabel = resolved.codecBadge,
                         sourceLabel = resolved.sourceLabel,
                         isOffline = false,
                     )
+                } else {
+                    resolvedUrl = null
                 }
             }
 
@@ -407,9 +522,18 @@ class MediaManager(
             val item = MediaItem.Builder()
                 .setMediaId(track.id)
                 .setUri(resolvedUrl)
+                .apply {
+                    if (!resolvedMimeType.isNullOrBlank()) {
+                        setMimeType(resolvedMimeType)
+                    }
+                }
                 .setMediaMetadata(metadata)
                 .build()
 
+            fadeJob?.cancel()
+            isFadingOut = false
+            ctrl.volume = 1f
+            ctrl.setPlaybackSpeed(coordinator.state.playbackSpeed)
             ctrl.setMediaItem(item, initialPositionMs.coerceAtLeast(0L))
             ctrl.prepare()
             ctrl.play()

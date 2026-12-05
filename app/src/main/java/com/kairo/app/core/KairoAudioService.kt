@@ -2,9 +2,11 @@ package com.kairo.app.core
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -13,10 +15,18 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.kairo.app.KairoApplication
 import com.kairo.app.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class KairoAudioService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var normalizeEnabled: Boolean = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -39,6 +49,20 @@ class KairoAudioService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                attachLoudnessEnhancer(audioSessionId)
+            }
+        })
+        attachLoudnessEnhancer(player.audioSessionId)
+
+        serviceScope.launch {
+            app.store.settings.collect { cfg ->
+                normalizeEnabled = cfg.normalizeAudio
+                runCatching { loudnessEnhancer?.enabled = normalizeEnabled }
+            }
+        }
+
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -49,6 +73,17 @@ class KairoAudioService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(openAppIntent)
             .build()
+    }
+
+    private fun attachLoudnessEnhancer(sessionId: Int) {
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        runCatching {
+            loudnessEnhancer?.release()
+            loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
+                setTargetGain(350) // +3.5 dB subtle loudness normalization
+                enabled = normalizeEnabled
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -63,6 +98,9 @@ class KairoAudioService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
         mediaSession?.run {
             player.release()
             release()

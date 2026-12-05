@@ -322,13 +322,15 @@ data class KairoSettings(
     val useDoh: Boolean = true,
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
-    val audioQuality: AudioQuality = AudioQuality.HIGH,
+    val audioQuality: AudioQuality = AudioQuality.HIFI,
     val hifiWifiOnly: Boolean = true,
     val videoDataSaver: Boolean = false,
     val autoSkipIntro: Boolean = false,
     val notifyNewReleases: Boolean = true,
     val cachePreset: CachePreset = CachePreset.BALANCED,
     val autoSmartCacheClean: Boolean = true,
+    val normalizeAudio: Boolean = false,
+    val softAudioFade: Boolean = true,
 )
 
 @Serializable

@@ -7,11 +7,13 @@ import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastShow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +28,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Request
 import java.net.URLEncoder
+import java.util.Base64
 
 data class LyricLine(
     val timeMs: Long,
@@ -118,10 +121,30 @@ data class HifiTrackMatch(
     val directStreamUrl: String? = null,
 )
 
+sealed class TidalDecodedManifest {
+    data class DirectAudioUrl(
+        val url: String,
+        val mimeType: String,
+        val codec: String,
+        val bitrateKbps: Int,
+    ) : TidalDecodedManifest()
+
+    data class DashXmlMpd(
+        val mpdXml: String,
+        val codec: String,
+        val bitrateKbps: Int,
+    ) : TidalDecodedManifest()
+}
+
 /**
- * Pure JVM helper for OpenSubsonic/Subsonic (`sachinsenal0x64/hifi`) & simple HiFi REST APIs.
+ * Pure JVM helper for Tidal `hifi-api` (DASH XML MPD & BTS Base64 manifests),
+ * `tracks.monochrome.st`, and OpenSubsonic (`sachinsenal0x64/hifi`) servers.
  */
 object HifiMusicHelper {
+    val DEFAULT_PUBLIC_HIFI_HOSTS = listOf(
+        "https://tracks.monochrome.st",
+    )
+
     fun isSubsonicEndpoint(endpoint: String): Boolean {
         val lower = endpoint.trim().lowercase()
         return lower.contains("/rest") || lower.contains("u=")
@@ -161,7 +184,7 @@ object HifiMusicHelper {
             if (title.isBlank()) return@mapNotNull null
             val artist = s["artist"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val suffix = s["suffix"]?.jsonPrimitive?.contentOrNull?.lowercase() ?: "flac"
-            val br = s["bitRate"]?.jsonPrimitive?.intOrNull ?: if (suffix == "flac") 900 else 320
+            val br = s["bitRate"]?.jsonPrimitive?.intOrNull ?: if (suffix == "flac") 1411 else 320
             HifiTrackMatch(id = id, title = title, artist = artist, suffix = suffix, bitRateKbps = br)
         }
     }
@@ -170,24 +193,32 @@ object HifiMusicHelper {
         val el = runCatching { KairoJson.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
         val arr = when (el) {
             is JsonArray -> el
-            is JsonObject -> (el["items"] as? JsonArray)
-                ?: (el["tracks"] as? JsonArray)
-                ?: (el["results"] as? JsonArray)
-                ?: ((el["data"] as? JsonObject)?.get("items") as? JsonArray)
-                ?: (el["data"] as? JsonArray)
-                ?: return emptyList()
+            is JsonObject -> {
+                val dataObj = el["data"] as? JsonObject
+                val tracksObj = (dataObj?.get("tracks") as? JsonObject) ?: (el["tracks"] as? JsonObject)
+                (tracksObj?.get("items") as? JsonArray)
+                    ?: (dataObj?.get("items") as? JsonArray)
+                    ?: (el["items"] as? JsonArray)
+                    ?: (el["tracks"] as? JsonArray)
+                    ?: (el["results"] as? JsonArray)
+                    ?: (el["data"] as? JsonArray)
+                    ?: return emptyList()
+            }
             else -> return emptyList()
         }
         return arr.mapNotNull { item ->
             val o = item as? JsonObject ?: return@mapNotNull null
-            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val id = o["trackId"]?.jsonPrimitive?.contentOrNull
+                ?: o["id"]?.jsonPrimitive?.contentOrNull
+                ?: return@mapNotNull null
             val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: o["name"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: return@mapNotNull null
             val artist = o["artist"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: ((o["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.trim())
+                ?: ((o["artistNames"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull?.trim())
                 ?: ((o["artists"] as? JsonArray)?.firstOrNull() as? JsonObject)
-                    ?.get("name")?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.let { a -> a["name"]?.jsonPrimitive?.contentOrNull?.trim() ?: a["displayName"]?.jsonPrimitive?.contentOrNull?.trim() }
                 ?: ""
             val direct = o["OriginalTrackUrl"]?.jsonPrimitive?.contentOrNull
                 ?: o["streamUrl"]?.jsonPrimitive?.contentOrNull
@@ -195,9 +226,95 @@ object HifiMusicHelper {
             val quality = o["audioQuality"]?.jsonPrimitive?.contentOrNull?.lowercase()
                 ?: o["suffix"]?.jsonPrimitive?.contentOrNull?.lowercase()
                 ?: "flac"
-            val br = o["bitRate"]?.jsonPrimitive?.intOrNull ?: 900
+            val br = o["bitRate"]?.jsonPrimitive?.intOrNull ?: 1411
             HifiTrackMatch(id = id, title = title, artist = artist, suffix = quality, bitRateKbps = br, directStreamUrl = direct)
         }
+    }
+
+    fun decodeBase64ManifestText(rawManifest: String): String {
+        val cleaned = rawManifest.trim()
+        if (cleaned.startsWith("<") || cleaned.startsWith("{")) return cleaned
+        val decodedBytes = runCatching { Base64.getDecoder().decode(cleaned) }.getOrNull()
+            ?: runCatching { Base64.getUrlDecoder().decode(cleaned) }.getOrNull()
+            ?: return cleaned
+        return String(decodedBytes, Charsets.UTF_8).trim()
+    }
+
+    /**
+     * Decodes Tidal `hifi-api` `/track/?id=...` JSON into either a direct BTS FLAC URL
+     * or an MPEG-DASH `<MPD>` manifest ready for Media3 DashMediaSource.
+     */
+    fun decodeTrackResponse(rawJson: String): TidalDecodedManifest? {
+        val el = runCatching { KairoJson.parseToJsonElement(rawJson) }.getOrNull() ?: return null
+        val targetObj: JsonObject = when (el) {
+            is JsonArray -> el.mapNotNull { it as? JsonObject }.firstOrNull { o ->
+                o.containsKey("manifest") || o.containsKey("OriginalTrackUrl") || o.containsKey("url")
+            } ?: return null
+            is JsonObject -> {
+                val inner = el["data"]
+                when (inner) {
+                    is JsonObject -> inner
+                    is JsonArray -> inner.mapNotNull { it as? JsonObject }.firstOrNull { o ->
+                        o.containsKey("manifest") || o.containsKey("OriginalTrackUrl") || o.containsKey("url")
+                    } ?: el
+                    else -> el
+                }
+            }
+            else -> return null
+        }
+
+        val bitDepth = targetObj["bitDepth"]?.jsonPrimitive?.intOrNull ?: 16
+        val sampleRate = targetObj["sampleRate"]?.jsonPrimitive?.intOrNull ?: 44_100
+        val aq = targetObj["audioQuality"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val inferredBitrate = when {
+            bitDepth >= 24 || aq.equals("HI_RES_LOSSLESS", ignoreCase = true) ->
+                if (sampleRate >= 96_000) 2304 else 1411
+            else -> 1411
+        }
+        val codecLabel = if (bitDepth >= 24) "FLAC 24B" else "FLAC"
+
+        val directUrl = targetObj["OriginalTrackUrl"]?.jsonPrimitive?.contentOrNull
+            ?: targetObj["streamUrl"]?.jsonPrimitive?.contentOrNull
+            ?: targetObj["url"]?.jsonPrimitive?.contentOrNull
+        if (!directUrl.isNullOrBlank()) {
+            return TidalDecodedManifest.DirectAudioUrl(
+                url = directUrl,
+                mimeType = "audio/flac",
+                codec = codecLabel,
+                bitrateKbps = inferredBitrate,
+            )
+        }
+
+        val rawManifest = targetObj["manifest"]?.jsonPrimitive?.contentOrNull ?: return null
+        val manifestMime = targetObj["manifestMimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val decoded = decodeBase64ManifestText(rawManifest)
+        if (decoded.isBlank()) return null
+
+        if (manifestMime.contains("dash+xml", ignoreCase = true) || decoded.trimStart().startsWith("<")) {
+            return TidalDecodedManifest.DashXmlMpd(
+                mpdXml = decoded,
+                codec = codecLabel,
+                bitrateKbps = inferredBitrate,
+            )
+        }
+
+        if (decoded.trimStart().startsWith("{")) {
+            val btsObj = runCatching { KairoJson.parseToJsonElement(decoded).jsonObject }.getOrNull() ?: return null
+            val btsUrl = (btsObj["urls"] as? JsonArray)
+                ?.firstOrNull()?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val btsMime = btsObj["mimeType"]?.jsonPrimitive?.contentOrNull ?: "audio/flac"
+            val btsCodec = btsObj["codecs"]?.jsonPrimitive?.contentOrNull?.uppercase()?.take(8)
+                ?.let { if (it == "FLAC") codecLabel else it }
+                ?: codecLabel
+            return TidalDecodedManifest.DirectAudioUrl(
+                url = btsUrl,
+                mimeType = btsMime,
+                codec = btsCodec,
+                bitrateKbps = inferredBitrate,
+            )
+        }
+        return null
     }
 
     fun pickBestMatch(targetTitle: String, targetArtist: String, candidates: List<HifiTrackMatch>): HifiTrackMatch? {
@@ -290,7 +407,10 @@ class MusicProvider(
         const val YTM_PODCAST_SHOWS_PARAMS = "EgWKAQJQAWoKEAkQChAFEAMQBA=="
         const val YTM_PODCAST_EPISODES_PARAMS = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
         private const val LRCLIB_API = "https://lrclib.net/api"
+        private const val PUBLIC_HIFI_COOLDOWN_MS = 10 * 60_000L
     }
+
+    private val publicHifiCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun webRemixContext(visitorData: String?): JsonObject = buildJsonObject {
         put("client", buildJsonObject {
@@ -481,16 +601,42 @@ class MusicProvider(
         trackId: String,
         customMusicEndpoint: String,
         customYtEndpoint: String = "",
-        quality: AudioQuality = AudioQuality.HIGH,
+        quality: AudioQuality = AudioQuality.HIFI,
         trackTitle: String = "",
         trackArtist: String = "",
+        preferSingleFileBts: Boolean = false,
     ): ResolvedAudioStream? {
-        // 1. Optional HiFi / Lossless (FLAC) mode via Subsonic / OpenSubsonic / HiFi REST instance
-        if (quality == AudioQuality.HIFI && isUsableCustomEndpoint(customMusicEndpoint) && trackTitle.isNotBlank()) {
-            val hifi = runCatching {
-                resolveViaHifiServer(customMusicEndpoint, trackTitle, trackArtist)
-            }.getOrNull()
-            if (hifi != null) return hifi
+        // 1. HiFi automático (instância configurada ou fallback público com proteção de cooldown)
+        if (quality == AudioQuality.HIFI && trackTitle.isNotBlank()) {
+            if (isUsableCustomEndpoint(customMusicEndpoint)) {
+                val hifi = runCatching {
+                    resolveViaHifiServer(
+                        endpoint = customMusicEndpoint,
+                        trackTitle = trackTitle,
+                        trackArtist = trackArtist,
+                        preferSingleFileBts = preferSingleFileBts,
+                        timeoutMs = 4_500L,
+                    )
+                }.getOrNull()
+                if (hifi != null) return hifi
+            } else {
+                val now = System.currentTimeMillis()
+                for (publicHost in HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS) {
+                    val cooldown = publicHifiCooldownUntilMs[publicHost] ?: 0L
+                    if (now < cooldown) continue
+                    val hifi = runCatching {
+                        resolveViaHifiServer(
+                            endpoint = publicHost,
+                            trackTitle = trackTitle,
+                            trackArtist = trackArtist,
+                            preferSingleFileBts = preferSingleFileBts,
+                            timeoutMs = 2_500L,
+                        )
+                    }.getOrNull()
+                    if (hifi != null) return hifi
+                    publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
+                }
+            }
         }
 
         // 2. Optional self-hosted Metrolist/Vivi/FastAPI track endpoint
@@ -521,13 +667,31 @@ class MusicProvider(
         endpoint: String,
         trackTitle: String,
         trackArtist: String,
+        preferSingleFileBts: Boolean,
+        timeoutMs: Long,
+    ): ResolvedAudioStream? {
+        val cacheKey = "hifi:v1:${endpoint.trim().lowercase()}:${trackTitle.lowercase()}:${trackArtist.lowercase()}:$preferSingleFileBts"
+        http.cache.get<ResolvedAudioStream>(cacheKey)?.let { return it }
+        val resolved = fetchViaHifiServerUncached(endpoint, trackTitle, trackArtist, preferSingleFileBts, timeoutMs)
+        if (resolved != null) {
+            http.cache.put(cacheKey, resolved, 15 * 60_000L)
+        }
+        return resolved
+    }
+
+    private suspend fun fetchViaHifiServerUncached(
+        endpoint: String,
+        trackTitle: String,
+        trackArtist: String,
+        preferSingleFileBts: Boolean,
+        timeoutMs: Long,
     ): ResolvedAudioStream? {
         val query = "$trackTitle $trackArtist".trim()
         if (query.isBlank()) return null
 
         if (HifiMusicHelper.isSubsonicEndpoint(endpoint)) {
             val searchUrl = HifiMusicHelper.buildSubsonicSearchUrl(endpoint, query)
-            val raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = 4_500L) }.getOrNull() ?: return null
+            val raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
             val songs = HifiMusicHelper.parseSubsonicSongs(raw)
             val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
             val streamUrl = HifiMusicHelper.buildSubsonicStreamUrl(endpoint, best.id)
@@ -543,45 +707,94 @@ class MusicProvider(
 
         val base = endpoint.trim().trimEnd('/').substringBefore('?')
         val encQ = URLEncoder.encode(query, "UTF-8")
-        val raw = runCatching { http.getTextDirect("$base/search/?s=$encQ", timeoutMs = 4_500L) }.getOrNull()
-            ?: runCatching { http.getTextDirect("$base/search?q=$encQ", timeoutMs = 4_500L) }.getOrNull()
+        val raw = runCatching { http.getTextDirect("$base/search/?s=$encQ", timeoutMs = timeoutMs) }.getOrNull()
+            ?: runCatching { http.getTextDirect("$base/search/tracks?q=$encQ&limit=6", timeoutMs = timeoutMs) }.getOrNull()
+            ?: runCatching { http.getTextDirect("$base/search?q=$encQ", timeoutMs = timeoutMs) }.getOrNull()
             ?: return null
+
         val songs = HifiMusicHelper.parseHifiRestSongs(raw)
         val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
 
-        var streamUrl = best.directStreamUrl
-        if (streamUrl.isNullOrBlank()) {
-            val trRaw = runCatching { http.getTextDirect("$base/track/?id=${best.id}", timeoutMs = 4_500L) }.getOrNull()
-            if (!trRaw.isNullOrBlank()) {
-                val arr = runCatching { KairoJson.parseToJsonElement(trRaw).jsonArray }.getOrNull()
-                val firstObj = (arr?.firstOrNull() as? JsonObject)
-                    ?: runCatching { KairoJson.parseToJsonElement(trRaw).jsonObject }.getOrNull()
-                streamUrl = firstObj?.get("OriginalTrackUrl")?.jsonPrimitive?.contentOrNull
-                    ?: firstObj?.get("url")?.jsonPrimitive?.contentOrNull
-                    ?: firstObj?.get("streamUrl")?.jsonPrimitive?.contentOrNull
+        // Case A: Direct REST stream URL (or tracks.monochrome.st `/track/<id>` verified via tiny Range check)
+        val directCandidate = best.directStreamUrl
+            ?: if (base.contains("tracks.monochrome.st", ignoreCase = true)) "$base/track/${best.id}" else null
+        if (!directCandidate.isNullOrBlank()) {
+            // Confirm host delivers bytes promptly before locking in, preventing ExoPlayer stalls
+            val reachable = if (base.contains("tracks.monochrome.st", ignoreCase = true)) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val probeReq = Request.Builder()
+                            .url(directCandidate)
+                            .header("Range", "bytes=0-15")
+                            .get()
+                            .build()
+                        val probeClient = http.directOkHttp.newBuilder()
+                            .connectTimeout(2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            .readTimeout(2_200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            .build()
+                        probeClient.newCall(probeReq).execute().use { res ->
+                            res.isSuccessful || res.code == 206
+                        }
+                    }
+                }.getOrDefault(false)
+            } else {
+                true
+            }
+            if (reachable) {
+                val codec = if (best.suffix.contains("flac", ignoreCase = true) || best.suffix == "lossless") {
+                    "FLAC"
+                } else {
+                    best.suffix.uppercase().take(6).ifBlank { "FLAC" }
+                }
+                return ResolvedAudioStream(
+                    url = directCandidate,
+                    codec = codec,
+                    bitrateKbps = best.bitRateKbps,
+                    mimeType = if (codec.startsWith("FLAC")) "audio/flac" else "audio/mp4",
+                    sourceLabel = "KAIRO AUDIO · HIFI",
+                )
             }
         }
-        if (streamUrl.isNullOrBlank()) return null
 
-        val codec = if (best.suffix.contains("flac", ignoreCase = true) || best.suffix == "lossless") {
-            "FLAC"
-        } else {
-            best.suffix.uppercase().take(6).ifBlank { "HIFI" }
+        // Case B: binimum/hifi-api `/track/?id=<id>&quality=...` returning Base64 `manifest` (DASH MPD or BTS JSON)
+        val reqQualities = if (preferSingleFileBts) listOf("LOSSLESS") else listOf("HI_RES_LOSSLESS", "LOSSLESS")
+        for (qParam in reqQualities) {
+            val trRaw = runCatching {
+                http.getTextDirect("$base/track/?id=${best.id}&quality=$qParam", timeoutMs = timeoutMs)
+            }.getOrNull() ?: continue
+            when (val manifest = HifiMusicHelper.decodeTrackResponse(trRaw)) {
+                is TidalDecodedManifest.DirectAudioUrl -> {
+                    return ResolvedAudioStream(
+                        url = manifest.url,
+                        codec = manifest.codec,
+                        bitrateKbps = manifest.bitrateKbps,
+                        mimeType = manifest.mimeType,
+                        sourceLabel = "KAIRO AUDIO · HIFI",
+                    )
+                }
+                is TidalDecodedManifest.DashXmlMpd -> {
+                    if (!preferSingleFileBts) {
+                        return ResolvedAudioStream(
+                            url = "",
+                            codec = manifest.codec,
+                            bitrateKbps = manifest.bitrateKbps,
+                            mimeType = "application/dash+xml",
+                            sourceLabel = "KAIRO AUDIO · HIFI DASH",
+                            inlineDashMpdXml = manifest.mpdXml,
+                        )
+                    }
+                }
+                null -> Unit
+            }
         }
-        return ResolvedAudioStream(
-            url = streamUrl,
-            codec = codec,
-            bitrateKbps = best.bitRateKbps,
-            mimeType = if (codec == "FLAC") "audio/flac" else "audio/mp4",
-            sourceLabel = "KAIRO AUDIO · HIFI",
-        )
+        return null
     }
 
     suspend fun resolveAudioStreamUrl(
         trackId: String,
         customMusicEndpoint: String,
         customYtEndpoint: String = "",
-        quality: AudioQuality = AudioQuality.HIGH,
+        quality: AudioQuality = AudioQuality.HIFI,
         trackTitle: String = "",
         trackArtist: String = "",
     ): String? {
@@ -665,12 +878,14 @@ class MusicProvider(
         var resolvedUrl = rawUrl.trim()
         if (SpotifyPlaylistParser.isShortUrl(resolvedUrl)) {
             val redirected = runCatching {
-                val req = Request.Builder()
-                    .url(resolvedUrl)
-                    .header("User-Agent", KairoHttpClient.BROWSER_UA)
-                    .get()
-                    .build()
-                http.directOkHttp.newCall(req).execute().use { res -> res.request.url.toString() }
+                withContext(Dispatchers.IO) {
+                    val req = Request.Builder()
+                        .url(resolvedUrl)
+                        .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                        .get()
+                        .build()
+                    http.directOkHttp.newCall(req).execute().use { res -> res.request.url.toString() }
+                }
             }.getOrNull()
             if (!redirected.isNullOrBlank()) resolvedUrl = redirected
         }

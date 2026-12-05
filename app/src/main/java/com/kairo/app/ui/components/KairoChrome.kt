@@ -372,96 +372,124 @@ fun KairoMiniPlayer(
         label = "disc_angle",
     )
 
-    Row(
+    val progressFraction = if (audio.durationMs > 0L) {
+        (audio.positionMs.toFloat() / audio.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val shortCodec = audio.codecLabel.substringBefore(" · ").ifBlank { "AUDIO" }
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(KairoColors.Surface.copy(alpha = 0.96f))
             .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpenMusic)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .clickable(onClick = onOpenMusic),
     ) {
-        // Spinning dot-disc
-        Canvas(modifier = Modifier.size(34.dp)) {
-            val rot = if (audio.isPlaying) angle else 0f
-            rotate(rot) {
-                drawCircle(
-                    color = KairoColors.LineStrong,
-                    radius = size.minDimension / 2f - 1.dp.toPx(),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()),
-                )
-                drawCircle(
-                    color = KairoColors.Muted,
-                    radius = 2.dp.toPx(),
-                    center = Offset(size.width / 2f, 4.dp.toPx()),
-                )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Spinning dot-disc
+            Canvas(modifier = Modifier.size(34.dp)) {
+                val rot = if (audio.isPlaying) angle else 0f
+                rotate(rot) {
+                    drawCircle(
+                        color = KairoColors.LineStrong,
+                        radius = size.minDimension / 2f - 1.dp.toPx(),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = KairoColors.Muted,
+                        radius = 2.dp.toPx(),
+                        center = Offset(size.width / 2f, 4.dp.toPx()),
+                    )
+                }
+                drawCircle(color = accent, radius = 5.dp.toPx())
             }
-            drawCircle(color = accent, radius = 5.dp.toPx())
-        }
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = KairoColors.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val status = when {
-                audio.error != null -> "ERRO"
-                audio.isBuffering -> "CARREGANDO"
-                audio.isPlaying -> "TOCANDO"
-                audio.pausedByVideo -> "PAUSADO (VÍDEO)"
-                else -> "PAUSADO"
-            }
-            Text(
-                text = "${track.artist} · $status",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                color = KairoColors.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(KairoColors.Text)
-                    .clickable(onClick = onTogglePlay)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (audio.isPlaying) "PAUSE" else "PLAY",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = KairoColors.Bg,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(KairoColors.Surface2)
-                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                    .clickable(onClick = onNext),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "»",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
+                    text = track.title,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
                     color = KairoColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val status = when {
+                    audio.error != null -> "ERRO"
+                    audio.isBuffering -> "CARREGANDO"
+                    audio.isPlaying -> "TOCANDO"
+                    audio.pausedByVideo -> "PAUSADO (VÍDEO)"
+                    else -> "PAUSADO"
+                }
+                Text(
+                    text = "${track.artist} · $status · $shortCodec",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    color = KairoColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(KairoColors.Text)
+                        .clickable(onClick = onTogglePlay)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (audio.isPlaying) "PAUSE" else "PLAY",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = KairoColors.Bg,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(KairoColors.Surface2)
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onNext),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "»",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = KairoColors.Text,
+                    )
+                }
+            }
+        }
+        // Thin live track progress bar at bottom edge of mini-player
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(KairoColors.Line),
+        ) {
+            if (progressFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progressFraction)
+                        .height(2.dp)
+                        .background(accent),
                 )
             }
         }

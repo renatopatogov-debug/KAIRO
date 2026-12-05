@@ -87,6 +87,8 @@ class KairoStore(private val context: Context) {
         val NOTIFY_NEW_RELEASES = booleanPreferencesKey("notify_new_releases")
         val CACHE_PRESET = stringPreferencesKey("cache_preset")
         val AUTO_SMART_CACHE_CLEAN = booleanPreferencesKey("auto_smart_cache_clean")
+        val NORMALIZE_AUDIO = booleanPreferencesKey("normalize_audio")
+        val SOFT_AUDIO_FADE = booleanPreferencesKey("soft_audio_fade")
     }
 
     init {
@@ -105,7 +107,7 @@ class KairoStore(private val context: Context) {
                 animeAudioPref = prefs[Keys.ANIME_AUDIO]?.let { runCatching { AnimeAudioPref.valueOf(it) }.getOrNull() }
                     ?: AnimeAudioPref.ALL,
                 audioQuality = prefs[Keys.AUDIO_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
-                    ?: AudioQuality.HIGH,
+                    ?: AudioQuality.HIFI,
                 hifiWifiOnly = prefs[Keys.HIFI_WIFI_ONLY] ?: true,
                 videoDataSaver = prefs[Keys.VIDEO_DATA_SAVER] ?: false,
                 autoSkipIntro = prefs[Keys.AUTO_SKIP_INTRO] ?: false,
@@ -113,6 +115,8 @@ class KairoStore(private val context: Context) {
                 cachePreset = prefs[Keys.CACHE_PRESET]?.let { runCatching { CachePreset.valueOf(it) }.getOrNull() }
                     ?: CachePreset.BALANCED,
                 autoSmartCacheClean = prefs[Keys.AUTO_SMART_CACHE_CLEAN] ?: true,
+                normalizeAudio = prefs[Keys.NORMALIZE_AUDIO] ?: false,
+                softAudioFade = prefs[Keys.SOFT_AUDIO_FADE] ?: true,
             )
         }
     }
@@ -162,6 +166,8 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.NOTIFY_NEW_RELEASES] = next.notifyNewReleases
                 prefs[Keys.CACHE_PRESET] = next.cachePreset.name
                 prefs[Keys.AUTO_SMART_CACHE_CLEAN] = next.autoSmartCacheClean
+                prefs[Keys.NORMALIZE_AUDIO] = next.normalizeAudio
+                prefs[Keys.SOFT_AUDIO_FADE] = next.softAudioFade
             }
         }
     }

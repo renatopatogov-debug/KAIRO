@@ -338,6 +338,7 @@ class OfflineManager(
                         quality = effectiveQuality,
                         trackTitle = track.title,
                         trackArtist = track.artist,
+                        preferSingleFileBts = true,
                     )
                 }
                 val url = track.streamUrl ?: resolved?.url ?: return@launch
@@ -438,6 +439,14 @@ class OfflineManager(
         context.cacheDir.listFiles()?.forEach { f ->
             if (f.isFile && (f.name.endsWith(".tmp") || f.name.endsWith(".part"))) {
                 f.delete()
+            }
+        }
+        val mpdDir = File(context.cacheDir, "hifi_mpd")
+        if (mpdDir.exists()) {
+            mpdDir.listFiles()?.forEach { f ->
+                if (removeAllUpdates || nowMs - f.lastModified() > SmartCachePolicy.STALE_TEMP_AGE_MS) {
+                    f.delete()
+                }
             }
         }
     }

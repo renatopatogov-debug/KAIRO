@@ -1,6 +1,7 @@
 package com.kairo.app.ui.overlays
 
 import android.content.Context
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.animation.Crossfade
@@ -42,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -58,6 +60,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -77,9 +80,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -120,7 +125,11 @@ fun FullMusicPlayerOverlay(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onCycleSpeed: () -> Unit = {},
+    onSeekRelative: (Long) -> Unit = {},
     onSelectQueueIndex: (Int) -> Unit,
+    onRemoveQueueIndex: (Int) -> Unit = {},
+    onSaveQueueAsPlaylist: () -> Unit = {},
     onToggleLike: (MusicTrack) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit,
     onDeleteOfflineTrack: (String) -> Unit,
@@ -129,6 +138,7 @@ fun FullMusicPlayerOverlay(
     val track = audio.currentTrack ?: return
     val accent = LocalKairoAccent.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
 
     var stageMode by remember { mutableStateOf(MusicStageMode.COVER) }
     var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
@@ -137,8 +147,20 @@ fun FullMusicPlayerOverlay(
     val isDownloaded = downloadedTrackIds.contains(track.id)
     val isDownloading = downloadingTrackIds.contains(track.id)
 
-    val outputDeviceLabel = remember(audio.isPlaying) {
-        detectAudioOutputLabel(context)
+    var outputDeviceLabel by remember { mutableStateOf(detectAudioOutputLabel(context)) }
+    DisposableEffect(context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                outputDeviceLabel = detectAudioOutputLabel(context)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                outputDeviceLabel = detectAudioOutputLabel(context)
+            }
+        }
+        am?.registerAudioDeviceCallback(callback, null)
+        onDispose { am?.unregisterAudioDeviceCallback(callback) }
     }
 
     val totalDurationMs = remember(audio.durationMs, track.durationSec, track.durationText) {
@@ -287,6 +309,14 @@ fun FullMusicPlayerOverlay(
                     queueSize = audio.queue.size,
                     isPlaying = audio.isPlaying,
                     isOffline = isDownloaded || audio.isPlayingOfflineFile,
+                    onSwipePrev = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPrev()
+                    },
+                    onSwipeNext = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNext()
+                    },
                 )
 
                 MusicStageMode.LYRICS -> LyricsStage(
@@ -301,6 +331,8 @@ fun FullMusicPlayerOverlay(
                     currentIndex = audio.currentIndex,
                     downloadedTrackIds = downloadedTrackIds,
                     onSelectIndex = onSelectQueueIndex,
+                    onRemoveIndex = onRemoveQueueIndex,
+                    onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
                 )
             }
         }
@@ -380,6 +412,37 @@ fun FullMusicPlayerOverlay(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                }
+            }
+
+            val isLongFormOrPodcast = track.source.equals("podcast", ignoreCase = true) ||
+                totalDurationMs >= 15 * 60_000L
+            if (isLongFormOrPodcast) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ModeDockButton(
+                        label = "-15s",
+                        active = false,
+                        heightDp = 34,
+                        onClick = { onSeekRelative(-15_000L) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ModeDockButton(
+                        label = "${audio.playbackSpeed}x",
+                        active = audio.playbackSpeed > 1.05f,
+                        heightDp = 34,
+                        onClick = onCycleSpeed,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ModeDockButton(
+                        label = "+30s",
+                        active = false,
+                        heightDp = 34,
+                        onClick = { onSeekRelative(30_000L) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
 
@@ -505,6 +568,7 @@ fun FullMusicPlayerOverlay(
                     ModeDockButton(
                         label = "LETRA",
                         active = stageMode == MusicStageMode.LYRICS,
+                        hasIndicatorDot = audio.lyrics.isNotEmpty() && stageMode != MusicStageMode.LYRICS,
                         onClick = {
                             stageMode = if (stageMode == MusicStageMode.LYRICS) {
                                 MusicStageMode.COVER
@@ -560,8 +624,11 @@ private fun CoverStage(
     queueSize: Int,
     isPlaying: Boolean,
     isOffline: Boolean,
+    onSwipePrev: () -> Unit = {},
+    onSwipeNext: () -> Unit = {},
 ) {
     val accent = LocalKairoAccent.current
+    var coverSwipeDragX by remember { mutableFloatStateOf(0f) }
     val coverScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.94f,
         animationSpec = tween(250),
@@ -593,7 +660,21 @@ private fun CoverStage(
     )
 
     BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(track.id, queueSize) {
+                if (queueSize <= 1) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { coverSwipeDragX = 0f },
+                    onHorizontalDrag = { _, dragAmount -> coverSwipeDragX += dragAmount },
+                    onDragEnd = {
+                        if (coverSwipeDragX < -90f) onSwipeNext()
+                        else if (coverSwipeDragX > 90f) onSwipePrev()
+                        coverSwipeDragX = 0f
+                    },
+                    onDragCancel = { coverSwipeDragX = 0f },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         val squareSize = min(this.maxWidth, this.maxHeight).coerceAtMost(340.dp)
@@ -872,8 +953,11 @@ private fun QueueStage(
     currentIndex: Int,
     downloadedTrackIds: Set<String>,
     onSelectIndex: (Int) -> Unit,
+    onRemoveIndex: (Int) -> Unit = {},
+    onSaveQueueAsPlaylist: () -> Unit = {},
 ) {
     val accent = LocalKairoAccent.current
+    var savedFeedback by remember(queue.size) { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -885,20 +969,33 @@ private fun QueueStage(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "A SEGUIR NA FILA",
+                text = "A SEGUIR NA FILA · ${queue.size}",
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 10.sp,
                 letterSpacing = 0.8.sp,
                 color = KairoColors.Muted,
             )
-            Text(
-                text = "${queue.size} FAIXAS",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                color = KairoColors.Muted,
-            )
+            if (queue.isNotEmpty()) {
+                Text(
+                    text = if (savedFeedback) "PLAYLIST SALVA ✓" else "+ SALVAR FILA",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    color = if (savedFeedback) KairoColors.SavedGreen else accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            if (!savedFeedback) {
+                                savedFeedback = true
+                                onSaveQueueAsPlaylist()
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -944,12 +1041,33 @@ private fun QueueStage(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = item.durationText.ifBlank { "--:--" },
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        color = KairoColors.Muted,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = item.durationText.ifBlank { "--:--" },
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Muted,
+                        )
+                        if (queue.size > 1) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onRemoveIndex(idx) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Remover da fila",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -963,6 +1081,7 @@ private fun TactileRulerScrubber(
     onSeek: (Long) -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val haptics = LocalHapticFeedback.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -979,6 +1098,7 @@ private fun TactileRulerScrubber(
                 .pointerInput(durationMs) {
                     detectTapGestures { offset ->
                         val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSeek((frac * safeDuration).toLong())
                     }
                 }
@@ -986,12 +1106,14 @@ private fun TactileRulerScrubber(
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             isDragging = true
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             dragFraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         },
                         onHorizontalDrag = { change, _ ->
                             dragFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         },
                         onDragEnd = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSeek((dragFraction * safeDuration).toLong())
                             isDragging = false
                         },
@@ -1123,26 +1245,41 @@ private fun TransportIconButton(
 private fun ModeDockButton(
     label: String,
     active: Boolean,
+    hasIndicatorDot: Boolean = false,
+    heightDp: Int = 38,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
-            .height(38.dp)
+            .height(heightDp.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(if (active) KairoColors.Text else KairoColors.Surface)
             .border(1.dp, if (active) KairoColors.Text else KairoColors.Line, RoundedCornerShape(9.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            letterSpacing = 0.6.sp,
-            color = if (active) KairoColors.Bg else KairoColors.Muted,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (hasIndicatorDot) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(KairoColors.SavedGreen),
+                )
+            }
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                letterSpacing = 0.6.sp,
+                color = if (active) KairoColors.Bg else KairoColors.Muted,
+            )
+        }
     }
 }
 

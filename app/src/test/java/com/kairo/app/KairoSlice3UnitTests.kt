@@ -18,9 +18,11 @@ import com.kairo.app.providers.HifiMusicHelper
 import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.SfhdParser
 import com.kairo.app.providers.SpotifyPlaylistParser
+import com.kairo.app.providers.TidalDecodedManifest
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeProvider
 import com.kairo.app.providers.YouTubeQualityPolicy
+import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -361,6 +363,39 @@ class KairoSlice3UnitTests {
     }
 
     @Test
+    fun `HifiMusicHelper decodes Base64 DASH MPD and BTS FLAC manifests from Tidal hifi-api`() {
+        val mpdSample = """<?xml version="1.0" encoding="UTF-8"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet mimeType="audio/mp4"/></Period></MPD>"""
+        val b64Mpd = Base64.getEncoder().encodeToString(mpdSample.toByteArray(Charsets.UTF_8))
+        val dashResponse = """
+            {"data":{"audioQuality":"HI_RES_LOSSLESS","bitDepth":24,"sampleRate":96000,"manifestMimeType":"application/dash+xml","manifest":"$b64Mpd"}}
+        """.trimIndent()
+        val dashDecoded = HifiMusicHelper.decodeTrackResponse(dashResponse)
+        assertTrue(dashDecoded is TidalDecodedManifest.DashXmlMpd)
+        assertEquals("FLAC 24B", (dashDecoded as TidalDecodedManifest.DashXmlMpd).codec)
+        assertEquals(2304, dashDecoded.bitrateKbps)
+        assertTrue(dashDecoded.mpdXml.contains("<MPD"))
+
+        val btsJson = """{"mimeType":"audio/flac","codecs":"flac","urls":["https://sp-ad-cf.audio.tidal.com/sample.flac"]}"""
+        val b64Bts = Base64.getEncoder().encodeToString(btsJson.toByteArray(Charsets.UTF_8))
+        val btsResponse = """
+            {"data":{"audioQuality":"LOSSLESS","bitDepth":16,"sampleRate":44100,"manifestMimeType":"application/vnd.tidal.bts","manifest":"$b64Bts"}}
+        """.trimIndent()
+        val btsDecoded = HifiMusicHelper.decodeTrackResponse(btsResponse)
+        assertTrue(btsDecoded is TidalDecodedManifest.DirectAudioUrl)
+        assertEquals("https://sp-ad-cf.audio.tidal.com/sample.flac", (btsDecoded as TidalDecodedManifest.DirectAudioUrl).url)
+        assertEquals("FLAC", btsDecoded.codec)
+        assertEquals(1411, btsDecoded.bitrateKbps)
+
+        val tracksApiSearch = """
+            {"tracks":[{"trackId":"155142501534011392","title":"Get Lucky","artistNames":["Daft Punk"]}]}
+        """.trimIndent()
+        val parsed = HifiMusicHelper.parseHifiRestSongs(tracksApiSearch)
+        assertEquals(1, parsed.size)
+        assertEquals("155142501534011392", parsed[0].id)
+        assertEquals("Daft Punk", parsed[0].artist)
+    }
+
+    @Test
     fun `SmartCachePolicy respects auto-clean flag, budget limit and low device storage`() {
         val mb = 1024L * 1024L
         assertEquals(80L * mb, SmartCachePolicy.budgetBytes(CachePreset.COMPACT))
@@ -374,5 +409,36 @@ class KairoSlice3UnitTests {
         assertTrue(SmartCachePolicy.shouldAutoPrune(120L * mb, 2000L * mb, CachePreset.COMPACT, autoCleanEnabled = true))
         // Device storage low (< 500 MB) and cache > 24 MB -> prunes
         assertTrue(SmartCachePolicy.shouldAutoPrune(40L * mb, 350L * mb, CachePreset.GENEROUS, autoCleanEnabled = true))
+    }
+
+    @Test
+    fun `MediaSessionCoordinator supports playback speed, next peek and safe queue removal`() {
+        val coord = MediaSessionCoordinator()
+        val tracks = listOf(
+            MusicTrack("1", "Track 1", "Art 1"),
+            MusicTrack("2", "Track 2", "Art 2"),
+            MusicTrack("3", "Track 3", "Art 3"),
+        )
+        coord.setQueueAndPlay(tracks, 1)
+
+        coord.setPlaybackSpeed(1.5f)
+        assertEquals(1.5f, coord.state.playbackSpeed, 0.01f)
+        coord.setPlaybackSpeed(9.0f)
+        assertEquals(2.5f, coord.state.playbackSpeed, 0.01f)
+
+        assertEquals(2, coord.peekNextIndex())
+
+        // Removing earlier item shifts currentIndex left without switching active track
+        val (afterPrevRemoved, removedCurrent1) = coord.removeFromQueue(0)
+        assertFalse(removedCurrent1)
+        assertEquals(2, afterPrevRemoved.queue.size)
+        assertEquals(0, afterPrevRemoved.currentIndex)
+        assertEquals("2", afterPrevRemoved.currentTrack?.id)
+
+        // Removing active track switches cleanly to next item
+        val (afterCurRemoved, removedCurrent2) = coord.removeFromQueue(0)
+        assertTrue(removedCurrent2)
+        assertEquals(1, afterCurRemoved.queue.size)
+        assertEquals("3", afterCurRemoved.currentTrack?.id)
     }
 }

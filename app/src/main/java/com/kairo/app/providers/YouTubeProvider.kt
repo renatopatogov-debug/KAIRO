@@ -85,11 +85,12 @@ data class YouTubeSearchResult(
 
 data class ResolvedAudioStream(
     val url: String,
-    val codec: String, // e.g. "OPUS", "AAC", "M4A"
-    val bitrateKbps: Int, // e.g. 160, 128
+    val codec: String, // e.g. "OPUS", "AAC", "FLAC"
+    val bitrateKbps: Int, // e.g. 160, 1411, 2304
     val mimeType: String = "audio/webm",
     val headers: Map<String, String> = emptyMap(),
     val sourceLabel: String = "KAIRO AUDIO · DIRECT",
+    val inlineDashMpdXml: String? = null,
 ) {
     val codecBadge: String
         get() = if (bitrateKbps > 0) "$codec · ${bitrateKbps}KBPS" else codec

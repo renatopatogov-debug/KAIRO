@@ -106,6 +106,8 @@ fun SettingsOverlay(
     onSetAudioQuality: (AudioQuality) -> Unit,
     onSetHifiWifiOnly: (Boolean) -> Unit,
     onSetMusicEndpoint: (String) -> Unit,
+    onSetNormalizeAudio: (Boolean) -> Unit,
+    onSetSoftAudioFade: (Boolean) -> Unit,
     onSetCachePreset: (CachePreset) -> Unit,
     onSetAutoSmartCacheClean: (Boolean) -> Unit,
     onOptimizeCache: () -> Unit,
@@ -439,27 +441,31 @@ fun SettingsOverlay(
                     if (settings.audioQuality == AudioQuality.HIFI) {
                         var endpointDraft by remember(settings.musicEndpoint) { mutableStateOf(settings.musicEndpoint) }
                         Text(
-                            text = "Servidor HiFi / OpenSubsonic (FLAC)",
+                            text = "Servidor HiFi / OpenSubsonic (Opcional)",
                             fontFamily = InterFamily,
                             fontWeight = FontWeight.Medium,
                             fontSize = 12.sp,
                             color = KairoColors.Text,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        KairoSearchBar(
+                            value = endpointDraft,
+                            onValueChange = { endpointDraft = it },
+                            placeholder = "Auto ou https://seu-hifi.vercel.app",
+                            onSubmit = { onSetMusicEndpoint(endpointDraft) },
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(modifier = Modifier.weight(1f)) {
-                                KairoSearchBar(
-                                    value = endpointDraft,
-                                    onValueChange = { endpointDraft = it },
-                                    placeholder = "https://seu-hifi.vercel.app ou ?u=user&p=...",
-                                    onSubmit = { onSetMusicEndpoint(endpointDraft) },
-                                )
+                                KairoActionChip("SALVAR URL", accentActive = true) {
+                                    onSetMusicEndpoint(endpointDraft)
+                                }
                             }
-                            KairoActionChip("SALVAR", accentActive = true) {
-                                onSetMusicEndpoint(endpointDraft)
+                            if (endpointDraft.isNotBlank() || settings.musicEndpoint.isNotBlank()) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    KairoActionChip("USAR AUTOMÁTICO") {
+                                        endpointDraft = ""
+                                        onSetMusicEndpoint("")
+                                    }
+                                }
                             }
                         }
                         Row(
@@ -513,6 +519,58 @@ fun SettingsOverlay(
                             label = if (settings.videoDataSaver) "ATIVO · 480p" else "DESATIVADO",
                             selected = settings.videoDataSaver,
                             onClick = { onSetVideoDataSaver(!settings.videoDataSaver) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Normalização de volume",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Equilibra faixas baixas entre YT Music e HiFi",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.normalizeAudio) "ATIVO" else "DESATIVADO",
+                            selected = settings.normalizeAudio,
+                            onClick = { onSetNormalizeAudio(!settings.normalizeAudio) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Fade suave no Play/Pause",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Transição de volume gradual sem corte brusco",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.softAudioFade) "ATIVO" else "INSTANTÂNEO",
+                            selected = settings.softAudioFade,
+                            onClick = { onSetSoftAudioFade(!settings.softAudioFade) },
                         )
                     }
                 }
@@ -754,15 +812,13 @@ fun SettingsOverlay(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("OTIMIZAR", onClick = onOptimizeCache)
+                            KairoActionChip("OTIMIZAR CACHE", onClick = onOptimizeCache)
                         }
                         Box(modifier = Modifier.weight(1f)) {
                             KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
                         }
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR OFFLINE", accentActive = true, onClick = onClearDownloads)
-                        }
                     }
+                    KairoActionChip("APAGAR DOWNLOADS OFFLINE", accentActive = true, onClick = onClearDownloads)
                 }
             }
 

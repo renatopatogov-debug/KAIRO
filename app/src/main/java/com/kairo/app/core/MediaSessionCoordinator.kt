@@ -24,6 +24,7 @@ data class AudioSessionState(
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
+    val playbackSpeed: Float = 1.0f,
     val sleepTimerMinutes: Int = 0, // 0 = off, 15, 30, 60
     val sleepTimerEndsAtMs: Long = 0L,
     val codecLabel: String = "OPUS · 160KBPS",
@@ -200,6 +201,44 @@ class MediaSessionCoordinator {
     fun setError(message: String?): AudioSessionState {
         state = state.copy(isPlaying = false, isBuffering = false, error = message)
         return state
+    }
+
+    fun setPlaybackSpeed(speed: Float): AudioSessionState {
+        state = state.copy(playbackSpeed = speed.coerceIn(0.5f, 2.5f))
+        return state
+    }
+
+    fun peekNextIndex(randomIndexProvider: ((Int) -> Int)? = null): Int? {
+        if (state.queue.isEmpty() || state.repeatMode == AudioRepeatMode.ONE) return null
+        if (state.shuffleEnabled && state.queue.size > 1) {
+            val pick = randomIndexProvider?.invoke(state.queue.size)
+                ?: ((state.currentIndex + 1) % state.queue.size)
+            return if (pick == state.currentIndex) (pick + 1) % state.queue.size else pick.coerceIn(0, state.queue.lastIndex)
+        }
+        val next = state.currentIndex + 1
+        return if (next < state.queue.size) {
+            next
+        } else if (state.repeatMode == AudioRepeatMode.ALL && state.queue.isNotEmpty()) {
+            0
+        } else {
+            null
+        }
+    }
+
+    fun removeFromQueue(index: Int): Pair<AudioSessionState, Boolean> {
+        if (index !in state.queue.indices || state.queue.size <= 1) return state to false
+        val newQueue = state.queue.toMutableList().apply { removeAt(index) }
+        val removedCurrent = index == state.currentIndex
+        val nextIndex = when {
+            index < state.currentIndex -> state.currentIndex - 1
+            removedCurrent -> state.currentIndex.coerceAtMost(newQueue.lastIndex)
+            else -> state.currentIndex
+        }
+        state = state.copy(
+            queue = newQueue,
+            currentIndex = nextIndex,
+        )
+        return state to removedCurrent
     }
 }
 

@@ -1169,6 +1169,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoSmartCacheClean(enabled: Boolean) = store.updateSettings { it.copy(autoSmartCacheClean = enabled) }
     fun optimizeCacheNow() = offlineManager.runSmartCacheMaintenance(force = true)
+    fun setNormalizeAudio(enabled: Boolean) = store.updateSettings { it.copy(normalizeAudio = enabled) }
+    fun setSoftAudioFade(enabled: Boolean) = store.updateSettings { it.copy(softAudioFade = enabled) }
+
+    fun saveCurrentQueueAsPlaylist() {
+        val queue = mediaManager.state.value.queue
+        if (queue.isEmpty()) return
+        store.createPlaylistWithTracks("Fila · ${queue.size} faixas", queue)
+    }
 
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
