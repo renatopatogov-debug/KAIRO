@@ -202,7 +202,10 @@ fun OmniSearchOverlay(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                KairoSectionHeader("Buscas recentes", "${recentSearches.size}")
+                                Box(modifier = Modifier.weight(1f)) {
+                                    KairoSectionHeader("Buscas recentes", "${recentSearches.size}")
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 KairoActionChip("× LIMPAR", onClick = onClearHistory)
                             }
                             Row(
