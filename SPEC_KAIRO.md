@@ -38,14 +38,13 @@ Inspiração contida em *Nothing OS* e *Teenage Engineering*: fundo preto absolu
 - **Direita:**
   1. **Busca Global (Omni-Search):** Overlay único pesquisando nos 4 módulos + biblioteca local, priorizando resultados da aba ativa no topo.
   2. **Modo Offline (Toggle 1 toque):** Filtra o app inteiro para mostrar apenas conteúdo salvo offline em disco (`filesDir/offline`). Ativado automaticamente em queda de rede (`ConnectivityManager`).
-  3. **Menu / Ajustes:** Drawer/Sheet para Favoritos, Gerenciador de Armazenamento Offline real, Endpoints de Provedores (Piped/Invidious/Metrolist/Vivi/FastAPI), DNS-over-HTTPS (1.1.1.1) e cor de destaque.
+  3. **Menu / Ajustes:** Overlay com **Conta Google**, **Atualizações do App** (via GitHub Releases), **Cor de Destaque**, **Modo de Leitura de Mangá** e **Gerenciador de Armazenamento Offline** real.
 
-### Barra Inferior Fixa (5 Abas Diretas)
-1. **Início:** Carrossel horizontal **"Continuar de onde parou"** (carregado localmente em `<100ms`), áudio rápido e visão agregada offline.
-2. **YouTube:** Fila pessoal, canais acompanhados (via Atom RSS oficial sem algoritmo) e histórico, cards `16:9` e player Media3 nativo.
-3. **Animes:** Catálogo Otakulogia + AniList + `animesfhd`, filtros (Dub/Leg, Gênero), metadados AniList + `ani.zip` (títulos PT-BR) e player Media3 HLS/MP4 com AniSkip.
-4. **Mangás:** Abas internas (`Lendo`, `Catálogo` MangaDex + fallback KakaManga) + Leitor Imersivo (Webtoon / RTL / LTR) com *prefetch* silencioso das próximas 3 páginas e download offline em disco.
-5. **Música:** Busca YT Music InnerTube / Metrolist / Vivi / FastAPI, playlists locais, fila, download offline e reprodução contínua em segundo plano (`MediaSessionService`).
+### Barra Inferior Fixa (4 Abas Diretas)
+1. **Início:** Carrossel horizontal **"Continuar de onde parou"** (carregado localmente em `<100ms`), áudio rápido, favoritos e visão agregada offline.
+2. **YouTube:** Barra de busca no topo, canais acompanhados (via Atom RSS oficial sem algoritmo), fila pessoal, histórico/sincronização Google opcional e player Media3 nativo com **Picture-in-Picture (PiP)** e botão **2º Plano**.
+3. **Animes & Mangás (Hub Unificado):** Alternância direta entre **Animes** (Otakulogia + animesfhd + AniList + ani.zip + AniSkip com seletor de temporadas) e **Mangás** (MangaDex + KakaManga, leitor Webtoon/RTL/LTR com *prefetch* de 3 páginas e download offline em lote).
+4. **Música & Podcasts:** Barra de busca fixa no topo, sub-abas **`Hub` · `Playlists` · `Podcasts` · `Offline`**, playlists locais/YT Music, letras **LRCLIB** e reprodução contínua em segundo plano (`MediaSessionService`).
 
 ### Microinterações & Ergonomia (Obrigatórias)
 - **Toque duplo na aba ativa:** Abre a Busca Global com foco automático no teclado.
@@ -56,5 +55,5 @@ Inspiração contida em *Nothing OS* e *Teenage Engineering*: fundo preto absolu
 
 ## 4. Gerenciador Central de Sessão de Mídia (`MediaManager`)
 1. **Áudio Exclusivo:** Ao iniciar um vídeo (YouTube ou Anime), o `MediaManager` pausa automaticamente a Música em segundo plano (mantendo fila e posição) e transfere a sessão de mídia para o vídeo. Ao fechar o vídeo, a faixa anterior permanece pronta no mini-player para retomada com 1 toque.
-2. **Mini-Player Persistente:** Quando há faixa ativa/pausada, o mini-player flutuante acompanha as 5 abas principais.
+2. **Mini-Player Persistente:** Quando há faixa ativa/pausada, o mini-player flutuante acompanha as 4 abas principais.
 3. **Modo Imersivo (Leitor de Mangá + Música):** Cabeçalho, barra inferior e mini-player são ocultados automaticamente. Um toque único no centro da página revela o HUD de leitura com a **barra compacta de controle de música** (Play/Pause/Próxima).

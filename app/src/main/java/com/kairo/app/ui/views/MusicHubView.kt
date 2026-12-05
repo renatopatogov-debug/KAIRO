@@ -65,6 +65,7 @@ import com.kairo.app.core.AudioSessionState
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
+import com.kairo.app.model.PodcastPlaybackProgress
 import com.kairo.app.model.PodcastShow
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.ui.components.EmptyBox
@@ -602,6 +603,10 @@ fun MusicHubTabView(
                             val track = ep.toMusicTrack()
                             val isOff = downloadedIds.contains(ep.videoId)
                             val isLiked = library.savedTracks.any { it.id == ep.videoId && it.isLiked }
+                            val prog = library.podcastProgress[ep.videoId]
+                            val resumeText = prog?.takeIf { it.positionMs >= 3_000L }?.let {
+                                "Retomar ${formatShortDuration(it.positionMs)}"
+                            }
                             MusicRichTrackRow(
                                 index = idx + 1,
                                 track = track,
@@ -609,6 +614,7 @@ fun MusicHubTabView(
                                 isOffline = isOff,
                                 isDownloading = downloadingIds.contains(ep.videoId),
                                 isLiked = isLiked,
+                                resumeLabel = resumeText,
                                 onPlay = { onPlayPodcastEpisodes(activeEpisodes, idx) },
                                 onToggleLike = { onToggleLike(track) },
                                 onDownloadOrDelete = {
@@ -1266,6 +1272,13 @@ private fun RecentTrackSquareCard(
     }
 }
 
+private fun formatShortDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "%d:%02d".format(mins, secs)
+}
+
 @Composable
 private fun MusicRichTrackRow(
     index: Int,
@@ -1274,6 +1287,7 @@ private fun MusicRichTrackRow(
     isOffline: Boolean,
     isDownloading: Boolean,
     isLiked: Boolean,
+    resumeLabel: String? = null,
     onPlay: () -> Unit,
     onToggleLike: () -> Unit,
     onDownloadOrDelete: () -> Unit,
@@ -1340,7 +1354,17 @@ private fun MusicRichTrackRow(
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (!resumeLabel.isNullOrBlank()) {
+                    Text(
+                        text = "· $resumeLabel",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = KairoColors.SavedGreen,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -1537,6 +1561,7 @@ fun PodcastShowDetailOverlay(
     likedIds: Set<String>,
     downloadedIds: Set<String>,
     downloadingIds: Set<String>,
+    podcastProgress: Map<String, PodcastPlaybackProgress> = emptyMap(),
     onToggleSubscribe: () -> Unit,
     onPlayEpisodes: (List<PodcastEpisode>, Int) -> Unit,
     onToggleLike: (MusicTrack) -> Unit,
@@ -1643,6 +1668,9 @@ fun PodcastShowDetailOverlay(
                 itemsIndexed(episodes, key = { _, ep -> ep.videoId }) { idx, ep ->
                     val track = ep.toMusicTrack()
                     val isOff = downloadedIds.contains(ep.videoId)
+                    val resumeText = podcastProgress[ep.videoId]?.takeIf { it.positionMs >= 3_000L }?.let {
+                        "Retomar ${formatShortDuration(it.positionMs)}"
+                    }
                     MusicRichTrackRow(
                         index = idx + 1,
                         track = track,
@@ -1650,6 +1678,7 @@ fun PodcastShowDetailOverlay(
                         isOffline = isOff,
                         isDownloading = downloadingIds.contains(ep.videoId),
                         isLiked = likedIds.contains(ep.videoId),
+                        resumeLabel = resumeText,
                         onPlay = { onPlayEpisodes(episodes, idx) },
                         onToggleLike = { onToggleLike(track) },
                         onDownloadOrDelete = {

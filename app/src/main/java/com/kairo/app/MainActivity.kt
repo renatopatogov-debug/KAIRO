@@ -1,14 +1,21 @@
 package com.kairo.app
 
+import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -26,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.ui.KairoViewModel
@@ -76,6 +84,10 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPipMode.value = isInPictureInPictureMode
+        // Dismissing Android's floating PiP window moves lifecycle back to CREATED; close player to avoid orphan audio.
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            viewModel.closeVideoPlayer()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,6 +123,15 @@ private fun KairoRootScreen(
     val mangaProgress by viewModel.offlineManager.mangaProgress.collectAsState()
     val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
     val audioState by viewModel.mediaManager.state.collectAsState()
+    val appUpdateState by viewModel.appUpdateManager.state.collectAsState()
+    val releaseCheckStatus by viewModel.releaseCheckStatus.collectAsState()
+    val context = LocalContext.current
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.setNotifyNewReleases(granted)
+        if (granted) viewModel.checkFavoriteReleases(manual = true)
+    }
 
     val settingsOpen by viewModel.settingsOpen.collectAsState()
     val googleLoginOpen by viewModel.googleLoginOpen.collectAsState()
@@ -202,6 +223,7 @@ private fun KairoRootScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             KairoHeader(
                 offlineMode = offlineMode,
+                hasAppUpdate = appUpdateState.hasUpdateBanner,
                 onBrandClick = {
                     viewModel.goHome()
                     scope.launch { homeListState.animateScrollToItem(0) }
@@ -424,6 +446,7 @@ private fun KairoRootScreen(
                 likedIds = likedIds,
                 downloadedIds = downloadedAudioIds,
                 downloadingIds = audioDownloadingIds,
+                podcastProgress = library.podcastProgress,
                 onToggleSubscribe = { viewModel.toggleSubscribePodcast(show) },
                 onPlayEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
                 onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
@@ -483,11 +506,31 @@ private fun KairoRootScreen(
             SettingsOverlay(
                 settings = settings,
                 googleAccount = googleAccount,
+                appUpdate = appUpdateState,
+                releaseCheckStatus = releaseCheckStatus,
                 library = library,
                 storageStats = storageStats,
                 onConnectGoogle = { viewModel.openGoogleLogin() },
                 onSyncGoogle = { viewModel.syncGoogleAccount() },
                 onDisconnectGoogle = { viewModel.disconnectGoogle() },
+                onCheckAppUpdate = { viewModel.appUpdateManager.checkForUpdates(silent = false) },
+                onDownloadAndInstallUpdate = { viewModel.appUpdateManager.downloadAndInstall() },
+                onInstallDownloadedUpdate = { viewModel.appUpdateManager.installDownloadedApk() },
+                onSetAudioQuality = { viewModel.setAudioQuality(it) },
+                onSetVideoDataSaver = { viewModel.setVideoDataSaver(it) },
+                onSetAutoSkipIntro = { viewModel.setAutoSkipIntro(it) },
+                onSetAnimeAudioPref = { viewModel.setAnimeAudioPref(it) },
+                onSetNotifyNewReleases = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        viewModel.setNotifyNewReleases(enabled)
+                    }
+                },
+                onCheckFavoriteReleases = { viewModel.checkFavoriteReleases(manual = true) },
+                onSetUseDoh = { viewModel.setUseDoh(it) },
                 onSetAccent = { viewModel.setAccent(it) },
                 onSetReadingMode = { viewModel.setMangaReadingMode(it) },
                 onClearCache = { viewModel.offlineManager.clearHttpAndImageCaches() },
@@ -558,6 +601,7 @@ private fun KairoRootScreen(
                 session = session,
                 httpClient = viewModel.httpClient,
                 isInPipMode = isInPipMode,
+                autoSkipIntro = settings.autoSkipIntro,
                 onEnterPip = onEnterPip,
                 onMoveToBackground = { posMs, durMs -> viewModel.moveYouTubeVideoToBackgroundAudio(posMs, durMs) },
                 onSelectStream = { viewModel.selectVideoStream(it) },

@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-android:
-    name: Test, Lint & Build Debug APK
+    name: Test, Lint & Build APK
     runs-on: ubuntu-latest
 
     steps:
@@ -46,4 +46,52 @@ jobs:
         with:
           name: KAIRO-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Prepare Release Keystore (if configured)
+        id: release_signing
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/kairo-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/kairo-release.jks" >> "$GITHUB_ENV"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing configured; release APK build enabled."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not configured yet; skipping release APK build."
+          fi
+
+      - name: Build Signed Release APK
+        if: steps.release_signing.outputs.enabled == 'true'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify Signed Release APK
+        if: steps.release_signing.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          APK_PATH="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' ! -name '*unsigned*' | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::Signed release APK not found in app/build/outputs/apk/release"
+            exit 1
+          fi
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs "$APK_PATH"
+          echo "RELEASE_APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
+
+      - name: Upload KAIRO Signed Release APK
+        if: steps.release_signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: KAIRO-release-apk
+          path: ${{ env.RELEASE_APK_PATH }}
           if-no-files-found: error

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kairo.app.model.AnimeAudioPref
+import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedAudioTrack
@@ -18,6 +19,7 @@ import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.model.MusicPlaylist
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.PodcastPlaybackProgress
 import com.kairo.app.model.PodcastShow
 import com.kairo.app.model.YouTubeProviderMode
 import com.kairo.app.model.YouTubeVideo
@@ -32,6 +34,30 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 private val Context.kairoDataStore by preferencesDataStore(name = "kairo_settings")
+
+/**
+ * Pure JVM policy for resuming Podcast / long-form audio playback cleanly.
+ */
+object PodcastProgressPolicy {
+    const val MIN_RESUME_MS = 3_000L
+    const val LONG_AUDIO_THRESHOLD_MS = 15 * 60_000L
+    const val COMPLETED_RATIO = 0.96
+
+    fun shouldPersistProgress(trackSource: String, durationMs: Long): Boolean {
+        return trackSource.equals("podcast", ignoreCase = true) || durationMs >= LONG_AUDIO_THRESHOLD_MS
+    }
+
+    fun isCompleted(positionMs: Long, durationMs: Long): Boolean {
+        if (durationMs <= 0L) return false
+        return positionMs >= (durationMs * COMPLETED_RATIO).toLong()
+    }
+
+    fun resolveResumePositionMs(savedPositionMs: Long, durationMs: Long): Long {
+        if (savedPositionMs < MIN_RESUME_MS) return 0L
+        if (isCompleted(savedPositionMs, durationMs)) return 0L
+        return savedPositionMs
+    }
+}
 
 class KairoStore(private val context: Context) {
 
@@ -53,6 +79,10 @@ class KairoStore(private val context: Context) {
         val USE_DOH = booleanPreferencesKey("use_doh")
         val MANGA_MODE = stringPreferencesKey("manga_mode")
         val ANIME_AUDIO = stringPreferencesKey("anime_audio")
+        val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
+        val VIDEO_DATA_SAVER = booleanPreferencesKey("video_data_saver")
+        val AUTO_SKIP_INTRO = booleanPreferencesKey("auto_skip_intro")
+        val NOTIFY_NEW_RELEASES = booleanPreferencesKey("notify_new_releases")
     }
 
     init {
@@ -70,6 +100,11 @@ class KairoStore(private val context: Context) {
                     ?: MangaReadingMode.WEBTOON,
                 animeAudioPref = prefs[Keys.ANIME_AUDIO]?.let { runCatching { AnimeAudioPref.valueOf(it) }.getOrNull() }
                     ?: AnimeAudioPref.ALL,
+                audioQuality = prefs[Keys.AUDIO_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
+                    ?: AudioQuality.HIGH,
+                videoDataSaver = prefs[Keys.VIDEO_DATA_SAVER] ?: false,
+                autoSkipIntro = prefs[Keys.AUTO_SKIP_INTRO] ?: false,
+                notifyNewReleases = prefs[Keys.NOTIFY_NEW_RELEASES] ?: true,
             )
         }
     }
@@ -112,6 +147,10 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.USE_DOH] = next.useDoh
                 prefs[Keys.MANGA_MODE] = next.mangaReadingMode.name
                 prefs[Keys.ANIME_AUDIO] = next.animeAudioPref.name
+                prefs[Keys.AUDIO_QUALITY] = next.audioQuality.name
+                prefs[Keys.VIDEO_DATA_SAVER] = next.videoDataSaver
+                prefs[Keys.AUTO_SKIP_INTRO] = next.autoSkipIntro
+                prefs[Keys.NOTIFY_NEW_RELEASES] = next.notifyNewReleases
             }
         }
     }
@@ -317,4 +356,40 @@ class KairoStore(private val context: Context) {
         _library.value.continueItems.firstOrNull {
             it.mediaType == ContinueMediaType.MANGA && it.mangaId == mangaId
         }
+
+    /* ---------- Podcast Progress & Release Alert Markers ---------- */
+
+    fun savePodcastProgress(trackId: String, positionMs: Long, durationMs: Long) {
+        if (trackId.isBlank()) return
+        updateLibrary { cur ->
+            val nextMap = cur.podcastProgress.toMutableMap()
+            if (PodcastProgressPolicy.isCompleted(positionMs, durationMs)) {
+                nextMap.remove(trackId)
+            } else if (positionMs >= PodcastProgressPolicy.MIN_RESUME_MS) {
+                nextMap[trackId] = PodcastPlaybackProgress(
+                    positionMs = positionMs,
+                    durationMs = durationMs.coerceAtLeast(0L),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                if (nextMap.size > 120) {
+                    val oldestKey = nextMap.entries.minByOrNull { it.value.updatedAtMs }?.key
+                    if (oldestKey != null) nextMap.remove(oldestKey)
+                }
+            }
+            cur.copy(podcastProgress = nextMap)
+        }
+    }
+
+    fun getPodcastResumePositionMs(trackId: String): Long {
+        val entry = _library.value.podcastProgress[trackId] ?: return 0L
+        return PodcastProgressPolicy.resolveResumePositionMs(entry.positionMs, entry.durationMs)
+    }
+
+    fun updateKnownContentMarkers(updates: Map<String, String>) {
+        if (updates.isEmpty()) return
+        updateLibrary { cur ->
+            val merged = cur.knownContentMarkers.toMutableMap().apply { putAll(updates) }
+            cur.copy(knownContentMarkers = merged)
+        }
+    }
 }

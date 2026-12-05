@@ -3,6 +3,7 @@ package com.kairo.app.providers
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
+import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastShow
@@ -299,6 +300,7 @@ class MusicProvider(
         trackId: String,
         customMusicEndpoint: String,
         customYtEndpoint: String = "",
+        quality: AudioQuality = AudioQuality.HIGH,
     ): ResolvedAudioStream? {
         if (isUsableCustomEndpoint(customMusicEndpoint)) {
             val base = customMusicEndpoint.trim().trimEnd('/')
@@ -318,15 +320,16 @@ class MusicProvider(
                 )
             }
         }
-        return youtube.resolveAudioStream(trackId, customYtEndpoint)
+        return youtube.resolveAudioStream(trackId, customYtEndpoint, quality)
     }
 
     suspend fun resolveAudioStreamUrl(
         trackId: String,
         customMusicEndpoint: String,
         customYtEndpoint: String = "",
+        quality: AudioQuality = AudioQuality.HIGH,
     ): String? {
-        return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint)?.url
+        return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint, quality)?.url
     }
 
     fun invalidateAudioCache(trackId: String) {

@@ -1,60 +1,24 @@
-# KAIRO — Roadmap oficial (Fases 0–3)
+# KAIRO — Roadmap (Android Nativo)
 
-> Plano acordado em 2026-12. Referência técnica: `docs/API_REFERENCE.md` (§5 padrão de integração, §7 MangaPlus).
+> Referência técnica dos módulos nativos: [docs/API_REFERENCE.md](API_REFERENCE.md) e [SPEC_KAIRO.md](../SPEC_KAIRO.md).
 
-## Fase 0 — Semente e higiene
+## Base Concluída (`1.0.x` — Android Kotlin + Compose + Media3)
 
-**Objetivo:** KAIRO vive com o DNA do OtakuVerse, sem risco para produção.
+- **Design System AMOLED & Navegação Unificada:**
+  - [x] Interface `#000000` AMOLED com acentos configuráveis (`Nothing Red` / `Industrial Orange`) e tipografia `Inter` + `JetBrains Mono` + `Silkscreen`
+  - [x] 4 abas diretas (`Início`, `YouTube`, `Animes & Mangás`, `Música & Podcasts`), **Omni-Search** (busca global + toque duplo na aba ativa) e **Modo Offline** em 1 toque
+- **YouTube, Animes, Mangás, Música & Podcasts:**
+  - [x] Feeds Atom RSS sem algoritmo + busca e streaming YouTube (`InnerTube VISIONOS/ANDROID` + `KairoYoutubeDataSource` em fatias de 512 KB), login opcional Conta Google (`SAPISIDHASH`), **Picture-in-Picture (PiP)** e botão **2º Plano**
+  - [x] Catálogo e streaming de animes (**Otakulogia** + **animesfhd**, metadados **AniList**, títulos PT-BR **ani.zip**, **AniSkip**, seletor de temporadas e legendas ASS→WebVTT)
+  - [x] Mangás (**MangaDex** + **KakaManga**, capas AniList/Kitsu/MangaDex, leitor **Webtoon / RTL / LTR** com prefetch +3 páginas e downloads offline)
+  - [x] Música & Podcasts (**YT Music `WEB_REMIX`**, playlists locais/sincronizadas, **LRCLIB** letras sincronizadas, fila, *shuffle/repeat*, *sleep timer*, saída BT/USB/P2 e `MediaSessionService`)
+- **Distribuição, Qualidade & Atualização (Fatias 1–4):**
+  - [x] **Fatia 1:** Build `release` com R8/ProGuard, keystore fixo via Secrets e publicação automática de APK assinado + `.sha256` em **GitHub Releases**
+  - [x] **Fatia 2:** Atualizador automático **in-app** em **Ajustes → Atualizações do App** via `GitHub Releases` + `FileProvider`
+  - [x] **Fatia 3:** Suíte de testes unitários JVM para policies de atualização, chunking YouTube, sessão de mídia e parsers de Anime/Mangá/Podcasts
+  - [x] **Fatia 4:** Documentação e políticas de segurança alinhadas com o app Android nativo
 
-- [x] Repositório criado (`renatopatogov-debug/KAIRO`)
-- [x] Import do código OtakuVerse como commit inicial (história preservada)
-- [ ] Branch `develop` para experimentos; `main` sempre estável
-- [ ] (Recomendado) Proteção de branch na `main` do repo OtakuVerse-netlify-src: Settings → Branches → Add rule → *Require a pull request*
-- [x] `docs/API_REFERENCE.md` copiado como bíblia das duas casas
+## Próximos Passos (Fatia 5)
 
-**Aceite:** clone funciona, `npm run dev` sobe, docs presentes.
-
-## Fase 1 — Casca nativa + ponte (o coração)
-
-**Objetivo:** conexões diretas do dispositivo, sem CORS, saindo do IP residencial.
-
-- [ ] Migrar a casca de Bubblewrap (TWA pura) para **Capacitor/WebView custom** mantendo a UI web intacta
-- [ ] Plugin nativo `NativeHttp` (JS `postMessage` → HTTP nativo Kotlin → resposta): sem CORS, headers livres, redirect manual
-- [ ] Camada `smartFetch(source)` no cliente com **tabela de roteamento por fonte**:
-
-  | Fonte | Rota | Motivo |
-  |---|---|---|
-  | MangaPlus, Sakura, comix.to | `direct` | banem IP de datacenter |
-  | MangaDex | `direct` com fallback `proxy` | API aberta + proxy já existe |
-  | Tomato, Acervo (GDrive) | `proxy` sempre | segredos não vão pro APK |
-  | animesfhd/HLS | `proxy` sempre | rewriting de playlist pronto |
-
-- [ ] Feature flags por fonte (toggle remoto via JSON estático)
-- [ ] **Pilot: MangaPlus** (`src/lib/mangaplus.ts`, chaves `mpls__{titleId}__{chapterId}`, descrambling no `reader.tsx` — ver API_REFERENCE §7)
-- [ ] Pipeline de APK via GitHub Actions → GitHub Releases
-
-**Aceite:** no APK, abrir One Piece via MangaPlus carrega capítulos pt-BR **sem passar pelo Netlify**; PWA continua funcionando 100% pela rota proxy.
-
-## Fase 2 — Player Música & Vídeo (módulo opcional)
-
-**Objetivo:** experiência Metrolist-style dentro do KAIRO, sem tocar no core.
-
-- [ ] **Media3/ExoPlayer + Foreground Service** (background sólido, controles de lockscreen, notificação)
-- [ ] **NewPipe Extractor** (checar licença antes de embutir) — busca, stream M4A (Modo Música) e DASH vídeo+áudio (Modo Vídeo)
-- [ ] **SponsorBlock** para pular intros/outros (irmão do AniSkip)
-- [ ] Playlists, curtidas e histórico no padrão da casa (`localStorage`, export `.json`, sync QR/P2P)
-- [ ] Módulo atrás de feature flag: desligável, sem acoplamento com anime/mangá
-
-**Aceite:** tocar playlist em background com tela bloqueada; vídeo de abertura roda sem ads (o extractor nunca pede anúncio); core de anime/mangá intacto com a flag desligada.
-
-**Risco conhecido:** YouTube briga com extractors — updates de APK frequentes nessa camada. Preço aceito.
-
-## Fase 3 — Consolidar e limpar
-
-- [ ] MangaDex direto como rota primária (banda do Netlify cai)
-- [ ] Decidir destino dos segredos (proxy vs. APK) com dados de uso reais
-- [ ] Arcade segue como módulos HTML independentes
-- [ ] Site Netlify próprio do KAIRO para testes web (opcional)
-- [ ] OtakuVerse-netlify-src vira referência histórica estável
-
-**Aceite:** release estável v1.0 do KAIRO com fases 1–2 completas.
+- [ ] Notificações locais discretas para novos capítulos/episódios acompanhados e retomada inteligente de progresso por posição em episódios de **Podcasts**
+- [ ] Aprimoramento contínuo da resiliência dos adapters e cache offline

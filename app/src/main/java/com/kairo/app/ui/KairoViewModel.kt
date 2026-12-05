@@ -5,10 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kairo.app.KairoApplication
 import com.kairo.app.core.OfflineTabPolicy
+import com.kairo.app.core.ReleaseAlertPolicy
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
+import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedMangaChapter
@@ -31,6 +33,7 @@ import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaFilter
 import com.kairo.app.providers.YouTubeParser
+import com.kairo.app.providers.YouTubeQualityPolicy
 import com.kairo.app.ui.views.MusicCollectionCard
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -97,6 +100,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val googleAuth = app.googleAuth
     val offlineManager = app.offlineManager
     val mediaManager = app.mediaManager
+    val appUpdateManager = app.appUpdateManager
     val httpClient = app.httpClient
 
     private val _activeTab = MutableStateFlow(KairoTab.HOME)
@@ -207,6 +211,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val _offlineCounts = MutableStateFlow<Map<KairoTab, Int>>(emptyMap())
     val offlineCounts: StateFlow<Map<KairoTab, Int>> = _offlineCounts.asStateFlow()
 
+    private val _releaseCheckStatus = MutableStateFlow<String?>(null)
+    val releaseCheckStatus: StateFlow<String?> = _releaseCheckStatus.asStateFlow()
+
+    private var releaseCheckJob: Job? = null
+
     init {
         viewModelScope.launch {
             combine(store.library, offlineManager.offlineMode) { lib, isOffline ->
@@ -246,6 +255,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         refreshYouTubeFeeds()
         if (googleAuth.state.value.isConnected) {
             syncGoogleAccount()
+        }
+        appUpdateManager.checkForUpdates(silent = true)
+        viewModelScope.launch {
+            delay(2_500L)
+            checkFavoriteReleases(manual = false)
         }
     }
 
@@ -496,10 +510,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             )
             val cur = _videoSession.value ?: return@launch
             if (cur.ytVideo?.videoId == video.videoId) {
+                val defaultIdx = YouTubeQualityPolicy.selectDefaultVideoIndex(streams, cfg.videoDataSaver)
                 _videoSession.value = if (streams.isEmpty()) {
                     cur.copy(isLoading = false, error = "Nenhum stream encontrado para este vídeo. Verifique a instância Piped/Invidious nos Ajustes.")
                 } else {
-                    cur.copy(streams = streams, isLoading = false, error = null)
+                    cur.copy(streams = streams, selectedStreamIdx = defaultIdx, isLoading = false, error = null)
                 }
             }
             store.recordYouTubeHistory(video, initialPosMs, video.progressPercent)
@@ -559,6 +574,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val detail = runCatching { app.animeProvider.fetchAnimeDetail(item, upstreamTid) }.getOrNull()
             if (detail != null) {
                 _selectedAnime.value = detail
+                detail.episodes.maxByOrNull { it.number }?.let { ep ->
+                    store.updateKnownContentMarkers(mapOf("anime:${detail.anime.id}" to "ep:${ep.number}"))
+                }
             }
             _animeDetailLoading.value = false
             // Stage 2 (non-blocking): enrich PT-BR episode titles (ani.zip) + recommendations
@@ -762,6 +780,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val detail = runCatching { app.mangaProvider.mangaDetail(manga.id, lang, forceSource) }.getOrNull()
             if (detail != null) {
                 _selectedManga.value = detail
+                val latest = detail.chapters.maxByOrNull { it.number?.toDoubleOrNull() ?: -1.0 } ?: detail.chapters.lastOrNull()
+                if (latest != null) {
+                    store.updateKnownContentMarkers(mapOf("manga:${detail.manga.id}" to (latest.number ?: latest.id)))
+                }
             }
             _mangaDetailLoading.value = false
             // Stage 2 (non-blocking): load all language totals, fallback cover & recommendations
@@ -1009,6 +1031,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             if (_selectedPodcastShow.value?.first?.browseId == show.browseId) {
                 _selectedPodcastShow.value = res
             }
+            res.second.firstOrNull()?.let { latest ->
+                store.updateKnownContentMarkers(mapOf("podcast:${show.browseId}" to "pod:${latest.videoId}"))
+            }
             _podcastDetailLoading.value = false
         }
     }
@@ -1128,6 +1153,108 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAccent(accent: KairoAccent) = store.updateSettings { it.copy(accent = accent) }
     fun setMangaReadingMode(mode: MangaReadingMode) = store.updateSettings { it.copy(mangaReadingMode = mode) }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        store.updateSettings { it.copy(audioQuality = quality) }
+        mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
+    }
+
+    fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
+    fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
+    fun setUseDoh(enabled: Boolean) = store.updateSettings { it.copy(useDoh = enabled) }
+    fun setNotifyNewReleases(enabled: Boolean) = store.updateSettings { it.copy(notifyNewReleases = enabled) }
+
+    fun checkFavoriteReleases(manual: Boolean = false) {
+        if (releaseCheckJob?.isActive == true) return
+        if (!manual && (!store.settings.value.notifyNewReleases || offlineManager.offlineMode.value)) return
+
+        releaseCheckJob = viewModelScope.launch {
+            if (manual) _releaseCheckStatus.value = "Verificando favoritos e podcasts..."
+            val lib = store.library.value
+            val known = lib.knownContentMarkers
+            val markerUpdates = LinkedHashMap<String, String>()
+            val alerts = ArrayList<Triple<Int, String, String>>()
+
+            val animeFavs = lib.favorites.filter { it.mediaType == ContinueMediaType.ANIME }.take(4)
+            val mangaFavs = lib.favorites.filter { it.mediaType == ContinueMediaType.MANGA }.take(4)
+            val podcastSubs = lib.subscribedPodcasts.take(4)
+
+            if (animeFavs.isEmpty() && mangaFavs.isEmpty() && podcastSubs.isEmpty()) {
+                if (manual) {
+                    _releaseCheckStatus.value = "Favorite animes/mangás ou siga podcasts para receber alertas."
+                }
+                return@launch
+            }
+
+            coroutineScope {
+                val animeJobs = animeFavs.map { fav ->
+                    async {
+                        val anime = AnimeItem(
+                            id = fav.id,
+                            source = fav.source ?: "otakulogia",
+                            upstreamCid = fav.numericCid ?: 0,
+                            title = fav.title,
+                            posterUrl = fav.coverUrl,
+                        )
+                        val detail = runCatching { app.animeProvider.fetchAnimeDetail(anime) }.getOrNull() ?: return@async null
+                        val latestEp = detail.episodes.maxByOrNull { it.number } ?: return@async null
+                        val key = "anime:${fav.id}"
+                        val marker = "ep:${latestEp.number}"
+                        val isNew = ReleaseAlertPolicy.evaluateMarker(known, key, marker)
+                        Triple(key, marker, Triple(isNew, fav.title, "Novo episódio disponível: Ep. ${latestEp.number}"))
+                    }
+                }
+                val mangaJobs = mangaFavs.map { fav ->
+                    async {
+                        val detail = runCatching { app.mangaProvider.mangaDetail(fav.id, "pt-br") }.getOrNull() ?: return@async null
+                        val latest = detail.chapters.maxByOrNull { it.number?.toDoubleOrNull() ?: -1.0 }
+                            ?: detail.chapters.lastOrNull()
+                            ?: return@async null
+                        val key = "manga:${fav.id}"
+                        val marker = latest.number ?: latest.id
+                        val isNew = ReleaseAlertPolicy.evaluateMarker(known, key, marker)
+                        Triple(key, marker, Triple(isNew, fav.title, "Novo capítulo: Cap. ${latest.number ?: latest.title}"))
+                    }
+                }
+                val podJobs = podcastSubs.map { show ->
+                    async {
+                        val (_, eps) = runCatching { app.musicProvider.fetchPodcastShow(show.browseId, show) }.getOrNull()
+                            ?: return@async null
+                        val latest = eps.firstOrNull() ?: return@async null
+                        val key = "podcast:${show.browseId}"
+                        val marker = "pod:${latest.videoId}"
+                        val isNew = ReleaseAlertPolicy.evaluateMarker(known, key, marker)
+                        Triple(key, marker, Triple(isNew, show.title, "Novo episódio: ${latest.title}"))
+                    }
+                }
+
+                (animeJobs.awaitAll() + mangaJobs.awaitAll() + podJobs.awaitAll())
+                    .filterNotNull()
+                    .forEach { (key, marker, alertInfo) ->
+                        markerUpdates[key] = marker
+                        if (alertInfo.first) {
+                            alerts.add(Triple(key.hashCode(), alertInfo.second, alertInfo.third))
+                        }
+                    }
+            }
+
+            if (markerUpdates.isNotEmpty()) {
+                store.updateKnownContentMarkers(markerUpdates)
+            }
+            if (store.settings.value.notifyNewReleases) {
+                alerts.take(3).forEach { (id, title, msg) ->
+                    app.notifications.notifyNewRelease(id, title, msg)
+                }
+            }
+            if (manual) {
+                _releaseCheckStatus.value = if (alerts.isEmpty()) {
+                    "Tudo em dia (${markerUpdates.size} itens verificados)."
+                } else {
+                    "${alerts.size} novidade(s) encontrada(s)!"
+                }
+            }
+        }
+    }
 
     fun toggleFavoriteAnime(anime: AnimeItem) {
         store.toggleFavorite(

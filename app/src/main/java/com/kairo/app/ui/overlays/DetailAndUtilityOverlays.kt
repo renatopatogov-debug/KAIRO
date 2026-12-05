@@ -50,12 +50,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kairo.app.core.AppUpdateState
+import com.kairo.app.core.AppUpdateStatus
 import com.kairo.app.core.ChapterDownloadProgress
 import com.kairo.app.core.GoogleAccountState
 import com.kairo.app.core.StorageStats
+import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
+import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
@@ -88,11 +92,23 @@ import com.kairo.app.ui.views.LoadingRow
 fun SettingsOverlay(
     settings: KairoSettings,
     googleAccount: GoogleAccountState,
+    appUpdate: AppUpdateState,
+    releaseCheckStatus: String?,
     library: KairoLibrarySnapshot,
     storageStats: StorageStats,
     onConnectGoogle: () -> Unit,
     onSyncGoogle: () -> Unit,
     onDisconnectGoogle: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: () -> Unit,
+    onInstallDownloadedUpdate: () -> Unit,
+    onSetAudioQuality: (AudioQuality) -> Unit,
+    onSetVideoDataSaver: (Boolean) -> Unit,
+    onSetAutoSkipIntro: (Boolean) -> Unit,
+    onSetAnimeAudioPref: (AnimeAudioPref) -> Unit,
+    onSetNotifyNewReleases: (Boolean) -> Unit,
+    onCheckFavoriteReleases: () -> Unit,
+    onSetUseDoh: (Boolean) -> Unit,
     onSetAccent: (KairoAccent) -> Unit,
     onSetReadingMode: (MangaReadingMode) -> Unit,
     onClearCache: () -> Unit,
@@ -228,7 +244,222 @@ fun SettingsOverlay(
                 }
             }
 
-            // 2. Aparência
+            // 2. Atualizações do App (GitHub Releases)
+            item {
+                SettingGroup("ATUALIZAÇÕES DO APP") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Versão atual · v${appUpdate.currentVersionName}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Text,
+                        )
+                        when (appUpdate.status) {
+                            AppUpdateStatus.AVAILABLE,
+                            AppUpdateStatus.READY_TO_INSTALL,
+                            AppUpdateStatus.NEEDS_INSTALL_PERMISSION -> {
+                                KairoBadge(
+                                    text = "NOVA · v${appUpdate.availableUpdate?.versionName.orEmpty()}",
+                                    saved = true,
+                                )
+                            }
+                            AppUpdateStatus.UP_TO_DATE -> {
+                                KairoBadge(text = "ATUALIZADO", saved = true)
+                            }
+                            AppUpdateStatus.ERROR -> {
+                                KairoBadge(text = "ERRO", hot = true)
+                            }
+                            else -> Unit
+                        }
+                    }
+
+                    when (appUpdate.status) {
+                        AppUpdateStatus.CHECKING -> {
+                            Text(
+                                text = "Consultando GitHub Releases...",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Muted,
+                            )
+                            KairoActionChip("VERIFICANDO...", onClick = {})
+                        }
+
+                        AppUpdateStatus.AVAILABLE -> {
+                            val info = appUpdate.availableUpdate
+                            if (info != null) {
+                                val sizeLabel = if (info.assetSizeBytes > 0L) " · ${formatBytes(info.assetSizeBytes)}" else ""
+                                Text(
+                                    text = "${info.releaseName}$sizeLabel",
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = KairoColors.Text,
+                                )
+                                if (info.notes.isNotBlank()) {
+                                    Text(
+                                        text = info.notes,
+                                        fontFamily = InterFamily,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        color = KairoColors.Muted,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(KairoColors.Text)
+                                        .clickable(onClick = onDownloadAndInstallUpdate),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "BAIXAR E INSTALAR v${info.versionName}",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = KairoColors.Bg,
+                                    )
+                                }
+                            }
+                        }
+
+                        AppUpdateStatus.DOWNLOADING -> {
+                            val progressLabel = if (appUpdate.totalBytes > 0L) {
+                                "${formatBytes(appUpdate.downloadedBytes)} / ${formatBytes(appUpdate.totalBytes)} (${appUpdate.progressPercent}%)"
+                            } else {
+                                "${formatBytes(appUpdate.downloadedBytes)} baixados"
+                            }
+                            Text(
+                                text = "Baixando atualização · $progressLabel",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Text,
+                            )
+                            KairoProgressBar(appUpdate.progressPercent.coerceAtLeast(4))
+                        }
+
+                        AppUpdateStatus.READY_TO_INSTALL -> {
+                            Text(
+                                text = "APK baixado e pronto para instalar.",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.SavedGreen,
+                            )
+                            KairoActionChip(
+                                label = "INSTALAR AGORA",
+                                accentActive = true,
+                                onClick = onInstallDownloadedUpdate,
+                            )
+                        }
+
+                        AppUpdateStatus.NEEDS_INSTALL_PERMISSION -> {
+                            Text(
+                                text = "Ative \"Permitir desta fonte\" nas configurações do Android para concluir a instalação do KAIRO.",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = KairoColors.Muted,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    KairoActionChip(
+                                        label = "PERMITIR / INSTALAR",
+                                        accentActive = true,
+                                        onClick = onInstallDownloadedUpdate,
+                                    )
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    KairoActionChip("REVERIFICAR", onClick = onCheckAppUpdate)
+                                }
+                            }
+                        }
+
+                        AppUpdateStatus.ERROR -> {
+                            Text(
+                                text = appUpdate.errorMessage ?: "Erro ao verificar atualizações.",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = accent,
+                            )
+                            KairoActionChip("TENTAR NOVAMENTE", onClick = onCheckAppUpdate)
+                        }
+
+                        AppUpdateStatus.UP_TO_DATE,
+                        AppUpdateStatus.IDLE -> {
+                            Text(
+                                text = if (appUpdate.status == AppUpdateStatus.UP_TO_DATE) {
+                                    "Você já está usando a versão mais recente."
+                                } else {
+                                    "Verifica novas versões assinadas direto no GitHub Releases."
+                                },
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Muted,
+                            )
+                            KairoActionChip("VERIFICAR ATUALIZAÇÕES", onClick = onCheckAppUpdate)
+                        }
+                    }
+                }
+            }
+
+            // 3. Qualidade & Economia de Dados
+            item {
+                SettingGroup("QUALIDADE & ECONOMIA DE DADOS") {
+                    Text(
+                        text = "Qualidade do áudio (Música e Podcasts)",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = KairoColors.Muted,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AudioQuality.entries.forEach { q ->
+                            KairoFilterChip(
+                                label = q.label,
+                                selected = settings.audioQuality == q,
+                                onClick = { onSetAudioQuality(q) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Economia de dados em vídeos",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Prioriza até 480p ao abrir vídeos no YouTube",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.videoDataSaver) "ATIVO · 480p" else "DESATIVADO",
+                            selected = settings.videoDataSaver,
+                            onClick = { onSetVideoDataSaver(!settings.videoDataSaver) },
+                        )
+                    }
+                }
+            }
+
+            // 4. Aparência & Player
             item {
                 SettingGroup("COR DE DESTAQUE") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,9 +476,15 @@ fun SettingsOverlay(
                 }
             }
 
-            // 3. Leitura de Mangá
+            // 5. Experiência de Animes & Mangás
             item {
-                SettingGroup("LEITURA DE MANGÁ") {
+                SettingGroup("ANIMES & MANGÁS") {
+                    Text(
+                        text = "Leitura de Mangá",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = KairoColors.Muted,
+                    )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -259,6 +496,116 @@ fun SettingsOverlay(
                                 onClick = { onSetReadingMode(mode) },
                             )
                         }
+                    }
+                    Text(
+                        text = "Áudio padrão (Animes)",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = KairoColors.Muted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AnimeAudioPref.entries.forEach { pref ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoFilterChip(
+                                    label = pref.label,
+                                    selected = settings.animeAudioPref == pref,
+                                    onClick = { onSetAnimeAudioPref(pref) },
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pular abertura automático (AniSkip)",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Pula OP/ED automaticamente quando disponível",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.autoSkipIntro) "ATIVO" else "MANUAL",
+                            selected = settings.autoSkipIntro,
+                            onClick = { onSetAutoSkipIntro(!settings.autoSkipIntro) },
+                        )
+                    }
+                }
+            }
+
+            // 6. Alertas & Rede
+            item {
+                SettingGroup("ALERTAS & REDE") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Alertas de novos episódios/capítulos",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Monitora seus animes, mangás e podcasts favoritos",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.notifyNewReleases) "ATIVADO" else "DESATIVADO",
+                            selected = settings.notifyNewReleases,
+                            onClick = { onSetNotifyNewReleases(!settings.notifyNewReleases) },
+                        )
+                    }
+                    if (!releaseCheckStatus.isNullOrBlank()) {
+                        Text(
+                            text = releaseCheckStatus,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.SavedGreen,
+                        )
+                    }
+                    KairoActionChip("VERIFICAR NOVIDADES AGORA", onClick = onCheckFavoriteReleases)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DNS-over-HTTPS (Cloudflare 1.1.1.1)",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Aplicado apenas ao MangaDex contra bloqueios de DNS",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.useDoh) "ATIVO" else "DIRETO",
+                            selected = settings.useDoh,
+                            onClick = { onSetUseDoh(!settings.useDoh) },
+                        )
                     }
                 }
             }

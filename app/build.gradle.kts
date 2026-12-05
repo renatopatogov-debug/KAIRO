@@ -5,6 +5,23 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+fun gradleOrEnv(name: String): String? =
+    (findProperty(name) as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+
+val kairoVersionCode = gradleOrEnv("KAIRO_VERSION_CODE")?.toIntOrNull() ?: 1
+val kairoVersionName = gradleOrEnv("KAIRO_VERSION_NAME") ?: "1.0.0"
+
+val releaseKeystorePath = gradleOrEnv("ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword = gradleOrEnv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = gradleOrEnv("ANDROID_KEY_ALIAS")
+val releaseKeyPassword = gradleOrEnv("ANDROID_KEY_PASSWORD")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    file(releaseKeystorePath).exists() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.kairo.app"
     compileSdk = 35
@@ -13,16 +30,30 @@ android {
         applicationId = "com.kairo.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = kairoVersionCode
+        versionName = kairoVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

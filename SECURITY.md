@@ -2,10 +2,10 @@
 
 ## Versões Suportadas
 
-| Versão / Branch | Status |
+| Versão / Canal | Status |
 | --- | --- |
-| `main` (`0.2.x`) | Suportada (recebe atualizações e correções) |
-| Demais branches / versões antigas | Sem suporte |
+| `main` / Releases assinadas (`com.kairo.app`, `1.0.x`) | Suportada (recebe correções e atualizações) |
+| Builds `debug` avulsas ou versões antigas | Sem suporte oficial |
 
 ---
 
@@ -13,36 +13,30 @@
 
 Por favor, **não** abra uma issue pública para relatar falhas de segurança.
 
-1. Utilize o canal privado de avisos de segurança do GitHub (*Private vulnerability reporting*):
-   - https://github.com/renatopatogov-debug/OtakuVerse-netlify-src/security/advisories/new
+1. Utilize o canal privado do GitHub (*Private vulnerability reporting*):
+   - https://github.com/renatopatogov-debug/KAIRO/security/advisories/new
 2. Inclua no relato:
    - Descrição clara do problema e impacto esperado;
-   - Rota, arquivo ou componente afetado;
-   - Passo a passo ou prova de conceito para reprodução.
+   - Arquivo, componente ou provider afetado;
+   - Passo a passo para reprodução.
 
 ---
 
-## Escopo e Controles Implementados
+## Escopo e Controles Implementados (Android)
 
-- **Proxies de mídia e imagens (`/api/hls`, `/api/img`, `/api/manga/page/*`, `/api/manga/cover/*`):**
-  - Bloqueio anti-hotlink (`isCrossSiteHotlink`) rejeitando requisições `cross-site` / `Referer` externo para proteger banda do servidor;
-  - Validação estrita de protocolo (`http:` / `https:`) e *allowlist* de domínios autorizados (`hostAllowed` / `isAllowed`) para mitigar SSRF;
-  - Validação de segmentos de rota contra *path traversal* e caracteres de controle (`isSafePathSegment`);
-  - Verificação de `Content-Type` em imagens bloqueando HTML, SVG, XML e texto (`isSafeImageContentType`) e limite de 25 MB com streaming direto (`MAX_IMAGE_BYTES`).
-- **Headers HTTP & Isolamento de Terceiros:**
-  - `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN` e `Permissions-Policy` configurados em [netlify.toml](netlify.toml);
-  - `<iframe>` da fonte alternativa isolado com atributo `sandbox` por padrão contra pop-ups e redirecionamentos.
-- **Comunicação & Transferência P2P (GhostChat, Pure P2P Share & Sync Biblioteca):**
-  - Sinalização efêmera criptografada com AES-GCM-256 (chave derivada do segredo em fragmento/token) e verificação visual DTLS SAS (4 emojis);
-  - Rotas de relay e ICE (`/api/ghostchat/*`, `/api/p2p/*`) com validação estrita de formato, limite de payload e *rate limiting* por IP.
-- **Dados do usuário e persistência:**
-  - Não há contas de usuário, senhas ou banco de dados de perfis no servidor; favoritos, histórico e downloads offline ficam armazenados localmente no navegador (`localStorage` e Cache API).
-- **Variáveis de ambiente:**
-  - `TOMATO_TOKEN`, `GDRIVE_API_KEY`, `CF_TURN_*` / `TURN_*` e chaves de cache L2 podem ser definidas via variáveis de ambiente no Netlify (ou `.env.local` em desenvolvimento, ignorado pelo `.gitignore`), evitando exposição em código cliente.
+- **Comunicação direta sem proxy intermediário (`KairoHttpClient`):**
+  - Todas as requisições saem diretamente do dispositivo via `OkHttpClient`, respeitando a política configurada em [network_security_config.xml](app/src/main/res/xml/network_security_config.xml);
+  - `KairoDnsPolicy` isola o DNS-over-HTTPS (Cloudflare `1.1.1.1`) exclusivamente aos domínios `mangadex.org` / `mangadex.network` quando ativado, mantendo os demais domínios no DNS direto do sistema.
+- **Credenciais e dados do usuário (Local-First):**
+  - Favoritos, histórico, progresso e downloads offline permanecem armazenados localmente em `filesDir` e Jetpack DataStore (`KairoStore` / `OfflineManager`);
+  - O login opcional com Conta Google (`GoogleLoginOverlay` + `GoogleAuthManager`) autentica por `WebView` local e utiliza `SAPISIDHASH` diretamente contra os endpoints do YouTube/YT Music, sem servidor backend próprio nem armazenamento em nuvem de terceiros.
+- **Integridade de Builds e Atualização In-App (`AppUpdateManager`):**
+  - Builds de Release ([release.yml](.github/workflows/release.yml)) são compiladas com R8/ProGuard, assinadas com keystore fixo protegido via GitHub Actions Secrets, validadas com `apksigner verify` e acompanhadas de checksum `.sha256`;
+  - O atualizador interno consulta exclusivamente `https://api.github.com/repos/renatopatogov-debug/KAIRO/releases/latest`, baixa o `.apk` em `cacheDir/updates/` e aciona o instalador do Android via `FileProvider` não exportado (`${applicationId}.fileprovider`) mediante permissão explícita `REQUEST_INSTALL_PACKAGES`.
 
 ---
 
 ## Fora de Escopo
 
-- Disponibilidade, *rate limits*, bloqueios de DNS/CDN ou conteúdo retornado por APIs públicas de terceiros (MangaDex, Otakulogia, AniList, Kitsu, ani.zip, AniSkip, animesfhd, KakaManga, Tomato e Google Drive).
-- Problemas que exijam acesso físico ao dispositivo do usuário ou manipulação direta do próprio `localStorage` / DevTools.
+- Disponibilidade, *rate limits*, bloqueios regionais/ISP ou alterações de contrato em APIs e CDNs públicas de terceiros (YouTube/YT Music, AniList, ani.zip, AniSkip, Kitsu, Otakulogia, animesfhd, MangaDex, KakaManga e LRCLIB).
+- Vulnerabilidades que exijam acesso físico ao aparelho desbloqueado, permissões `root` ou adulteração local do armazenamento do aplicativo.

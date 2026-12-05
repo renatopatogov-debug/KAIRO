@@ -38,6 +38,13 @@ enum class YouTubeProviderMode(val label: String) {
 }
 
 @Serializable
+enum class AudioQuality(val label: String, val maxBitrateBps: Long?) {
+    HIGH("Máxima (OPUS/AAC)", null),
+    BALANCED("Equilibrada (~128 kbps)", 135_000L),
+    DATA_SAVER("Economia (<=64 kbps)", 72_000L),
+}
+
+@Serializable
 enum class ContinueMediaType {
     MANGA,
     ANIME,
@@ -289,6 +296,16 @@ data class DownloadedAudioTrack(
 )
 
 @Serializable
+data class PodcastPlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+) {
+    val progressPercent: Int
+        get() = if (durationMs > 0L) ((positionMs * 100L) / durationMs).toInt().coerceIn(0, 100) else 0
+}
+
+@Serializable
 data class KairoSettings(
     val accent: KairoAccent = KairoAccent.RED,
     val youtubeEndpoint: String = "",
@@ -297,6 +314,10 @@ data class KairoSettings(
     val useDoh: Boolean = true,
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
+    val audioQuality: AudioQuality = AudioQuality.HIGH,
+    val videoDataSaver: Boolean = false,
+    val autoSkipIntro: Boolean = false,
+    val notifyNewReleases: Boolean = true,
 )
 
 @Serializable
@@ -312,4 +333,6 @@ data class KairoLibrarySnapshot(
     val downloadedChapters: List<DownloadedMangaChapter> = emptyList(),
     val downloadedAudio: List<DownloadedAudioTrack> = emptyList(),
     val lastAudioTrackId: String? = null,
+    val podcastProgress: Map<String, PodcastPlaybackProgress> = emptyMap(),
+    val knownContentMarkers: Map<String, String> = emptyMap(),
 )

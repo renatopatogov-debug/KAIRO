@@ -3,6 +3,7 @@ package com.kairo.app.providers
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
+import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.model.YouTubeProviderMode
@@ -19,6 +20,63 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
+
+/**
+ * Pure JVM helper for YouTube audio bitrate & video data-saver stream selection.
+ */
+object YouTubeQualityPolicy {
+    private val HEIGHT_REGEX = Regex("(\\d{3,4})p")
+
+    fun selectAdaptiveAudio(formats: List<JsonObject>, quality: AudioQuality): JsonObject? {
+        val usable = formats.filter {
+            val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            mime.startsWith("audio/") && !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        }
+        if (usable.isEmpty()) return null
+
+        val cap = quality.maxBitrateBps
+        if (cap == null) {
+            return usable.maxByOrNull {
+                val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val br = it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L
+                val opusBonus = if (mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm")) 50_000L else 0L
+                br + opusBonus
+            }
+        }
+
+        val withinCap = usable.filter { (it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L) in 1L..cap }
+        return if (quality == AudioQuality.DATA_SAVER) {
+            // Lowest playable audio bitrate, preferring OPUS when available under cap
+            (withinCap.ifEmpty { usable }).minByOrNull {
+                val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val br = it["bitrate"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE
+                val opusDiscount = if (mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm")) -5_000L else 0L
+                br + opusDiscount
+            }
+        } else {
+            // Balanced: highest bitrate <= cap, else lowest available
+            withinCap.maxByOrNull {
+                val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val br = it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L
+                val opusBonus = if (mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm")) 20_000L else 0L
+                br + opusBonus
+            } ?: usable.minByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE }
+        }
+    }
+
+    fun selectDefaultVideoIndex(streams: List<VideoStreamCandidate>, dataSaver: Boolean): Int {
+        if (!dataSaver || streams.isEmpty()) return 0
+        val parsed = streams.mapIndexedNotNull { idx, s ->
+            val h = HEIGHT_REGEX.find(s.label)?.groupValues?.get(1)?.toIntOrNull()
+            if (h != null) idx to h else null
+        }
+        if (parsed.isEmpty()) return 0
+        // Prefer <= 480p (largest up to 480p), otherwise smallest available resolution
+        val saverMatch = parsed.filter { it.second <= 480 }.maxByOrNull { it.second }
+            ?: parsed.minByOrNull { it.second }
+        return saverMatch?.first ?: 0
+    }
+}
 
 data class YouTubeSearchResult(
     val videos: List<YouTubeVideo>,
@@ -299,7 +357,9 @@ class YouTubeProvider(private val http: KairoHttpClient) {
 
     fun invalidateAudioCache(videoId: String) {
         val cleanId = YouTubeParser.extractVideoId(videoId) ?: videoId
-        http.cache.remove("yt:audio_v3:$cleanId")
+        AudioQuality.entries.forEach { q ->
+            http.cache.remove("yt:audio_v4:${q.name}:$cleanId")
+        }
         http.cache.remove("yt:streams_v3:$cleanId")
         http.cache.remove("yt:visitor_visionos")
         http.cache.remove("yt:visitor_data")
@@ -854,9 +914,13 @@ class YouTubeProvider(private val http: KairoHttpClient) {
      * Resolve stream de áudio de alta qualidade (preferindo OPUS ~160kbps ou AAC ~128kbps)
      * retornando URL, codec real, bitrate e o User-Agent exato do cliente InnerTube.
      */
-    suspend fun resolveAudioStream(videoId: String, customEndpoint: String = ""): ResolvedAudioStream? {
+    suspend fun resolveAudioStream(
+        videoId: String,
+        customEndpoint: String = "",
+        quality: AudioQuality = AudioQuality.HIGH,
+    ): ResolvedAudioStream? {
         val cleanId = YouTubeParser.extractVideoId(videoId) ?: return null
-        return http.cached("yt:audio_v3:$cleanId", 20 * 60_000L) {
+        return http.cached("yt:audio_v4:${quality.name}:$cleanId", 20 * 60_000L) {
             for (profile in listOf(visionOsProfile, androidProfile, iosProfile, androidVrProfile)) {
                 val root = requestPlayerJson(cleanId, profile) ?: continue
                 val playabilityStatus = (root["playabilityStatus"] as? JsonObject)
@@ -870,18 +934,7 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                 // Prefer direct adaptive audio on VISIONOS (unthrottled + zero 403 via chunking),
                 // while for ANDROID/IOS fallback also accept progressive itag=18 MP4 (zero 1MB cap).
                 val bestAdaptive = if (profile === visionOsProfile) {
-                    adaptive
-                        .filter {
-                            val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            mime.startsWith("audio/") && !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
-                        }
-                        .sortedByDescending {
-                            val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            val br = it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L
-                            val opusBonus = if (mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm")) 50_000L else 0L
-                            br + opusBonus
-                        }
-                        .firstOrNull()
+                    YouTubeQualityPolicy.selectAdaptiveAudio(adaptive, quality)
                 } else {
                     null
                 }
@@ -929,10 +982,22 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                 val base = customEndpoint.trim().trimEnd('/')
                 val raw = runCatching { http.getTextDirect("$base/streams/$cleanId", timeoutMs = 4_500L) }.getOrNull()
                 val obj = raw?.let { runCatching { KairoJson.parseToJsonElement(it).jsonObject }.getOrNull() }
-                val best = (obj?.get("audioStreams") as? JsonArray)
+                val pipedStreams = (obj?.get("audioStreams") as? JsonArray)
                     ?.mapNotNull { it as? JsonObject }
                     ?.filter { !it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
-                    ?.maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
+                    .orEmpty()
+                val best = if (quality == AudioQuality.DATA_SAVER) {
+                    pipedStreams.minByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE }
+                } else {
+                    val cap = quality.maxBitrateBps
+                    if (cap != null) {
+                        pipedStreams.filter { (it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L) in 1L..cap }
+                            .maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
+                            ?: pipedStreams.minByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE }
+                    } else {
+                        pipedStreams.maxByOrNull { it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L }
+                    }
+                }
                 val url = best?.get("url")?.jsonPrimitive?.contentOrNull
                 if (!url.isNullOrBlank()) {
                     val brKbps = ((best["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L) / 1000L).toInt()

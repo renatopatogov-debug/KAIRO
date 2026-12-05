@@ -1,0 +1,298 @@
+package com.kairo.app
+
+import androidx.media3.common.C
+import com.kairo.app.core.AppUpdateVersionPolicy
+import com.kairo.app.core.AudioRepeatMode
+import com.kairo.app.core.GitHubReleaseAssetDto
+import com.kairo.app.core.MediaSessionCoordinator
+import com.kairo.app.core.PodcastProgressPolicy
+import com.kairo.app.core.ReleaseAlertPolicy
+import com.kairo.app.core.YoutubeChunkRangePlanner
+import com.kairo.app.model.AudioQuality
+import com.kairo.app.model.MusicTrack
+import com.kairo.app.model.VideoStreamCandidate
+import com.kairo.app.providers.AnimeEpisodeNumbering
+import com.kairo.app.providers.KakaMangaHelper
+import com.kairo.app.providers.SfhdParser
+import com.kairo.app.providers.TitleMatcher
+import com.kairo.app.providers.YouTubeProvider
+import com.kairo.app.providers.YouTubeQualityPolicy
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KairoSlice3UnitTests {
+
+    // ==================== AppUpdateVersionPolicy ====================
+
+    @Test
+    fun `AppUpdateVersionPolicy parses semver tags and rejects invalid formats`() {
+        assertEquals("1.0.1", AppUpdateVersionPolicy.normalizeTag("  v1.0.1 "))
+        assertEquals("2.1.0", AppUpdateVersionPolicy.normalizeTag("V2.1.0"))
+
+        val v = AppUpdateVersionPolicy.parseSemVer("v1.2.3-beta.1")
+        assertNotNull(v)
+        assertEquals(1, v?.major)
+        assertEquals(2, v?.minor)
+        assertEquals(3, v?.patch)
+        assertEquals("beta.1", v?.preRelease)
+
+        assertNull(AppUpdateVersionPolicy.parseSemVer(""))
+        assertNull(AppUpdateVersionPolicy.parseSemVer("main"))
+        assertNull(AppUpdateVersionPolicy.parseSemVer("1.2.3.4"))
+    }
+
+    @Test
+    fun `AppUpdateVersionPolicy detects newer releases and ignores debug suffix on same version`() {
+        assertTrue(AppUpdateVersionPolicy.isNewerVersion("v1.0.1", "1.0.0"))
+        assertTrue(AppUpdateVersionPolicy.isNewerVersion("1.0.1", "1.0.0-debug"))
+        assertTrue(AppUpdateVersionPolicy.isNewerVersion("v2.0.0", "1.9.9"))
+        assertTrue(AppUpdateVersionPolicy.isNewerVersion("1.0.1", "1.0.1-beta.1"))
+
+        assertFalse(AppUpdateVersionPolicy.isNewerVersion("v1.0.0", "1.0.0"))
+        assertFalse(AppUpdateVersionPolicy.isNewerVersion("v1.0.0", "1.0.0-debug"))
+        assertFalse(AppUpdateVersionPolicy.isNewerVersion("1.0.0", "v1.0.1"))
+        assertFalse(AppUpdateVersionPolicy.isNewerVersion("1.0.1-beta.1", "1.0.1"))
+    }
+
+    @Test
+    fun `AppUpdateVersionPolicy selects release APK asset over debug and metadata files`() {
+        val assets = listOf(
+            GitHubReleaseAssetDto(
+                name = "KAIRO-v1.0.1-release.apk.sha256",
+                size = 96L,
+                browserDownloadUrl = "https://github.com/example/KAIRO/releases/download/v1.0.1/KAIRO-v1.0.1-release.apk.sha256",
+            ),
+            GitHubReleaseAssetDto(
+                name = "app-debug.apk",
+                size = 20_000_000L,
+                browserDownloadUrl = "https://github.com/example/KAIRO/releases/download/v1.0.1/app-debug.apk",
+            ),
+            GitHubReleaseAssetDto(
+                name = "KAIRO-v1.0.1-release.apk",
+                size = 18_500_000L,
+                browserDownloadUrl = "https://github.com/example/KAIRO/releases/download/v1.0.1/KAIRO-v1.0.1-release.apk",
+            ),
+        )
+        val picked = AppUpdateVersionPolicy.selectApkAsset(assets)
+        assertNotNull(picked)
+        assertEquals("KAIRO-v1.0.1-release.apk", picked?.name)
+
+        assertNull(AppUpdateVersionPolicy.selectApkAsset(emptyList()))
+        assertNull(
+            AppUpdateVersionPolicy.selectApkAsset(
+                listOf(GitHubReleaseAssetDto("notes.txt", 120L, "https://example.com/notes.txt")),
+            ),
+        )
+    }
+
+    // ==================== YoutubeChunkRangePlanner ====================
+
+    @Test
+    fun `YoutubeChunkRangePlanner handles edge cases for range clamping and UA matching`() {
+        assertFalse(YoutubeChunkRangePlanner.shouldChunkVideoPlayback("https://example.com/audio.mp3"))
+        assertFalse(YoutubeChunkRangePlanner.shouldChunkVideoPlayback("https://rr1.googlevideo.com/videoplayback?playlist_type=live"))
+        assertFalse(YoutubeChunkRangePlanner.shouldChunkVideoPlayback("https://rr1.googlevideo.com/videoplayback?range=0-1024"))
+
+        assertEquals(C.LENGTH_UNSET.toLong(), YoutubeChunkRangePlanner.parseContentRangeTotal("bytes 0-100/*"))
+        assertEquals(C.LENGTH_UNSET.toLong(), YoutubeChunkRangePlanner.parseContentRangeTotal(null))
+
+        // Respects smaller explicit requested end
+        assertEquals(9_999L, YoutubeChunkRangePlanner.computeChunkEnd(0L, 9_999L, 1_000_000L))
+        // Clamps to total length - 1
+        assertEquals(599_999L, YoutubeChunkRangePlanner.computeChunkEnd(500_000L, -1L, 600_000L))
+
+        val noQueryUrl = "https://rr1.googlevideo.com/videoplayback"
+        assertEquals(
+            "https://rr1.googlevideo.com/videoplayback?range=0-1023&rn=0",
+            YoutubeChunkRangePlanner.buildChunkUrl(noQueryUrl, 0L, 1023L, 0),
+        )
+
+        val explicitUa = YoutubeChunkRangePlanner.resolveUserAgentForUrl(
+            "https://rr1.googlevideo.com/videoplayback?c=IOS",
+            explicitHeaders = mapOf("user-agent" to "CustomAgent/1.0"),
+        )
+        assertEquals("CustomAgent/1.0", explicitUa)
+        assertEquals(
+            YouTubeProvider.IOS_USER_AGENT,
+            YoutubeChunkRangePlanner.resolveUserAgentForUrl("https://rr1.googlevideo.com/videoplayback?c=IOS"),
+        )
+        assertEquals(
+            YouTubeProvider.VR_USER_AGENT,
+            YoutubeChunkRangePlanner.resolveUserAgentForUrl("https://rr1.googlevideo.com/videoplayback?c=ANDROID_VR"),
+        )
+        assertNull(YoutubeChunkRangePlanner.resolveUserAgentForUrl("https://cdn.example.com/song.mp3"))
+    }
+
+    // ==================== MediaSessionCoordinator ====================
+
+    @Test
+    fun `MediaSessionCoordinator handles repeat, shuffle, sleep timer and metric clamping`() {
+        val coord = MediaSessionCoordinator()
+        val tracks = listOf(
+            MusicTrack("1", "Faixa A", "Artista 1"),
+            MusicTrack("2", "Faixa B", "Artista 2"),
+            MusicTrack("3", "Faixa C", "Artista 3"),
+        )
+        coord.setQueueAndPlay(tracks, 0)
+
+        assertEquals(AudioRepeatMode.OFF, coord.state.repeatMode)
+        coord.cycleRepeatMode()
+        assertEquals(AudioRepeatMode.ALL, coord.state.repeatMode)
+        coord.cycleRepeatMode()
+        assertEquals(AudioRepeatMode.ONE, coord.state.repeatMode)
+        coord.cycleRepeatMode()
+        assertEquals(AudioRepeatMode.OFF, coord.state.repeatMode)
+
+        // Shuffle never stays on currentIndex when queue has >1 items
+        coord.toggleShuffle()
+        assertTrue(coord.state.shuffleEnabled)
+        coord.nextTrack { 0 }
+        assertEquals(1, coord.state.currentIndex)
+
+        // Out of bounds index is ignored
+        coord.selectQueueIndex(99)
+        assertEquals(1, coord.state.currentIndex)
+
+        // Sleep timer math
+        coord.setSleepTimer(15, nowMs = 1_000_000L)
+        assertEquals(15, coord.state.sleepTimerMinutes)
+        assertEquals(1_000_000L + 15 * 60_000L, coord.state.sleepTimerEndsAtMs)
+        coord.setSleepTimer(0, nowMs = 2_000_000L)
+        assertEquals(0L, coord.state.sleepTimerEndsAtMs)
+
+        // Negative metrics clamped to 0
+        coord.syncPlaybackMetrics(isPlaying = true, isBuffering = false, positionMs = -500L, durationMs = -10L)
+        assertEquals(0L, coord.state.positionMs)
+        assertEquals(0L, coord.state.durationMs)
+    }
+
+    // ==================== Anime & Manga Parsers ====================
+
+    @Test
+    fun `KakaMangaHelper parses chapter IDs, slugifies titles and sorts deduplicated pages`() {
+        assertTrue(KakaMangaHelper.isKakaChapterId("kaka__solo-leveling__capitulo-10"))
+        assertFalse(KakaMangaHelper.isKakaChapterId("mangadex-123"))
+
+        val parsed = KakaMangaHelper.parseKakaChapterId("kaka__solo-leveling__capitulo-10")
+        assertEquals("solo-leveling" to "capitulo-10", parsed)
+        assertNull(KakaMangaHelper.parseKakaChapterId("kaka__sem-separador"))
+
+        assertEquals("acao-magia-2", KakaMangaHelper.slugifyTitle("Ação & Magia 2!"))
+
+        val html = """
+            <img src="https://img-a2.2xstorage.com/solo-leveling/10/10.webp" />
+            <img src="https://img-b1.2xstorage.com/solo-leveling/10/2.webp" />
+            <img src="https://img-r1.2xstorage.com/solo-leveling/10/1.webp" />
+            <img src="https://img-c9.2xstorage.com/solo-leveling/10/2.webp" />
+        """.trimIndent()
+        val pages = KakaMangaHelper.extractPagesFromHtml(html)
+        assertEquals(
+            listOf(
+                "https://img-r1.2xstorage.com/solo-leveling/10/1.webp",
+                "https://img-r1.2xstorage.com/solo-leveling/10/2.webp",
+                "https://img-r1.2xstorage.com/solo-leveling/10/10.webp",
+            ),
+            pages,
+        )
+    }
+
+    @Test
+    fun `TitleMatcher scores anime titles cleanly and strips HTML descriptions`() {
+        assertEquals(100, TitleMatcher.tomatoScore("Frieren", "Frieren [PT-BR] (Legendado)"))
+        assertEquals(92, TitleMatcher.tomatoScore("Jujutsu Kaisen", "Jujutsu Kaisen Temporada 2 Dublado"))
+        assertTrue(TitleMatcher.similarity("Shingeki no Kyojin", "Shingeki no Kyojin") == 1.0)
+        assertTrue(TitleMatcher.similarity("Bleach", "Naruto") < 0.4)
+
+        val cleaned = TitleMatcher.cleanDescription("Linha 1<br/><b>Linha 2</b><br><br><br>Linha 3")
+        assertEquals("Linha 1\nLinha 2\n\nLinha 3", cleaned)
+        assertNull(TitleMatcher.cleanDescription("   "))
+    }
+
+    @Test
+    fun `SfhdParser converts ASS dialogues to WebVTT and preserves fallback episode numbers`() {
+        val ass = """
+            [Events]
+            Dialogue: 0,0:01:02.50,0:01:05.75,Default,,0,0,0,,{\i1}Olá\N{\i0}Mundo!
+        """.trimIndent()
+        val vtt = SfhdParser.assToVtt(ass)
+        assertNotNull(vtt)
+        assertTrue(vtt!!.startsWith("WEBVTT"))
+        assertTrue(vtt.contains("00:01:02.500 --> 00:01:05.750"))
+        assertTrue(vtt.contains("Olá\nMundo!"))
+        assertFalse(vtt.contains("{\\i1}"))
+
+        assertEquals(7, AnimeEpisodeNumbering.extractEpisodeNumber("Sem numero", 7, 1, allRawSame = false))
+    }
+
+    // ==================== Slice 5: Podcast Resume, Alerts & Data Saver ====================
+
+    @Test
+    fun `PodcastProgressPolicy resumes incomplete episodes and clears near-end progress`() {
+        assertTrue(PodcastProgressPolicy.shouldPersistProgress("podcast", 60_000L))
+        assertTrue(PodcastProgressPolicy.shouldPersistProgress("innertube", 20 * 60_000L))
+        assertFalse(PodcastProgressPolicy.shouldPersistProgress("innertube", 180_000L))
+
+        assertEquals(0L, PodcastProgressPolicy.resolveResumePositionMs(1_500L, 600_000L))
+        assertEquals(125_000L, PodcastProgressPolicy.resolveResumePositionMs(125_000L, 600_000L))
+        assertEquals(0L, PodcastProgressPolicy.resolveResumePositionMs(585_000L, 600_000L))
+    }
+
+    @Test
+    fun `ReleaseAlertPolicy seeds silently on first check and fires when marker changes`() {
+        val known = mapOf("anime:1" to "ep:10", "manga:2" to "42")
+        assertFalse(ReleaseAlertPolicy.evaluateMarker(known, "anime:99", "ep:1"))
+        assertFalse(ReleaseAlertPolicy.evaluateMarker(known, "anime:1", "ep:10"))
+        assertTrue(ReleaseAlertPolicy.evaluateMarker(known, "anime:1", "ep:11"))
+        assertTrue(ReleaseAlertPolicy.evaluateMarker(known, "manga:2", "43"))
+        assertFalse(ReleaseAlertPolicy.evaluateMarker(known, "manga:2", "   "))
+    }
+
+    @Test
+    fun `YouTubeQualityPolicy selects bitrates and video resolution per Data Saver settings`() {
+        val opusLow = buildJsonObject {
+            put("mimeType", "audio/webm; codecs=\"opus\"")
+            put("bitrate", 58_000L)
+            put("url", "https://example.com/58k.webm")
+        }
+        val aacMid = buildJsonObject {
+            put("mimeType", "audio/mp4; codecs=\"mp4a.40.2\"")
+            put("bitrate", 128_000L)
+            put("url", "https://example.com/128k.m4a")
+        }
+        val opusHigh = buildJsonObject {
+            put("mimeType", "audio/webm; codecs=\"opus\"")
+            put("bitrate", 162_000L)
+            put("url", "https://example.com/162k.webm")
+        }
+        val formats = listOf(opusLow, aacMid, opusHigh)
+
+        assertEquals(
+            "https://example.com/162k.webm",
+            YouTubeQualityPolicy.selectAdaptiveAudio(formats, AudioQuality.HIGH)?.get("url")?.jsonPrimitive?.content,
+        )
+        assertEquals(
+            "https://example.com/128k.m4a",
+            YouTubeQualityPolicy.selectAdaptiveAudio(formats, AudioQuality.BALANCED)?.get("url")?.jsonPrimitive?.content,
+        )
+        assertEquals(
+            "https://example.com/58k.webm",
+            YouTubeQualityPolicy.selectAdaptiveAudio(formats, AudioQuality.DATA_SAVER)?.get("url")?.jsonPrimitive?.content,
+        )
+
+        val videoStreams = listOf(
+            VideoStreamCandidate("1080p MP4", "YouTube Direct", "https://example.com/1080"),
+            VideoStreamCandidate("720p MP4", "YouTube Direct", "https://example.com/720"),
+            VideoStreamCandidate("480p MP4", "YouTube Direct", "https://example.com/480"),
+            VideoStreamCandidate("360p MP4", "YouTube Direct", "https://example.com/360"),
+        )
+        assertEquals(0, YouTubeQualityPolicy.selectDefaultVideoIndex(videoStreams, dataSaver = false))
+        assertEquals(2, YouTubeQualityPolicy.selectDefaultVideoIndex(videoStreams, dataSaver = true))
+    }
+}

@@ -95,6 +95,7 @@ fun KairoDotLogo(modifier: Modifier = Modifier) {
 @Composable
 fun KairoHeader(
     offlineMode: Boolean,
+    hasAppUpdate: Boolean = false,
     onBrandClick: () -> Unit,
     onOfflineToggle: () -> Unit,
     onSearchClick: () -> Unit,
@@ -184,12 +185,24 @@ fun KairoHeader(
                 }
 
                 HeaderIconButton(onClick = onSettingsClick) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Ajustes",
-                        tint = KairoColors.Text,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Ajustes",
+                            tint = KairoColors.Text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        if (hasAppUpdate) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(KairoColors.SavedGreen),
+                            )
+                        }
+                    }
                 }
             }
         }

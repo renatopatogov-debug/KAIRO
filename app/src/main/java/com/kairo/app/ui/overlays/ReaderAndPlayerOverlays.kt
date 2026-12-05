@@ -507,6 +507,7 @@ fun VideoPlayerOverlay(
     session: VideoPlayerSession,
     httpClient: KairoHttpClient,
     isInPipMode: Boolean = false,
+    autoSkipIntro: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
     onMoveToBackground: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onSelectStream: (Int) -> Unit,
@@ -528,8 +529,10 @@ fun VideoPlayerOverlay(
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(session.initialPositionMs) }
+    var pendingResumeMs by remember { mutableLongStateOf(session.initialPositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
+    var lastAutoSkippedSegment by remember(session.animeEpisode?.id) { mutableStateOf<String?>(null) }
 
     val currentSession by rememberUpdatedState(session)
     val currentOnSelectStream by rememberUpdatedState(onSelectStream)
@@ -576,6 +579,7 @@ fun VideoPlayerOverlay(
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         positionMs = session.initialPositionMs
+        pendingResumeMs = session.initialPositionMs
         durationMs = 0L
         playerError = null
     }
@@ -619,17 +623,15 @@ fun VideoPlayerOverlay(
             }
             .build()
 
+        val startPosMs = pendingResumeMs.coerceAtLeast(session.initialPositionMs).coerceAtLeast(0L)
         if (!cand.audioUrl.isNullOrBlank()) {
             val videoSource = mediaSourceFactory.createMediaSource(videoItem)
             val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(cand.audioUrl))
-            exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource))
+            exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource), startPosMs)
         } else {
-            exoPlayer.setMediaSource(mediaSourceFactory.createMediaSource(videoItem))
+            exoPlayer.setMediaSource(mediaSourceFactory.createMediaSource(videoItem), startPosMs)
         }
 
-        if (session.initialPositionMs > 1_500L) {
-            exoPlayer.seekTo(session.initialPositionMs)
-        }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
     }
@@ -667,7 +669,11 @@ fun VideoPlayerOverlay(
     LaunchedEffect(exoPlayer) {
         var tickCount = 0
         while (isActive) {
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            positionMs = curPos
+            if (curPos > 1_000L) {
+                pendingResumeMs = curPos
+            }
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tickCount++
             if (tickCount % 10 == 0 && durationMs > 0L) {
@@ -686,6 +692,14 @@ fun VideoPlayerOverlay(
             skips.ed != null && posSec in skips.ed.startTimeSec..skips.ed.endTimeSec ->
                 "PULAR ENCERRAMENTO →" to (skips.ed.endTimeSec * 1000L).toLong()
             else -> null
+        }
+    }
+
+    LaunchedEffect(autoSkipIntro, activeSkip?.first, isInPipMode) {
+        val skip = activeSkip
+        if (autoSkipIntro && !isInPipMode && skip != null && lastAutoSkippedSegment != skip.first) {
+            lastAutoSkippedSegment = skip.first
+            exoPlayer.seekTo(skip.second)
         }
     }
 
@@ -750,8 +764,8 @@ fun VideoPlayerOverlay(
             }
         }
 
-        // AniSkip floating chip
-        if (activeSkip != null) {
+        // AniSkip floating chip (hidden when compact PiP window is active)
+        if (activeSkip != null && !isInPipMode) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

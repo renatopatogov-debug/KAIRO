@@ -9,8 +9,10 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import okio.Path.Companion.toOkioPath
+import com.kairo.app.core.AppUpdateManager
 import com.kairo.app.core.GoogleAuthManager
 import com.kairo.app.core.KairoHttpClient
+import com.kairo.app.core.KairoNotificationHelper
 import com.kairo.app.core.KairoStore
 import com.kairo.app.core.MediaManager
 import com.kairo.app.core.OfflineManager
@@ -43,6 +45,10 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var mediaManager: MediaManager
         private set
+    lateinit var appUpdateManager: AppUpdateManager
+        private set
+    lateinit var notifications: KairoNotificationHelper
+        private set
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -57,6 +63,8 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         musicProvider = MusicProvider(httpClient, youtubeProvider)
         offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider)
         mediaManager = MediaManager(this, store, musicProvider)
+        appUpdateManager = AppUpdateManager(this, httpClient)
+        notifications = KairoNotificationHelper(this)
 
         appScope.launch {
             store.settings.collect { cfg ->

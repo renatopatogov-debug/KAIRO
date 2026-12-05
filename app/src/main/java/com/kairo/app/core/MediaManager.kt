@@ -41,6 +41,7 @@ class MediaManager(
     private var lyricsJob: Job? = null
     private var tickerJob: Job? = null
     private var retriedTrackId: String? = null
+    private var lastSavedPodcastPosMs: Long = 0L
 
     init {
         connectService()
@@ -63,6 +64,20 @@ class MediaManager(
                 sourceLabel = if (isOffline) "KAIRO AUDIO · LOCAL" else "KAIRO AUDIO · DIRECT",
                 isOffline = isOffline,
             )
+            val savedEntry = track?.let { lib.podcastProgress[it.id] }
+            val resumeMs = if (track != null && savedEntry != null) {
+                PodcastProgressPolicy.resolveResumePositionMs(savedEntry.positionMs, savedEntry.durationMs)
+            } else {
+                0L
+            }
+            if (resumeMs > 0L && savedEntry != null) {
+                coordinator.syncPlaybackMetrics(
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = resumeMs,
+                    durationMs = savedEntry.durationMs,
+                )
+            }
             _state.value = coordinator.state.copy(isBuffering = false)
             if (track != null) loadLyricsFor(track)
         }
@@ -86,6 +101,7 @@ class MediaManager(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_ENDED) {
+                            persistCurrentTrackProgress(force = true, forceCompleted = true)
                             handleTrackEnded()
                         } else {
                             syncMetrics()
@@ -141,6 +157,7 @@ class MediaManager(
                     syncMetrics()
                 } else if (controller?.isPlaying == true) {
                     syncMetrics()
+                    persistCurrentTrackProgress(force = false)
                 }
                 delay(500)
             }
@@ -159,23 +176,43 @@ class MediaManager(
         )
     }
 
+    private fun persistCurrentTrackProgress(force: Boolean, forceCompleted: Boolean = false) {
+        val track = coordinator.state.currentTrack ?: return
+        val ctrl = controller ?: return
+        val dur = ctrl.duration.takeIf { it > 0L } ?: coordinator.state.durationMs
+        val pos = if (forceCompleted && dur > 0L) dur else ctrl.currentPosition.coerceAtLeast(0L)
+        if (!PodcastProgressPolicy.shouldPersistProgress(track.source, dur)) return
+        if (!force && kotlin.math.abs(pos - lastSavedPodcastPosMs) < 5_000L) return
+        lastSavedPodcastPosMs = pos
+        store.savePodcastProgress(track.id, pos, dur)
+    }
+
+    private fun resolveResumeStartMs(track: MusicTrack, explicitInitialMs: Long): Long {
+        if (explicitInitialMs > 0L) return explicitInitialMs
+        return store.getPodcastResumePositionMs(track.id)
+    }
+
     fun playTracks(tracks: List<MusicTrack>, startIndex: Int, initialPositionMs: Long = 0L) {
         if (tracks.isEmpty()) return
+        persistCurrentTrackProgress(force = true)
         retriedTrackId = null
         _state.value = coordinator.setQueueAndPlay(tracks, startIndex)
         val track = coordinator.state.currentTrack ?: return
+        val startMs = resolveResumeStartMs(track, initialPositionMs)
         store.saveOrLikeTrack(track, toggleLike = false)
-        loadAndStartTrack(track, initialPositionMs)
+        loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
     }
 
     fun playQueueIndex(index: Int) {
         if (index !in coordinator.state.queue.indices) return
+        persistCurrentTrackProgress(force = true)
         retriedTrackId = null
         _state.value = coordinator.selectQueueIndex(index)
         val track = coordinator.state.currentTrack ?: return
+        val startMs = resolveResumeStartMs(track, 0L)
         store.setLastAudioTrackId(track.id)
-        loadAndStartTrack(track)
+        loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
     }
 
@@ -196,8 +233,9 @@ class MediaManager(
         val ctrl = controller
         if (ctrl == null || ctrl.mediaItemCount == 0) {
             retriedTrackId = null
+            val startMs = resolveResumeStartMs(track, cur.positionMs)
             _state.value = coordinator.setQueueAndPlay(cur.queue, cur.currentIndex)
-            loadAndStartTrack(track)
+            loadAndStartTrack(track, startMs)
             if (cur.lyrics.isEmpty() && !cur.lyricsLoading) loadLyricsFor(track)
             return
         }
@@ -210,17 +248,20 @@ class MediaManager(
             ctrl.play()
         } else {
             ctrl.pause()
+            persistCurrentTrackProgress(force = true)
         }
         _state.value = coordinator.setPlayingState(wantPlay)
     }
 
     fun nextTrack() {
         if (coordinator.state.queue.isEmpty()) return
+        persistCurrentTrackProgress(force = true)
         retriedTrackId = null
         _state.value = coordinator.nextTrack { size -> Random.nextInt(size) }
         val track = coordinator.state.currentTrack ?: return
+        val startMs = resolveResumeStartMs(track, 0L)
         store.setLastAudioTrackId(track.id)
-        loadAndStartTrack(track)
+        loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
     }
 
@@ -230,14 +271,17 @@ class MediaManager(
         if (ctrl != null && ctrl.currentPosition > 3_500L) {
             ctrl.seekTo(0L)
             syncMetrics()
+            persistCurrentTrackProgress(force = true)
             return
         }
         if (coordinator.state.queue.isEmpty()) return
+        persistCurrentTrackProgress(force = true)
         retriedTrackId = null
         _state.value = coordinator.prevTrack()
         val track = coordinator.state.currentTrack ?: return
+        val startMs = resolveResumeStartMs(track, 0L)
         store.setLastAudioTrackId(track.id)
-        loadAndStartTrack(track)
+        loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
     }
 
@@ -250,6 +294,7 @@ class MediaManager(
             positionMs = clamped,
             durationMs = (controller?.duration?.takeIf { it > 0L }) ?: coordinator.state.durationMs,
         )
+        persistCurrentTrackProgress(force = true)
     }
 
     fun toggleShuffle() {
@@ -268,6 +313,7 @@ class MediaManager(
     }
 
     fun acquireVideoFocus(title: String, source: String) {
+        persistCurrentTrackProgress(force = true)
         controller?.pause()
         _state.value = coordinator.acquireVideoFocus(title, source)
     }
@@ -314,7 +360,12 @@ class MediaManager(
             } else {
                 val cfg = store.settings.value
                 val resolved = runCatching {
-                    musicProvider.resolveAudioStream(track.id, cfg.musicEndpoint, cfg.youtubeEndpoint)
+                    musicProvider.resolveAudioStream(
+                        track.id,
+                        cfg.musicEndpoint,
+                        cfg.youtubeEndpoint,
+                        cfg.audioQuality,
+                    )
                 }.getOrNull()
                 resolvedUrl = resolved?.url
                 if (resolved != null) {
@@ -350,10 +401,7 @@ class MediaManager(
                 .setMediaMetadata(metadata)
                 .build()
 
-            ctrl.setMediaItem(item)
-            if (initialPositionMs > 1_000L) {
-                ctrl.seekTo(initialPositionMs)
-            }
+            ctrl.setMediaItem(item, initialPositionMs.coerceAtLeast(0L))
             ctrl.prepare()
             ctrl.play()
         }

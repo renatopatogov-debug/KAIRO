@@ -266,7 +266,12 @@ class OfflineManager(
                 val resolved = if (!track.streamUrl.isNullOrBlank()) {
                     null
                 } else {
-                    musicProvider.resolveAudioStream(track.id, cfg.musicEndpoint, cfg.youtubeEndpoint)
+                    musicProvider.resolveAudioStream(
+                        track.id,
+                        cfg.musicEndpoint,
+                        cfg.youtubeEndpoint,
+                        cfg.audioQuality,
+                    )
                 }
                 val url = track.streamUrl ?: resolved?.url ?: return@launch
                 val headers = resolved?.headers ?: emptyMap()
