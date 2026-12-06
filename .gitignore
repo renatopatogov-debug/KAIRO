@@ -13,6 +13,8 @@ captures/
 .cxx/
 *.jks
 *.keystore
+*.pkcs12
+*.p12
 
 # IDE
 .idea/
