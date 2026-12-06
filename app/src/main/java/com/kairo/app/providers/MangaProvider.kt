@@ -176,11 +176,11 @@ object WpMangaHelper {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&nbsp;", " ")
-            .replace("&ndash;", "-")
-            .replace("&mdash;", "-")
+            .replace("&ndash;", "\u2013")
+            .replace("&mdash;", "\u2014")
             .replace("&hellip;", "...")
-            .replace("&ldquo;", "\"")
-            .replace("&rdquo;", "\"")
+            .replace("&ldquo;", "\u201C")
+            .replace("&rdquo;", "\u201D")
         return WHITESPACE_REGEX.replace(s, " ").trim()
     }
 

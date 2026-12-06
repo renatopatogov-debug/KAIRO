@@ -698,9 +698,9 @@ class KairoSlice3UnitTests {
         val parsedItems = WpMangaHelper.parseSearchJson(searchJson, mlsSite)
         assertEquals(1, parsedItems.size)
         assertEquals("wpmg_item__mlsite__juujika-no-rokunin", parsedItems[0].id)
-        assertEquals("Juujika - no Rokunin", parsedItems[0].title)
+        assertEquals("Juujika \u2013 no Rokunin", parsedItems[0].title)
         assertEquals("https://mangaler.site/wp-content/uploads/cover.jpg", parsedItems[0].coverUrl)
-        assertEquals("\"Suspense\" de vingança.", parsedItems[0].description)
+        assertEquals("\u201CSuspense\u201D de vingança.", parsedItems[0].description)
 
         val detailHtml = """
             <a href="https://mangalivre.blog/capitulo/solo-leveling-2-capitulo-1/">Iniciar Leitura</a>
