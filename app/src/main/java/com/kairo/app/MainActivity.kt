@@ -747,7 +747,6 @@ private fun KairoRootScreen(
             VideoPlayerOverlay(
                 session = session,
                 httpClient = viewModel.httpClient,
-                animeCache = viewModel.offlineManager.animeCache,
                 isInPipMode = isInPipMode,
                 autoSkipIntro = settings.autoSkipIntro,
                 onEnterPip = onEnterPip,

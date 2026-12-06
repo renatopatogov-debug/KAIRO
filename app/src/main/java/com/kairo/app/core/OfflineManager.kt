@@ -132,14 +132,22 @@ class OfflineManager(
     private val audioRoot = File(offlineRoot, "audio").apply { mkdirs() }
     private val animeCacheRoot = File(offlineRoot, "anime_cache").apply { mkdirs() }
     private val animeSubsRoot = File(offlineRoot, "anime_subs").apply { mkdirs() }
+    private val animeCacheLock = Any()
 
-    @get:OptIn(UnstableApi::class)
-    val animeCache: SimpleCache by lazy {
-        SimpleCache(
-            animeCacheRoot,
-            NoOpCacheEvictor(),
-            StandaloneDatabaseProvider(context.applicationContext),
-        )
+    @Volatile
+    private var animeCacheInstance: Any? = null
+
+    @OptIn(UnstableApi::class)
+    fun getAnimeSimpleCache(): SimpleCache {
+        val existing = animeCacheInstance as? SimpleCache
+        if (existing != null) return existing
+        return synchronized(animeCacheLock) {
+            (animeCacheInstance as? SimpleCache) ?: SimpleCache(
+                animeCacheRoot,
+                NoOpCacheEvictor(),
+                StandaloneDatabaseProvider(context.applicationContext),
+            ).also { animeCacheInstance = it }
+        }
     }
 
     private val _isOnline = MutableStateFlow(checkCurrentNetwork())
@@ -396,7 +404,7 @@ class OfflineManager(
             }
         }
         return CacheDataSource.Factory()
-            .setCache(animeCache)
+            .setCache(getAnimeSimpleCache())
             .setUpstreamDataSourceFactory(upstream)
     }
 
@@ -499,7 +507,7 @@ class OfflineManager(
                         ).remove()
                     }
                 }
-                runCatching { animeCache.removeResource(entry.cacheKey) }
+                runCatching { getAnimeSimpleCache().removeResource(entry.cacheKey) }
                 entry.subtitlePath?.let { File(it).delete() }
             }
             store.removeDownloadedAnime(episodeId)
@@ -672,7 +680,7 @@ class OfflineManager(
                         ).remove()
                     }
                 }
-                runCatching { animeCache.removeResource(entry.cacheKey) }
+                runCatching { getAnimeSimpleCache().removeResource(entry.cacheKey) }
                 entry.subtitlePath?.let { File(it).delete() }
             }
             animeSubsRoot.deleteRecursively()
@@ -699,7 +707,7 @@ class OfflineManager(
                         ).remove()
                     }
                 }
-                runCatching { animeCache.removeResource(entry.cacheKey) }
+                runCatching { getAnimeSimpleCache().removeResource(entry.cacheKey) }
                 entry.subtitlePath?.let { File(it).delete() }
             }
             animeSubsRoot.deleteRecursively()

@@ -75,8 +75,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.kairo.app.KairoApplication
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -512,7 +512,6 @@ fun ImmersiveMangaReaderOverlay(
 fun VideoPlayerOverlay(
     session: VideoPlayerSession,
     httpClient: KairoHttpClient,
-    animeCache: SimpleCache? = null,
     isInPipMode: Boolean = false,
     autoSkipIntro: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
@@ -526,6 +525,9 @@ fun VideoPlayerOverlay(
     val context = LocalContext.current
     val activity = context as? Activity
     val accent = LocalKairoAccent.current
+    val animeCache = remember(context) {
+        (context.applicationContext as? KairoApplication)?.offlineManager?.getAnimeSimpleCache()
+    }
 
     var hudVisible by remember { mutableStateOf(true) }
     var episodeDrawerOpen by remember { mutableStateOf(false) }
