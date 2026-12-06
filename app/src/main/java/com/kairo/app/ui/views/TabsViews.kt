@@ -156,7 +156,7 @@ fun HomeTabView(
 
             if (continueVisible.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(continueVisible, key = { it.id }) { item ->
+                    items(continueVisible, key = { it.id }, contentType = { "continue_card" }) { item ->
                         val isSavedOffline = item.mangaChapterId != null &&
                             library.downloadedChapters.any { it.chapterId == item.mangaChapterId }
                         ContinueResumeCard(
@@ -168,7 +168,7 @@ fun HomeTabView(
                 }
             } else if (offlineMode && library.downloadedChapters.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(library.downloadedChapters, key = { it.chapterId }) { ch ->
+                    items(library.downloadedChapters, key = { it.chapterId }, contentType = { "offline_chapter_card" }) { ch ->
                         Column(
                             modifier = Modifier
                                 .width(220.dp)
@@ -302,7 +302,7 @@ fun HomeTabView(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(library.favorites.take(10), key = { it.id }) { fav ->
+                    items(library.favorites.take(10), key = { it.id }, contentType = { "favorite_card" }) { fav ->
                         Box(
                             modifier = Modifier
                                 .width(120.dp)
@@ -612,7 +612,7 @@ fun YouTubeTabView(
                         EmptyBox("Digite na barra acima para buscar vídeos, canais ou colar um link do YouTube.")
                     }
                 }
-                items(searchResults, key = { it.videoId }) { video ->
+                items(searchResults, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                     val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                     YouTubeVideoCard(
                         video = video,
@@ -630,7 +630,7 @@ fun YouTubeTabView(
                         EmptyBox("Sua Fila / Assistir Mais Tarde está vazia. Adicione vídeos na busca ou conecte sua Conta Google.")
                     }
                 } else {
-                    items(combinedQueue, key = { it.videoId }) { video ->
+                    items(combinedQueue, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                         YouTubeVideoCard(
                             video = video,
                             inQueue = true,
@@ -668,7 +668,7 @@ fun YouTubeTabView(
                 if (combinedHistory.isEmpty()) {
                     item { EmptyBox("Nenhum vídeo no histórico ainda.") }
                 } else {
-                    items(combinedHistory, key = { it.videoId }) { video ->
+                    items(combinedHistory, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                         val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                         YouTubeVideoCard(
                             video = video,
@@ -763,7 +763,7 @@ fun YouTubeTabView(
                     if (feed.isEmpty() && !isLoading) {
                         item { EmptyBox("Nenhum vídeo recente encontrado. Toque em Atualizar.") }
                     } else {
-                        items(feed, key = { it.videoId }) { video ->
+                        items(feed, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                             val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                             YouTubeVideoCard(
                                 video = video,
@@ -1138,7 +1138,7 @@ fun AnimesTabView(
                 EmptyBox("Nenhum anime encontrado.")
             }
         } else {
-            items(animes, key = { it.id }) { anime ->
+            items(animes, key = { it.id }, contentType = { "poster_card" }) { anime ->
                 PosterArtCard(
                     title = anime.title,
                     subtitle = listOfNotNull(anime.audioMix, anime.year?.toString(), anime.status)
@@ -1273,7 +1273,7 @@ fun MangasTabView(
                     EmptyBox("Nenhum capítulo baixado para leitura offline.")
                 }
             } else {
-                items(library.downloadedChapters, key = { it.chapterId }) { dl ->
+                items(library.downloadedChapters, key = { it.chapterId }, contentType = { "poster_card" }) { dl ->
                     PosterArtCard(
                         title = dl.mangaTitle,
                         subtitle = "${dl.label} · ${formatBytes(dl.sizeBytes)}",
@@ -1298,7 +1298,7 @@ fun MangasTabView(
                 )
             }
         } else {
-            items(displayed, key = { it.id }) { manga ->
+            items(displayed, key = { it.id }, contentType = { "poster_card" }) { manga ->
                 val hasOffline = library.downloadedChapters.any { it.mangaId == manga.id }
                 PosterArtCard(
                     title = manga.title,
@@ -1615,7 +1615,7 @@ fun YouTubeChannelDetailOverlay(
             } else if (detail.videos.isEmpty()) {
                 item { EmptyBox("Nenhum vídeo público retornado para este canal.") }
             } else {
-                items(detail.videos, key = { it.videoId }) { video ->
+                items(detail.videos, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                     YouTubeVideoCard(
                         video = video,
                         inQueue = queueVideoIds.contains(video.videoId),

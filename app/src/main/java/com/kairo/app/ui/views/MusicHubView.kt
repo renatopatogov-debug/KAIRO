@@ -424,7 +424,7 @@ fun MusicHubTabView(
                         }
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(artistResults, key = { it.browseId }) { artist ->
+                                items(artistResults, key = { it.browseId }, contentType = { "artist_card" }) { artist ->
                                     Column(
                                         modifier = Modifier
                                             .width(116.dp)
@@ -489,7 +489,7 @@ fun MusicHubTabView(
                         }
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(albumResults, key = { it.browseId }) { album ->
+                                items(albumResults, key = { it.browseId }, contentType = { "album_card" }) { album ->
                                     Column(
                                         modifier = Modifier
                                             .width(126.dp)
@@ -542,7 +542,7 @@ fun MusicHubTabView(
                         item {
                             KairoSectionHeader("Faixas", "${searchResults.size}")
                         }
-                        itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
+                        itemsIndexed(searchResults, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "track_row" }) { idx, track ->
                             val isOff = downloadedIds.contains(track.id)
                             val isLiked = library.savedTracks.any { it.id == track.id && it.isLiked }
                             MusicRichTrackRow(
@@ -665,7 +665,7 @@ fun MusicHubTabView(
                                 KairoSectionHeader("Em Rotação", "recentes")
                                 val recents = library.savedTracks.take(10)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                    itemsIndexed(recents, key = { _, t -> t.id }) { idx, track ->
+                                    itemsIndexed(recents, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "recent_track_card" }) { idx, track ->
                                         RecentTrackSquareCard(
                                             track = track,
                                             isCurrent = audioState.currentTrack?.id == track.id,
@@ -683,7 +683,11 @@ fun MusicHubTabView(
                     item {
                         KairoSectionHeader("Todas as Playlists", "${collections.size} coleções")
                     }
-                    items(collections.chunked(2)) { rowItems ->
+                    items(
+                        items = collections.chunked(2),
+                        key = { row -> row.joinToString("_") { it.id } },
+                        contentType = { "playlist_row" },
+                    ) { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -756,7 +760,7 @@ fun MusicHubTabView(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KairoSectionHeader("Seguindo", "${library.subscribedPodcasts.size} programas")
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                    items(library.subscribedPodcasts, key = { it.browseId }) { show ->
+                                    items(library.subscribedPodcasts, key = { it.browseId }, contentType = { "podcast_show_card" }) { show ->
                                         PodcastShowSquareCard(show = show, onClick = { onOpenPodcastShow(show) })
                                     }
                                 }
@@ -772,7 +776,7 @@ fun MusicHubTabView(
                                     meta = "${activeShows.size}",
                                 )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                    items(activeShows, key = { it.browseId }) { show ->
+                                    items(activeShows, key = { it.browseId }, contentType = { "podcast_show_card" }) { show ->
                                         PodcastShowSquareCard(show = show, onClick = { onOpenPodcastShow(show) })
                                     }
                                 }
@@ -787,7 +791,7 @@ fun MusicHubTabView(
                                 meta = "${activeEpisodes.size}",
                             )
                         }
-                        itemsIndexed(activeEpisodes, key = { _, ep -> ep.videoId }) { idx, ep ->
+                        itemsIndexed(activeEpisodes, key = { idx, ep -> "${ep.videoId}_$idx" }, contentType = { _, _ -> "podcast_episode_row" }) { idx, ep ->
                             val track = ep.toMusicTrack()
                             val isOff = downloadedIds.contains(ep.videoId)
                             val isLiked = library.savedTracks.any { it.id == ep.videoId && it.isLiked }
@@ -834,7 +838,7 @@ fun MusicHubTabView(
                             EmptyBox("Nenhuma música baixada ainda. Toque em ↓ em qualquer faixa ou playlist para ouvir sem internet.")
                         }
                     } else {
-                        itemsIndexed(offlineTracks, key = { _, t -> t.id }) { idx, track ->
+                        itemsIndexed(offlineTracks, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "track_row" }) { idx, track ->
                             MusicRichTrackRow(
                                 index = idx + 1,
                                 track = track,
@@ -1124,7 +1128,7 @@ fun MusicPlaylistDetailOverlay(
             } else if (filteredTracks.isEmpty()) {
                 item { EmptyBox("Nenhuma faixa encontrada nesta playlist.") }
             } else {
-                itemsIndexed(filteredTracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+                itemsIndexed(filteredTracks, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "track_row" }) { idx, track ->
                     val isOff = downloadedIds.contains(track.id)
                     MusicRichTrackRow(
                         index = idx + 1,
@@ -1939,7 +1943,7 @@ fun PodcastShowDetailOverlay(
             } else if (episodes.isEmpty()) {
                 item { EmptyBox("Nenhum episódio listado para este programa.") }
             } else {
-                itemsIndexed(episodes, key = { _, ep -> ep.videoId }) { idx, ep ->
+                itemsIndexed(episodes, key = { idx, ep -> "${ep.videoId}_$idx" }, contentType = { _, _ -> "podcast_episode_row" }) { idx, ep ->
                     val track = ep.toMusicTrack()
                     val isOff = downloadedIds.contains(ep.videoId)
                     val resumeText = podcastProgress[ep.videoId]?.takeIf { it.positionMs >= 3_000L }?.let {
@@ -2095,7 +2099,7 @@ fun MusicArtistDetailOverlay(
                     item {
                         KairoSectionHeader("Músicas Populares", "${artist.topTracks.size}")
                     }
-                    itemsIndexed(artist.topTracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+                    itemsIndexed(artist.topTracks, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "track_row" }) { idx, track ->
                         val isOff = downloadedIds.contains(track.id)
                         MusicRichTrackRow(
                             index = idx + 1,
@@ -2122,7 +2126,7 @@ fun MusicArtistDetailOverlay(
                     }
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(artist.albums, key = { it.browseId }) { album ->
+                            items(artist.albums, key = { it.browseId }, contentType = { "album_card" }) { album ->
                                 Column(
                                     modifier = Modifier
                                         .width(126.dp)

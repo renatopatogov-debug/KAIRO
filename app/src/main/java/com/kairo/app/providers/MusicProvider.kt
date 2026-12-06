@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -156,6 +157,23 @@ object HifiMusicHelper {
         return lower.contains("/rest") || lower.contains("u=")
     }
 
+    fun buildSearchUrls(endpoint: String, encodedQuery: String): List<String> {
+        val base = endpoint.trim().trimEnd('/').substringBefore('?')
+        return if (base.contains("tracks.monochrome.st", ignoreCase = true)) {
+            listOf(
+                "$base/search/tracks?q=$encodedQuery&limit=6",
+                "$base/search?q=$encodedQuery",
+                "$base/search/?s=$encodedQuery",
+            )
+        } else {
+            listOf(
+                "$base/search/?s=$encodedQuery",
+                "$base/search/tracks?q=$encodedQuery&limit=6",
+                "$base/search?q=$encodedQuery",
+            )
+        }
+    }
+
     private fun baseAndParams(endpoint: String): Pair<String, String> {
         val trimmed = endpoint.trim()
         val qIdx = trimmed.indexOf('?')
@@ -214,6 +232,7 @@ object HifiMusicHelper {
         }
         return arr.mapNotNull { item ->
             val o = item as? JsonObject ?: return@mapNotNull null
+            if (o["playable"]?.jsonPrimitive?.booleanOrNull == false) return@mapNotNull null
             val id = o["trackId"]?.jsonPrimitive?.contentOrNull
                 ?: o["id"]?.jsonPrimitive?.contentOrNull
                 ?: return@mapNotNull null
@@ -415,7 +434,7 @@ class MusicProvider(
         const val YTM_PODCAST_SHOWS_PARAMS = "EgWKAQJQAWoKEAkQChAFEAMQBA=="
         const val YTM_PODCAST_EPISODES_PARAMS = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
         private const val LRCLIB_API = "https://lrclib.net/api"
-        private const val PUBLIC_HIFI_COOLDOWN_MS = 10 * 60_000L
+        private const val PUBLIC_HIFI_COOLDOWN_MS = 90_000L
     }
 
     private val publicHifiCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -549,9 +568,11 @@ class MusicProvider(
 
         val base = target.trimEnd('/').substringBefore('?')
         val encQ = URLEncoder.encode("Daft Punk", "UTF-8")
-        val searchRaw = runCatching { http.getTextDirect("$base/search/?s=$encQ", timeoutMs = 4_000L) }.getOrNull()
-            ?: runCatching { http.getTextDirect("$base/search/tracks?q=$encQ&limit=3", timeoutMs = 4_000L) }.getOrNull()
-            ?: runCatching { http.getTextDirect("$base/search?q=$encQ", timeoutMs = 4_000L) }.getOrNull()
+        var searchRaw: String? = null
+        for (searchUrl in HifiMusicHelper.buildSearchUrls(base, encQ)) {
+            searchRaw = runCatching { http.getTextDirect(searchUrl, timeoutMs = 4_500L) }.getOrNull()
+            if (!searchRaw.isNullOrBlank()) break
+        }
         val elapsedSearch = System.currentTimeMillis() - startMs
         if (searchRaw.isNullOrBlank()) {
             return HifiDiagnosticResult(
@@ -571,10 +592,11 @@ class MusicProvider(
             )
 
         val stream = runCatching {
-            fetchViaHifiServerUncached(target, first.title, first.artist, preferSingleFileBts = false, timeoutMs = 4_500L)
+            resolveMatchedHifiTrack(base, first, preferSingleFileBts = false, timeoutMs = 5_500L)
         }.getOrNull()
         val totalMs = System.currentTimeMillis() - startMs
         return if (stream != null) {
+            publicHifiCooldownUntilMs.remove(target)
             HifiDiagnosticResult(
                 ok = true,
                 endpointLabel = label,
@@ -820,7 +842,7 @@ class MusicProvider(
                             trackTitle = trackTitle,
                             trackArtist = trackArtist,
                             preferSingleFileBts = preferSingleFileBts,
-                            timeoutMs = 2_500L,
+                            timeoutMs = 5_500L,
                         )
                     }.getOrNull()
                     if (hifi != null) return hifi
@@ -906,36 +928,55 @@ class MusicProvider(
 
         val base = endpoint.trim().trimEnd('/').substringBefore('?')
         val encQ = URLEncoder.encode(query, "UTF-8")
-        val raw = runCatching { http.getTextDirect("$base/search/?s=$encQ", timeoutMs = timeoutMs) }.getOrNull()
-            ?: runCatching { http.getTextDirect("$base/search/tracks?q=$encQ&limit=6", timeoutMs = timeoutMs) }.getOrNull()
-            ?: runCatching { http.getTextDirect("$base/search?q=$encQ", timeoutMs = timeoutMs) }.getOrNull()
-            ?: return null
+        var raw: String? = null
+        for (searchUrl in HifiMusicHelper.buildSearchUrls(base, encQ)) {
+            raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = timeoutMs) }.getOrNull()
+            if (!raw.isNullOrBlank()) break
+        }
+        if (raw.isNullOrBlank()) return null
 
         val songs = HifiMusicHelper.parseHifiRestSongs(raw)
         val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
+        return resolveMatchedHifiTrack(base, best, preferSingleFileBts, timeoutMs)
+    }
 
-        // Case A: Direct REST stream URL (or tracks.monochrome.st `/track/<id>` verified via tiny Range check)
+    private suspend fun probeHifiStreamReachable(url: String, timeoutMs: Long): Boolean = withContext(Dispatchers.IO) {
+        val probeClient = http.directOkHttp.newBuilder()
+            .connectTimeout(timeoutMs.coerceAtMost(4_500L), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs.coerceAtLeast(5_000L), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        val headOk = runCatching {
+            val headReq = Request.Builder().url(url).head().build()
+            probeClient.newCall(headReq).execute().use { res ->
+                res.isSuccessful || res.code == 206
+            }
+        }.getOrDefault(false)
+        if (headOk) return@withContext true
+
+        runCatching {
+            val rangeReq = Request.Builder()
+                .url(url)
+                .header("Range", "bytes=0-15")
+                .get()
+                .build()
+            probeClient.newCall(rangeReq).execute().use { res ->
+                res.isSuccessful || res.code == 206
+            }
+        }.getOrDefault(false)
+    }
+
+    private suspend fun resolveMatchedHifiTrack(
+        base: String,
+        best: HifiTrackMatch,
+        preferSingleFileBts: Boolean,
+        timeoutMs: Long,
+    ): ResolvedAudioStream? {
+        // Case A: Direct REST stream URL (or tracks.monochrome.st `/track/<id>` verified via HEAD/Range)
         val directCandidate = best.directStreamUrl
             ?: if (base.contains("tracks.monochrome.st", ignoreCase = true)) "$base/track/${best.id}" else null
         if (!directCandidate.isNullOrBlank()) {
-            // Confirm host delivers bytes promptly before locking in, preventing ExoPlayer stalls
             val reachable = if (base.contains("tracks.monochrome.st", ignoreCase = true)) {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        val probeReq = Request.Builder()
-                            .url(directCandidate)
-                            .header("Range", "bytes=0-15")
-                            .get()
-                            .build()
-                        val probeClient = http.directOkHttp.newBuilder()
-                            .connectTimeout(2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
-                            .readTimeout(2_200L, java.util.concurrent.TimeUnit.MILLISECONDS)
-                            .build()
-                        probeClient.newCall(probeReq).execute().use { res ->
-                            res.isSuccessful || res.code == 206
-                        }
-                    }
-                }.getOrDefault(false)
+                probeHifiStreamReachable(directCandidate, timeoutMs)
             } else {
                 true
             }

@@ -1159,7 +1159,7 @@ fun AnimeDetailOverlay(
             } else if (visibleEpisodes.isEmpty()) {
                 item { EmptyBox("Nenhum episódio listado nesta fonte.") }
             } else {
-                items(visibleEpisodes, key = { it.id }) { ep ->
+                items(visibleEpisodes, key = { it.id }, contentType = { "anime_episode_row" }) { ep ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1199,7 +1199,7 @@ fun AnimeDetailOverlay(
                     KairoSectionHeader("Recomendações", "AniList")
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(detail.recommendations, key = { it.id }) { rec ->
+                        items(detail.recommendations, key = { it.id }, contentType = { "rec_card" }) { rec ->
                             Box(
                                 modifier = Modifier
                                     .width(120.dp)
@@ -1441,7 +1441,7 @@ fun MangaDetailOverlay(
             } else if (visibleChapters.isEmpty()) {
                 item { EmptyBox("Nenhum capítulo encontrado neste filtro/idioma. Experimente trocar para EN ou KakaManga.") }
             } else {
-                items(visibleChapters, key = { it.id }) { ch ->
+                items(visibleChapters, key = { it.id }, contentType = { "manga_chapter_row" }) { ch ->
                     val isOff = downloadedChapterIds.contains(ch.id)
                     val prog = downloadProgress[ch.id]
                     Row(
@@ -1505,7 +1505,7 @@ fun MangaDetailOverlay(
                     KairoSectionHeader("Relacionados", "AniList → MangaDex")
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(detail.recommendations, key = { it.id }) { rec ->
+                        items(detail.recommendations, key = { it.id }, contentType = { "rec_card" }) { rec ->
                             Box(
                                 modifier = Modifier
                                     .width(116.dp)

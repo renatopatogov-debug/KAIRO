@@ -592,4 +592,25 @@ class KairoSlice3UnitTests {
         assertEquals(185_000L, updated.durationMs)
         assertEquals(42_000L, updated.positionMs)
     }
+
+    @Test
+    fun hifiMusicHelper_prioritizesMonochromeSearchAndSkipsUnplayableTracks() {
+        val monoUrls = HifiMusicHelper.buildSearchUrls("https://tracks.monochrome.st", "Daft+Punk")
+        assertEquals("https://tracks.monochrome.st/search/tracks?q=Daft+Punk&limit=6", monoUrls.first())
+
+        val classicUrls = HifiMusicHelper.buildSearchUrls("https://hifi.example.org/", "Daft+Punk")
+        assertEquals("https://hifi.example.org/search/?s=Daft+Punk", classicUrls.first())
+
+        val monoPayload = """
+            {"tracks":[
+              {"id":"111","trackId":"111","title":"Blocked Song","artistNames":["Artist A"],"playable":false},
+              {"id":"222","trackId":"222","title":"One More Time","artistNames":["Daft Punk"],"playable":true}
+            ]}
+        """.trimIndent()
+        val parsed = HifiMusicHelper.parseHifiRestSongs(monoPayload)
+        assertEquals(1, parsed.size)
+        assertEquals("222", parsed[0].id)
+        assertEquals("One More Time", parsed[0].title)
+        assertEquals("Daft Punk", parsed[0].artist)
+    }
 }

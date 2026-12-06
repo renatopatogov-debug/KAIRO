@@ -205,7 +205,11 @@ fun ImmersiveMangaReaderOverlay(
                             detectTapGestures(onTap = { hudVisible = !hudVisible })
                         },
                 ) {
-                    itemsIndexed(pageModels) { idx, model ->
+                    itemsIndexed(
+                        items = pageModels,
+                        key = { idx, _ -> "page_$idx" },
+                        contentType = { _, _ -> "manga_page" },
+                    ) { idx, model ->
                         AsyncImage(
                             model = model,
                             contentDescription = "Página ${idx + 1}",
@@ -453,7 +457,7 @@ fun ImmersiveMangaReaderOverlay(
                         KairoActionChip("FECHAR") { chapterDrawerOpen = false }
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(chaptersDesc, key = { it.id }) { ch ->
+                        items(chaptersDesc, key = { it.id }, contentType = { "reader_chapter" }) { ch ->
                             val isCurrent = ch.id == session.chapter.id
                             Row(
                                 modifier = Modifier
@@ -972,7 +976,7 @@ fun VideoPlayerOverlay(
                         KairoActionChip("FECHAR") { episodeDrawerOpen = false }
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(session.animeEpisodesList, key = { it.id }) { ep ->
+                        items(session.animeEpisodesList, key = { it.id }, contentType = { "player_episode" }) { ep ->
                             val isCurrent = ep.id == session.animeEpisode?.id
                             Row(
                                 modifier = Modifier

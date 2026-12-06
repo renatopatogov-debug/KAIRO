@@ -954,7 +954,11 @@ private fun LyricsStage(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    itemsIndexed(lyrics) { idx, line ->
+                    itemsIndexed(
+                        items = lyrics,
+                        key = { idx, line -> "${idx}_${line.timeMs}" },
+                        contentType = { _, _ -> "lyric_line" },
+                    ) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPast = activeIdx >= 0 && idx < activeIdx
                         val textColor = when {
@@ -1054,7 +1058,11 @@ private fun QueueStage(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(queue, key = { idx, t -> "${t.id}_$idx" }) { idx, item ->
+            itemsIndexed(
+                items = queue,
+                key = { idx, t -> "${t.id}_$idx" },
+                contentType = { _, _ -> "queue_track" },
+            ) { idx, item ->
                 val isCurrent = idx == currentIndex
                 val isOffline = downloadedTrackIds.contains(item.id)
                 Row(

@@ -276,7 +276,7 @@ fun OmniSearchOverlay(
                             item(key = "cont_head") {
                                 KairoSectionHeader("Continuar de onde parou", "local · ${state.continueItems.size}")
                             }
-                            items(state.continueItems.take(6), key = { "cont_${it.id}" }) { item ->
+                            items(state.continueItems.take(6), key = { "cont_${it.id}" }, contentType = { "omni_lib_row" }) { item ->
                                 OmniLibraryRow(
                                     label = item.mediaType.name,
                                     hot = item.mediaType != ContinueMediaType.YOUTUBE,
@@ -291,7 +291,7 @@ fun OmniSearchOverlay(
                             item(key = "fav_head") {
                                 KairoSectionHeader("Favoritos", "local · ${state.favorites.size}")
                             }
-                            items(state.favorites.take(6), key = { "fav_${it.id}" }) { fav ->
+                            items(state.favorites.take(6), key = { "fav_${it.id}" }, contentType = { "omni_lib_row" }) { fav ->
                                 OmniLibraryRow(
                                     label = fav.mediaType.name,
                                     hot = fav.mediaType != ContinueMediaType.YOUTUBE,
@@ -306,7 +306,7 @@ fun OmniSearchOverlay(
                             item(key = "dl_head") {
                                 KairoSectionHeader("Capítulos Offline", "downloads · ${state.downloadedChapters.size}")
                             }
-                            items(state.downloadedChapters.take(8), key = { "dl_${it.chapterId}" }) { dl ->
+                            items(state.downloadedChapters.take(8), key = { "dl_${it.chapterId}" }, contentType = { "omni_lib_row" }) { dl ->
                                 OmniLibraryRow(
                                     label = "OFFLINE",
                                     hot = false,
@@ -321,7 +321,7 @@ fun OmniSearchOverlay(
                             item(key = "st_head") {
                                 KairoSectionHeader("Músicas Salvas", "local · ${state.savedTracks.size}")
                             }
-                            itemsIndexed(state.savedTracks.take(8), key = { _, tr -> "st_${tr.id}" }) { idx, track ->
+                            itemsIndexed(state.savedTracks.take(8), key = { idx, tr -> "st_${tr.id}_$idx" }, contentType = { _, _ -> "omni_track_row" }) { idx, track ->
                                 TrackRowItem(
                                     indexText = "${idx + 1}",
                                     track = track,
@@ -338,7 +338,7 @@ fun OmniSearchOverlay(
                             item(key = "yt_head") {
                                 KairoSectionHeader("YouTube", "${state.youtube.size} vídeos")
                             }
-                            items(state.youtube.take(8), key = { "yt_${it.videoId}" }) { video ->
+                            items(state.youtube.take(8), key = { "yt_${it.videoId}" }, contentType = { "omni_video_row" }) { video ->
                                 OmniVideoRow(video = video, onPlay = { onPlayVideo(video) })
                             }
                         }
@@ -351,7 +351,7 @@ fun OmniSearchOverlay(
                             }
                             item(key = "an_row") {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    items(state.animes.take(12), key = { "anp_${it.id}" }) { anime ->
+                                    items(state.animes.take(12), key = { "anp_${it.id}" }, contentType = { "omni_poster_card" }) { anime ->
                                         Box(modifier = Modifier.width(118.dp)) {
                                             PosterArtCard(
                                                 title = anime.title,
@@ -377,7 +377,7 @@ fun OmniSearchOverlay(
                             }
                             item(key = "mg_row") {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    items(state.mangas.take(12), key = { "mgp_${it.id}" }) { manga ->
+                                    items(state.mangas.take(12), key = { "mgp_${it.id}" }, contentType = { "omni_poster_card" }) { manga ->
                                         Box(modifier = Modifier.width(118.dp)) {
                                             PosterArtCard(
                                                 title = manga.title,
@@ -398,7 +398,7 @@ fun OmniSearchOverlay(
                             item(key = "mu_head") {
                                 KairoSectionHeader("Música", "${state.music.size} faixas")
                             }
-                            itemsIndexed(state.music.take(10), key = { _, tr -> "mu_${tr.id}" }) { idx, track ->
+                            itemsIndexed(state.music.take(10), key = { idx, tr -> "mu_${tr.id}_$idx" }, contentType = { _, _ -> "omni_track_row" }) { idx, track ->
                                 TrackRowItem(
                                     indexText = "${idx + 1}",
                                     track = track,
