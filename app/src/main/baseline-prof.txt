@@ -1,0 +1,39 @@
+# KAIRO Manual Baseline Profile (ART HRF rules)
+# Startup classes & hot initialization paths (H = Hot, S = Startup, P = Post-startup)
+Lcom/kairo/app/KairoApplication;
+HSPLcom/kairo/app/KairoApplication;->**(**)**
+Lcom/kairo/app/MainActivity;
+Lcom/kairo/app/MainActivityKt**;
+HSPLcom/kairo/app/MainActivity;->**(**)**
+HSPLcom/kairo/app/MainActivityKt**;->**(**)**
+Lcom/kairo/app/model/**;
+HSPLcom/kairo/app/model/**;->**(**)**
+Lcom/kairo/app/core/KairoPerformance**;
+Lcom/kairo/app/core/LowRamPolicy**;
+Lcom/kairo/app/core/KairoDevicePerformance**;
+HSPLcom/kairo/app/core/KairoPerformance**;->**(**)**
+HSPLcom/kairo/app/core/LowRamPolicy**;->**(**)**
+HSPLcom/kairo/app/core/KairoDevicePerformance**;->**(**)**
+Lcom/kairo/app/core/KairoStore**;
+HSPLcom/kairo/app/core/KairoStore**;->**(**)**
+Lcom/kairo/app/core/KairoHttpClient**;
+HSPLcom/kairo/app/core/KairoHttpClient**;->**(**)**
+Lcom/kairo/app/ui/KairoViewModel**;
+HSPLcom/kairo/app/ui/KairoViewModel**;->**(**)**
+Lcom/kairo/app/ui/theme/**;
+HSPLcom/kairo/app/ui/theme/**;->**(**)**
+Lcom/kairo/app/ui/components/**;
+HSPLcom/kairo/app/ui/components/**;->**(**)**
+Lcom/kairo/app/ui/views/TabsViewsKt**;
+HSPLcom/kairo/app/ui/views/TabsViewsKt**;->**(**)**
+
+# Post-startup hot paths: navigation tabs, music player, audio session, image loading & networking
+HPLcom/kairo/app/core/MediaManager**;->**(**)**
+HPLcom/kairo/app/core/MediaSessionCoordinator**;->**(**)**
+HPLcom/kairo/app/core/PlaybackProgress**;->**(**)**
+HPLcom/kairo/app/core/OfflineManager**;->**(**)**
+HPLcom/kairo/app/ui/views/**;->**(**)**
+HPLcom/kairo/app/ui/overlays/**;->**(**)**
+HPLcoil3/**;->**(**)**
+HPLokhttp3/**;->**(**)**
+HPLkotlinx/serialization/json/**;->**(**)**
