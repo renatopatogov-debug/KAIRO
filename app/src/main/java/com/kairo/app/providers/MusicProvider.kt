@@ -446,19 +446,31 @@ class MusicProvider(
     ): MusicSearchBundle = coroutineScope {
         val q = query.trim()
         if (q.isEmpty()) return@coroutineScope MusicSearchBundle()
-        val songsJob = if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.SONGS) {
-            async { runCatching { searchMusic(q, customMusicEndpoint, customYtEndpoint) }.getOrDefault(emptyList()) }
-        } else null
-        val artistsJob = if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.ARTISTS) {
-            async { runCatching { searchYtMusicArtists(q) }.getOrDefault(emptyList()) }
-        } else null
-        val albumsJob = if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.ALBUMS) {
-            async { runCatching { searchYtMusicAlbums(q) }.getOrDefault(emptyList()) }
-        } else null
+        val songsJob = async {
+            if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.SONGS) {
+                runCatching { searchMusic(q, customMusicEndpoint, customYtEndpoint) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
+        val artistsJob = async {
+            if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.ARTISTS) {
+                runCatching { searchYtMusicArtists(q) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
+        val albumsJob = async {
+            if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.ALBUMS) {
+                runCatching { searchYtMusicAlbums(q) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
         MusicSearchBundle(
-            tracks = songsJob?.await().orEmpty(),
-            artists = artistsJob?.await().orEmpty(),
-            albums = albumsJob?.await().orEmpty(),
+            tracks = songsJob.await(),
+            artists = artistsJob.await(),
+            albums = albumsJob.await(),
         )
     }
 
