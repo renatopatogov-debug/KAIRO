@@ -166,8 +166,6 @@ fun ImmersiveMangaReaderOverlay(
     val prevChapter = session.allChaptersAsc.getOrNull(currentIdxInAsc - 1)
     val nextChapter = session.allChaptersAsc.getOrNull(currentIdxInAsc + 1)
 
-    val err = session.error ?: playerError
-
     Box(
         modifier = Modifier
             .fillMaxSize()
