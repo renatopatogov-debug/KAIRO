@@ -1391,6 +1391,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun optimizeCacheNow() = offlineManager.runSmartCacheMaintenance(force = true)
     fun setNormalizeAudio(enabled: Boolean) = store.updateSettings { it.copy(normalizeAudio = enabled) }
     fun setSoftAudioFade(enabled: Boolean) = store.updateSettings { it.copy(softAudioFade = enabled) }
+    fun setLowPowerMode(enabled: Boolean) = store.updateSettings { it.copy(lowPowerMode = enabled) }
 
     fun saveCurrentQueueAsPlaylist() {
         val queue = mediaManager.state.value.queue

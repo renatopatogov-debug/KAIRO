@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.AudioSessionState
+import com.kairo.app.core.PlaybackProgress
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.LrcParser
@@ -102,7 +104,9 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.SilkscreenFamily
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.sin
 
 private enum class MusicStageMode {
@@ -135,6 +139,7 @@ fun FullMusicPlayerOverlay(
     onDownloadTrack: (MusicTrack) -> Unit,
     onDeleteOfflineTrack: (String) -> Unit,
     onCollapse: () -> Unit,
+    progressFlow: StateFlow<PlaybackProgress>? = null,
 ) {
     val track = audio.currentTrack ?: return
     val accent = LocalKairoAccent.current
@@ -334,6 +339,7 @@ fun FullMusicPlayerOverlay(
                     lyrics = audio.lyrics,
                     isLoading = audio.lyricsLoading,
                     positionMs = audio.positionMs,
+                    progressFlow = progressFlow,
                     onSeekToLine = onSeek,
                 )
 
@@ -470,6 +476,9 @@ fun FullMusicPlayerOverlay(
             TactileRulerScrubber(
                 positionMs = audio.positionMs,
                 durationMs = totalDurationMs,
+                trackDurationSec = track.durationSec,
+                trackDurationText = track.durationText,
+                progressFlow = progressFlow,
                 onSeek = onSeek,
             )
 
@@ -648,36 +657,57 @@ private fun CoverStage(
     onSwipeNext: () -> Unit = {},
 ) {
     val accent = LocalKairoAccent.current
+    val lowPower = LocalKairoLowPower.current
+    val showVinylCanvas = track.artworkUrl.isNullOrBlank()
     var coverSwipeDragX by remember { mutableFloatStateOf(0f) }
-    val coverScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.94f,
-        animationSpec = tween(250),
-        label = "cover_scale",
-    )
-    val coverAlpha by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.84f,
-        animationSpec = tween(200),
-        label = "cover_alpha",
-    )
-    val infiniteTransition = rememberInfiniteTransition(label = "vinyl")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "vinyl_angle",
-    )
-    val eqPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "eq_phase",
-    )
+    val coverScale = if (lowPower) {
+        1f
+    } else {
+        animateFloatAsState(
+            targetValue = if (isPlaying) 1f else 0.94f,
+            animationSpec = tween(250),
+            label = "cover_scale",
+        ).value
+    }
+    val coverAlpha = if (lowPower) {
+        if (isPlaying) 1f else 0.88f
+    } else {
+        animateFloatAsState(
+            targetValue = if (isPlaying) 1f else 0.84f,
+            animationSpec = tween(200),
+            label = "cover_alpha",
+        ).value
+    }
+    val spinAngle = if (showVinylCanvas && isPlaying && !lowPower) {
+        val infiniteTransition = rememberInfiniteTransition(label = "vinyl")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 16_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "vinyl_angle",
+        )
+        anim
+    } else {
+        0f
+    }
+    val eqPhase = if (isPlaying && !lowPower) {
+        val infiniteTransition = rememberInfiniteTransition(label = "eq")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "eq_phase",
+        )
+        anim
+    } else {
+        0f
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -707,31 +737,8 @@ private fun CoverStage(
                 .background(Color(0xFF09090B))
                 .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp)),
         ) {
-            // Procedural industrial grid + accent glow background
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 18.dp.toPx()
-                val gridColor = Color.White.copy(alpha = 0.03f)
-                var x = step
-                while (x < size.width) {
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                    x += step
-                }
-                var y = step
-                while (y < size.height) {
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += step
-                }
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = 0.24f), Color.Transparent),
-                        center = Offset(size.width * 0.72f, size.height * 0.30f),
-                        radius = size.minDimension * 0.55f,
-                    ),
-                )
-            }
-
-            // Real album/track artwork when available
-            if (!track.artworkUrl.isNullOrBlank()) {
+            // Real album/track artwork when available; procedural grid + vinyl only when artwork is missing
+            if (!showVinylCanvas) {
                 AsyncImage(
                     model = track.artworkUrl,
                     contentDescription = track.title,
@@ -752,6 +759,28 @@ private fun CoverStage(
                         ),
                 )
             } else {
+                // Procedural industrial grid + accent glow background (only when no artwork overlays it)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val step = 18.dp.toPx()
+                    val gridColor = Color.White.copy(alpha = 0.03f)
+                    var x = step
+                    while (x < size.width) {
+                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        x += step
+                    }
+                    var y = step
+                    while (y < size.height) {
+                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                        y += step
+                    }
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.24f), Color.Transparent),
+                            center = Offset(size.width * 0.72f, size.height * 0.30f),
+                            radius = size.minDimension * 0.55f,
+                        ),
+                    )
+                }
                 // Industrial vinyl emblem when no artwork URL is present
                 Canvas(
                     modifier = Modifier
@@ -833,11 +862,11 @@ private fun CoverStage(
                     horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                 ) {
                     val offsets = floatArrayOf(0.0f, 1.3f, 2.5f, 3.8f, 5.1f)
-                    offsets.forEach { offset ->
-                        val frac = if (isPlaying) {
-                            ((sin(eqPhase + offset) + 1f) * 0.5f).coerceIn(0.22f, 1f)
-                        } else {
-                            0.22f
+                    offsets.forEachIndexed { idx, offset ->
+                        val frac = when {
+                            isPlaying && !lowPower -> ((sin(eqPhase + offset) + 1f) * 0.5f).coerceIn(0.22f, 1f)
+                            isPlaying -> 0.42f + (idx % 3) * 0.18f
+                            else -> 0.22f
                         }
                         Box(
                             modifier = Modifier
@@ -858,12 +887,14 @@ private fun LyricsStage(
     lyrics: List<LyricLine>,
     isLoading: Boolean,
     positionMs: Long,
+    progressFlow: StateFlow<PlaybackProgress>? = null,
     onSeekToLine: (Long) -> Unit,
 ) {
     val accent = LocalKairoAccent.current
     val listState = rememberLazyListState()
-    val activeIdx = remember(lyrics, positionMs) {
-        LrcParser.activeLineIndex(lyrics, positionMs)
+    val livePositionMs = if (progressFlow != null) progressFlow.collectAsState().value.positionMs else positionMs
+    val activeIdx = remember(lyrics, livePositionMs) {
+        LrcParser.activeLineIndex(lyrics, livePositionMs)
     }
 
     LaunchedEffect(activeIdx) {
@@ -1098,6 +1129,9 @@ private fun QueueStage(
 private fun TactileRulerScrubber(
     positionMs: Long,
     durationMs: Long,
+    trackDurationSec: Long = 0L,
+    trackDurationText: String = "",
+    progressFlow: StateFlow<PlaybackProgress>? = null,
     onSeek: (Long) -> Unit,
 ) {
     val accent = LocalKairoAccent.current
@@ -1105,24 +1139,35 @@ private fun TactileRulerScrubber(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val liveProgress = if (progressFlow != null) progressFlow.collectAsState().value else null
+    val activePositionMs = liveProgress?.positionMs ?: positionMs
+    val rawDurationMs = liveProgress?.durationMs?.takeIf { it > 0L } ?: durationMs
+    val activeDurationMs = remember(rawDurationMs, trackDurationSec, trackDurationText) {
+        when {
+            rawDurationMs > 0L -> rawDurationMs
+            trackDurationSec > 0L -> trackDurationSec * 1000L
+            else -> parseDurationTextMs(trackDurationText)
+        }
+    }
+
+    val safeDuration = activeDurationMs.coerceAtLeast(1L)
+    val liveFraction = (activePositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     val displayedFraction = if (isDragging) dragFraction else liveFraction
-    val displayedPosMs = if (isDragging) (dragFraction * safeDuration).toLong() else positionMs
+    val displayedPosMs = if (isDragging) (dragFraction * safeDuration).toLong() else activePositionMs
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp)
-                .pointerInput(durationMs) {
+                .pointerInput(activeDurationMs) {
                     detectTapGestures { offset ->
                         val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSeek((frac * safeDuration).toLong())
                     }
                 }
-                .pointerInput(durationMs) {
+                .pointerInput(activeDurationMs) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             isDragging = true
@@ -1204,8 +1249,8 @@ private fun TactileRulerScrubber(
                 color = KairoColors.Muted,
             )
             Text(
-                text = if (durationMs > 0L) {
-                    YouTubeParser.formatDuration(durationMs / 1000L).ifEmpty { "00:00" }
+                text = if (activeDurationMs > 0L) {
+                    YouTubeParser.formatDuration(activeDurationMs / 1000L).ifEmpty { "00:00" }
                 } else {
                     "--:--"
                 },

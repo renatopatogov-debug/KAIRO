@@ -127,6 +127,8 @@ fun SettingsOverlay(
     onClearDownloads: () -> Unit,
     onDeleteChapter: (String) -> Unit,
     onClose: () -> Unit,
+    isLowEndDevice: Boolean = false,
+    onSetLowPowerMode: (Boolean) -> Unit = {},
 ) {
     val accent = LocalKairoAccent.current
 
@@ -598,9 +600,15 @@ fun SettingsOverlay(
                 }
             }
 
-            // 4. Aparência & Player
+            // 4. Aparência & Desempenho
             item {
-                SettingGroup("COR DE DESTAQUE") {
+                SettingGroup("APARÊNCIA & DESEMPENHO") {
+                    Text(
+                        text = "Cor de destaque",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = KairoColors.Muted,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KairoAccent.entries.forEach { opt ->
                             Box(modifier = Modifier.weight(1f)) {
@@ -611,6 +619,40 @@ fun SettingsOverlay(
                                 )
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Modo Leve (aparelhos fracos)",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = if (isLowEndDevice) {
+                                    "Ativo automaticamente neste aparelho (RAM reduzida)"
+                                } else {
+                                    "Desativa animações contínuas e reduz cache de imagens"
+                                },
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = when {
+                                settings.lowPowerMode -> "FORÇADO"
+                                isLowEndDevice -> "AUTO"
+                                else -> "DESATIVADO"
+                            },
+                            selected = settings.lowPowerMode || isLowEndDevice,
+                            onClick = { onSetLowPowerMode(!settings.lowPowerMode) },
+                        )
                     }
                 }
             }

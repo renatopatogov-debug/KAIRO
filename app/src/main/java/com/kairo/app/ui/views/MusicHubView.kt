@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kairo.app.core.AudioSessionState
+import com.kairo.app.core.PlaybackProgress
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.MusicAlbumSummary
 import com.kairo.app.model.MusicArtistDetail
@@ -83,6 +84,7 @@ import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.SilkscreenFamily
+import kotlinx.coroutines.flow.StateFlow
 
 data class MusicCollectionCard(
     val id: String,
@@ -934,6 +936,7 @@ fun MusicPlaylistDetailOverlay(
     onToggleMiniPlay: () -> Unit,
     onNextMiniTrack: () -> Unit,
     onClose: () -> Unit,
+    progressFlow: StateFlow<PlaybackProgress>? = null,
 ) {
     var filterQuery by rememberSaveable(collection.id) { mutableStateOf("") }
     val accent = LocalKairoAccent.current
@@ -1154,6 +1157,7 @@ fun MusicPlaylistDetailOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 8.dp),
+                progressFlow = progressFlow,
             )
         }
     }
@@ -1981,6 +1985,7 @@ fun MusicArtistDetailOverlay(
     onToggleMiniPlay: () -> Unit,
     onNextMiniTrack: () -> Unit,
     onClose: () -> Unit,
+    progressFlow: StateFlow<PlaybackProgress>? = null,
 ) {
     val accent = LocalKairoAccent.current
     Box(
@@ -2178,6 +2183,7 @@ fun MusicArtistDetailOverlay(
                 onTogglePlay = onToggleMiniPlay,
                 onNext = onNextMiniTrack,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                progressFlow = progressFlow,
             )
         }
     }

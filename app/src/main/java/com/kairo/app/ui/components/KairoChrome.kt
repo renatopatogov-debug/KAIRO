@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,12 +61,15 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.OfflineTabPolicy
+import com.kairo.app.core.PlaybackProgress
 import com.kairo.app.model.KairoTab
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.SilkscreenFamily
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun KairoDotLogo(modifier: Modifier = Modifier) {
@@ -358,25 +362,27 @@ fun KairoMiniPlayer(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    progressFlow: StateFlow<PlaybackProgress>? = null,
 ) {
     val track = audio.currentTrack ?: return
     val accent = LocalKairoAccent.current
-    val transition = rememberInfiniteTransition(label = "disc")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "disc_angle",
-    )
-
-    val progressFraction = if (audio.durationMs > 0L) {
-        (audio.positionMs.toFloat() / audio.durationMs.toFloat()).coerceIn(0f, 1f)
+    val lowPower = LocalKairoLowPower.current
+    val angle = if (audio.isPlaying && !lowPower) {
+        val transition = rememberInfiniteTransition(label = "disc")
+        val anim by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "disc_angle",
+        )
+        anim
     } else {
         0f
     }
+
     val shortCodec = audio.codecLabel.substringBefore(" · ").ifBlank { "AUDIO" }
     val codecPill = if (audio.hifiFallbackNote != null) "${shortCodec}·YT" else shortCodec
 
@@ -478,21 +484,42 @@ fun KairoMiniPlayer(
                 }
             }
         }
-        // Thin live track progress bar at bottom edge of mini-player
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(KairoColors.Line),
-        ) {
-            if (progressFraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progressFraction)
-                        .height(2.dp)
-                        .background(accent),
-                )
-            }
+        // Thin live track progress bar isolated in its own composable to avoid parent recompositions
+        MiniPlayerProgressBar(
+            progressFlow = progressFlow,
+            fallbackAudio = audio,
+            accent = accent,
+        )
+    }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    progressFlow: StateFlow<PlaybackProgress>?,
+    fallbackAudio: AudioSessionState,
+    accent: Color,
+) {
+    val liveProgress = if (progressFlow != null) progressFlow.collectAsState().value else null
+    val positionMs = liveProgress?.positionMs ?: fallbackAudio.positionMs
+    val durationMs = liveProgress?.durationMs?.takeIf { it > 0L } ?: fallbackAudio.durationMs
+    val progressFraction = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(KairoColors.Line),
+    ) {
+        if (progressFraction > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progressFraction)
+                    .height(2.dp)
+                    .background(accent),
+            )
         }
     }
 }

@@ -39,6 +39,12 @@ class MediaManager(
     private val _state = MutableStateFlow(AudioSessionState())
     val state: StateFlow<AudioSessionState> = _state.asStateFlow()
 
+    private val _progress = MutableStateFlow(PlaybackProgress())
+    val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
+
+    @Volatile
+    private var expandedPlayerVisible: Boolean = false
+
     private var controller: MediaController? = null
     private var resolveJob: Job? = null
     private var lyricsJob: Job? = null
@@ -85,7 +91,9 @@ class MediaManager(
                     durationMs = savedEntry.durationMs,
                 )
             }
-            _state.value = coordinator.state.copy(isBuffering = false)
+            val restored = coordinator.state.copy(isBuffering = false)
+            _state.value = restored
+            emitProgress(restored.positionMs, restored.durationMs)
             if (track != null) loadLyricsFor(track)
         }
     }
@@ -127,9 +135,54 @@ class MediaManager(
                         }
                     }
                 })
-                startTicker()
+                ensureTickerRunning()
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    fun setExpandedPlayerVisible(visible: Boolean) {
+        if (expandedPlayerVisible == visible) return
+        expandedPlayerVisible = visible
+        if (visible) {
+            controller?.let { ctrl ->
+                emitProgress(
+                    ctrl.currentPosition,
+                    ctrl.duration.takeIf { it > 0L } ?: coordinator.state.durationMs,
+                )
+            }
+        }
+        ensureTickerRunning()
+    }
+
+    private fun isLowPowerActive(): Boolean {
+        return store.settings.value.lowPowerMode || KairoDevicePerformance.isLowEndDevice(context)
+    }
+
+    private fun emitProgress(positionMs: Long, durationMs: Long) {
+        val pos = positionMs.coerceAtLeast(0L)
+        val dur = durationMs.coerceAtLeast(0L)
+        val cur = _progress.value
+        if (cur.positionMs != pos || cur.durationMs != dur) {
+            _progress.value = PlaybackProgress(positionMs = pos, durationMs = dur)
+        }
+    }
+
+    private fun ensureTickerRunning() {
+        val st = coordinator.state
+        val ctrl = controller
+        val interval = LowRamPolicy.tickerIntervalMs(
+            isPlaying = ctrl?.isPlaying == true || st.isPlaying,
+            expandedPlayerVisible = expandedPlayerVisible,
+            hasSleepTimer = st.sleepTimerEndsAtMs > 0L,
+            lowPower = isLowPowerActive(),
+        )
+        if (interval == null) {
+            tickerJob?.cancel()
+            tickerJob = null
+            return
+        }
+        if (tickerJob?.isActive == true) return
+        startTicker()
     }
 
     private fun handleTrackEnded() {
@@ -158,17 +211,35 @@ class MediaManager(
         tickerJob = scope.launch {
             while (isActive) {
                 val st = coordinator.state
+                val ctrl = controller
                 if (st.sleepTimerEndsAtMs > 0L && System.currentTimeMillis() >= st.sleepTimerEndsAtMs) {
-                    controller?.pause()
+                    ctrl?.pause()
                     coordinator.setSleepTimer(0, 0L)
                     syncMetrics()
-                } else if (controller?.isPlaying == true) {
-                    syncMetrics()
+                } else if (ctrl?.isPlaying == true) {
+                    val pos = ctrl.currentPosition.coerceAtLeast(0L)
+                    val dur = ctrl.duration.takeIf { it > 0L } ?: st.durationMs
+                    emitProgress(pos, dur)
+                    if (dur != st.durationMs) {
+                        _state.value = coordinator.syncStatus(
+                            isPlaying = true,
+                            isBuffering = ctrl.playbackState == Player.STATE_BUFFERING && ctrl.playWhenReady,
+                            durationMs = dur,
+                        )
+                    }
                     persistCurrentTrackProgress(force = false)
                     maybePreloadNextTrack()
                 }
-                delay(500)
+                val curSt = coordinator.state
+                val interval = LowRamPolicy.tickerIntervalMs(
+                    isPlaying = ctrl?.isPlaying == true || curSt.isPlaying,
+                    expandedPlayerVisible = expandedPlayerVisible,
+                    hasSleepTimer = curSt.sleepTimerEndsAtMs > 0L,
+                    lowPower = isLowPowerActive(),
+                ) ?: break
+                delay(interval)
             }
+            tickerJob = null
         }
     }
 
@@ -176,12 +247,15 @@ class MediaManager(
         val ctrl = controller ?: return
         val buffering = ctrl.playbackState == Player.STATE_BUFFERING
         val effectivePlaying = !isFadingOut && (ctrl.isPlaying || (ctrl.playWhenReady && buffering))
-        _state.value = coordinator.syncPlaybackMetrics(
+        val pos = ctrl.currentPosition.coerceAtLeast(0L)
+        val dur = ctrl.duration.takeIf { it > 0L } ?: coordinator.state.durationMs
+        emitProgress(pos, dur)
+        _state.value = coordinator.syncStatus(
             isPlaying = effectivePlaying,
             isBuffering = buffering && ctrl.playWhenReady,
-            positionMs = ctrl.currentPosition,
-            durationMs = ctrl.duration.takeIf { it > 0 } ?: 0L,
+            durationMs = dur,
         )
+        ensureTickerRunning()
     }
 
     private fun maybePreloadNextTrack() {
@@ -239,6 +313,7 @@ class MediaManager(
         _state.value = coordinator.setQueueAndPlay(tracks, startIndex)
         val track = coordinator.state.currentTrack ?: return
         val startMs = resolveResumeStartMs(track, initialPositionMs)
+        emitProgress(startMs, 0L)
         store.saveOrLikeTrack(track, toggleLike = false)
         loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
@@ -251,6 +326,7 @@ class MediaManager(
         _state.value = coordinator.selectQueueIndex(index)
         val track = coordinator.state.currentTrack ?: return
         val startMs = resolveResumeStartMs(track, 0L)
+        emitProgress(startMs, 0L)
         store.setLastAudioTrackId(track.id)
         loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
@@ -352,6 +428,7 @@ class MediaManager(
         _state.value = coordinator.nextTrack { size -> Random.nextInt(size) }
         val track = coordinator.state.currentTrack ?: return
         val startMs = resolveResumeStartMs(track, 0L)
+        emitProgress(startMs, 0L)
         store.setLastAudioTrackId(track.id)
         loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
@@ -372,6 +449,7 @@ class MediaManager(
         _state.value = coordinator.prevTrack()
         val track = coordinator.state.currentTrack ?: return
         val startMs = resolveResumeStartMs(track, 0L)
+        emitProgress(startMs, 0L)
         store.setLastAudioTrackId(track.id)
         loadAndStartTrack(track, startMs)
         loadLyricsFor(track)
@@ -380,11 +458,12 @@ class MediaManager(
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         controller?.seekTo(clamped)
-        _state.value = coordinator.syncPlaybackMetrics(
+        val dur = (controller?.duration?.takeIf { it > 0L }) ?: coordinator.state.durationMs
+        emitProgress(clamped, dur)
+        _state.value = coordinator.syncStatus(
             isPlaying = controller?.isPlaying ?: coordinator.state.isPlaying,
             isBuffering = coordinator.state.isBuffering,
-            positionMs = clamped,
-            durationMs = (controller?.duration?.takeIf { it > 0L }) ?: coordinator.state.durationMs,
+            durationMs = dur,
         )
         persistCurrentTrackProgress(force = true)
     }
@@ -402,6 +481,7 @@ class MediaManager(
         val curIdx = steps.indexOf(coordinator.state.sleepTimerMinutes).coerceAtLeast(0)
         val nextMinutes = steps[(curIdx + 1) % steps.size]
         _state.value = coordinator.setSleepTimer(nextMinutes, System.currentTimeMillis())
+        ensureTickerRunning()
     }
 
     fun cyclePlaybackSpeed() {

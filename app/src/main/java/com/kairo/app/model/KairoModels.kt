@@ -389,6 +389,7 @@ data class KairoSettings(
     val autoSmartCacheClean: Boolean = true,
     val normalizeAudio: Boolean = false,
     val softAudioFade: Boolean = true,
+    val lowPowerMode: Boolean = false,
 )
 
 @Serializable

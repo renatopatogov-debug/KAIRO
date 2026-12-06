@@ -14,6 +14,11 @@ enum class AudioRepeatMode {
  * Pure-Kotlin coordinator tested on JVM for audio focus exclusivity and queue state.
  * Mirrors SPEC_KAIRO.md §4 (MediaManager).
  */
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+)
+
 data class AudioSessionState(
     val queue: List<MusicTrack> = emptyList(),
     val currentIndex: Int = -1,
@@ -203,6 +208,19 @@ class MediaSessionCoordinator {
             isBuffering = isBuffering,
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = durationMs.coerceAtLeast(0L),
+        )
+        return state
+    }
+
+    fun syncStatus(isPlaying: Boolean, isBuffering: Boolean, durationMs: Long = state.durationMs): AudioSessionState {
+        val nextDuration = durationMs.coerceAtLeast(0L)
+        if (state.isPlaying == isPlaying && state.isBuffering == isBuffering && state.durationMs == nextDuration) {
+            return state
+        }
+        state = state.copy(
+            isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            durationMs = nextDuration,
         )
         return state
     }

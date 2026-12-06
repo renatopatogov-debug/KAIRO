@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import com.kairo.app.core.AppUpdateVersionPolicy
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.GitHubReleaseAssetDto
+import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.PodcastProgressPolicy
 import com.kairo.app.core.ReleaseAlertPolicy
@@ -548,5 +549,47 @@ class KairoSlice3UnitTests {
         assertEquals("Random Access Memories", albums[0].title)
         assertEquals("Daft Punk", albums[0].artist)
         assertEquals("2013", albums[0].yearText)
+    }
+
+    // ==================== LowRamPolicy & MediaSessionCoordinator.syncStatus ====================
+
+    @Test
+    fun lowRamPolicy_detectsLowMemoryAndScalesCachesAndTicker() {
+        assertTrue(LowRamPolicy.isLowMemoryProfile(isLowRamDevice = true, totalRamBytes = 8_000_000_000L))
+        assertTrue(LowRamPolicy.isLowMemoryProfile(isLowRamDevice = false, totalRamBytes = 3_000_000_000L))
+        assertFalse(LowRamPolicy.isLowMemoryProfile(isLowRamDevice = false, totalRamBytes = 6_000_000_000L))
+        assertFalse(LowRamPolicy.isLowMemoryProfile(isLowRamDevice = false, totalRamBytes = 0L))
+
+        assertEquals(0.12, LowRamPolicy.imageMemoryCachePercent(lowPower = true), 0.0001)
+        assertEquals(0.22, LowRamPolicy.imageMemoryCachePercent(lowPower = false), 0.0001)
+
+        assertEquals(96L * 1024L * 1024L, LowRamPolicy.imageDiskCacheBytes(presetMaxMb = 250, lowPower = true))
+        assertEquals(250L * 1024L * 1024L, LowRamPolicy.imageDiskCacheBytes(presetMaxMb = 250, lowPower = false))
+
+        assertNull(LowRamPolicy.tickerIntervalMs(isPlaying = false, expandedPlayerVisible = true, hasSleepTimer = false, lowPower = false))
+        assertEquals(1_000L, LowRamPolicy.tickerIntervalMs(isPlaying = false, expandedPlayerVisible = false, hasSleepTimer = true, lowPower = true))
+        assertEquals(500L, LowRamPolicy.tickerIntervalMs(isPlaying = true, expandedPlayerVisible = true, hasSleepTimer = false, lowPower = false))
+        assertEquals(750L, LowRamPolicy.tickerIntervalMs(isPlaying = true, expandedPlayerVisible = true, hasSleepTimer = false, lowPower = true))
+        assertEquals(1_000L, LowRamPolicy.tickerIntervalMs(isPlaying = true, expandedPlayerVisible = false, hasSleepTimer = false, lowPower = false))
+        assertEquals(1_500L, LowRamPolicy.tickerIntervalMs(isPlaying = true, expandedPlayerVisible = false, hasSleepTimer = false, lowPower = true))
+    }
+
+    @Test
+    fun mediaSessionCoordinator_syncStatusPreservesPositionAndSkipsNoOp() {
+        val coord = MediaSessionCoordinator()
+        coord.setQueueAndPlay(
+            listOf(MusicTrack(id = "t1", title = "One", artist = "Artist")),
+            0,
+        )
+        coord.syncPlaybackMetrics(isPlaying = true, isBuffering = false, positionMs = 42_000L, durationMs = 180_000L)
+        val same = coord.syncStatus(isPlaying = true, isBuffering = false, durationMs = 180_000L)
+        assertTrue(same === coord.state)
+        assertEquals(42_000L, same.positionMs)
+
+        val updated = coord.syncStatus(isPlaying = false, isBuffering = true, durationMs = 185_000L)
+        assertFalse(updated.isPlaying)
+        assertTrue(updated.isBuffering)
+        assertEquals(185_000L, updated.durationMs)
+        assertEquals(42_000L, updated.positionMs)
     }
 }

@@ -11,9 +11,11 @@ import coil3.request.crossfade
 import okio.Path.Companion.toOkioPath
 import com.kairo.app.core.AppUpdateManager
 import com.kairo.app.core.GoogleAuthManager
+import com.kairo.app.core.KairoDevicePerformance
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoNotificationHelper
 import com.kairo.app.core.KairoStore
+import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaManager
 import com.kairo.app.core.OfflineManager
 import com.kairo.app.providers.AnimeProvider
@@ -74,23 +76,27 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val lowPower = store.settings.value.lowPowerMode || KairoDevicePerformance.isLowEndDevice(this)
         return ImageLoader.Builder(context)
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { httpClient.okHttp }))
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    .maxSizePercent(context, LowRamPolicy.imageMemoryCachePercent(lowPower))
                     .build()
             }
             .diskCache {
-                val maxDiskBytes = store.settings.value.cachePreset.imageMaxMb.toLong() * 1024L * 1024L
+                val maxDiskBytes = LowRamPolicy.imageDiskCacheBytes(
+                    presetMaxMb = store.settings.value.cachePreset.imageMaxMb,
+                    lowPower = lowPower,
+                )
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache").toOkioPath())
                     .maxSizeBytes(maxDiskBytes)
                     .build()
             }
-            .crossfade(true)
+            .crossfade(!lowPower)
             .build()
     }
 }

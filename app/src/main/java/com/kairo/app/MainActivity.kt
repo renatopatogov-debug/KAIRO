@@ -31,14 +31,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.kairo.app.core.KairoDevicePerformance
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.ui.KairoViewModel
@@ -102,10 +105,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
+            val context = LocalContext.current
+            val isLowEndDevice = remember(context) { KairoDevicePerformance.isLowEndDevice(context) }
             val settings by viewModel.store.settings.collectAsState()
-            KairoTheme(accent = settings.accent) {
+            val lowPower = settings.lowPowerMode || isLowEndDevice
+            KairoTheme(accent = settings.accent, lowPower = lowPower) {
                 KairoRootScreen(
                     viewModel = viewModel,
+                    isLowEndDevice = isLowEndDevice,
                     isInPipMode = inPipMode.value,
                     onEnterPip = { enterVideoPip() },
                 )
@@ -117,6 +124,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun KairoRootScreen(
     viewModel: KairoViewModel,
+    isLowEndDevice: Boolean = false,
     isInPipMode: Boolean = false,
     onEnterPip: () -> Unit = {},
 ) {
@@ -204,6 +212,14 @@ private fun KairoRootScreen(
 
     val hasMiniPlayer = audioState.hasTrack
     val contentBottomPaddingDp = if (hasMiniPlayer) 168 else 96
+    val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && videoSession == null && readerSession == null && !googleLoginOpen
+
+    DisposableEffect(fullPlayerVisible) {
+        viewModel.mediaManager.setExpandedPlayerVisible(fullPlayerVisible)
+        onDispose {
+            viewModel.mediaManager.setExpandedPlayerVisible(false)
+        }
+    }
 
     // System Back button handling across overlays
     val hasActiveOverlay = readerSession != null ||
@@ -407,6 +423,7 @@ private fun KairoRootScreen(
                     onOpenMusic = { viewModel.openMusicPlayer() },
                     onTogglePlay = { viewModel.mediaManager.toggleAudio() },
                     onNext = { viewModel.mediaManager.nextTrack() },
+                    progressFlow = viewModel.mediaManager.progress,
                 )
             }
             KairoBottomNav(
@@ -440,6 +457,7 @@ private fun KairoRootScreen(
                 onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
                 onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
                 onClose = { viewModel.closeMusicArtist() },
+                progressFlow = viewModel.mediaManager.progress,
             )
         }
 
@@ -488,6 +506,7 @@ private fun KairoRootScreen(
                 onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
                 onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
                 onClose = { viewModel.closeMusicCollection() },
+                progressFlow = viewModel.mediaManager.progress,
             )
         }
 
@@ -636,6 +655,8 @@ private fun KairoRootScreen(
                 onClearDownloads = { viewModel.offlineManager.clearAllDownloads() },
                 onDeleteChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
                 onClose = { viewModel.closeSettings() },
+                isLowEndDevice = isLowEndDevice,
+                onSetLowPowerMode = { viewModel.setLowPowerMode(it) },
             )
         }
 
@@ -649,7 +670,7 @@ private fun KairoRootScreen(
 
         // Full Display Music Player Overlay (slides up from Mini-Player)
         AnimatedVisibility(
-            visible = musicPlayerOpen && audioState.hasTrack && videoSession == null && readerSession == null && !googleLoginOpen,
+            visible = fullPlayerVisible,
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it }),
         ) {
@@ -681,6 +702,7 @@ private fun KairoRootScreen(
                 onDownloadTrack = { viewModel.downloadMusicTrack(it) },
                 onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
                 onCollapse = { viewModel.closeMusicPlayer() },
+                progressFlow = viewModel.mediaManager.progress,
             )
         }
 

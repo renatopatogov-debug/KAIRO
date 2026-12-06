@@ -50,6 +50,7 @@ val SilkscreenFamily = FontFamily(
 )
 
 val LocalKairoAccent = staticCompositionLocalOf { KairoColors.AccentRed }
+val LocalKairoLowPower = staticCompositionLocalOf { false }
 
 private val KairoTypography = Typography(
     titleLarge = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp),
@@ -65,6 +66,7 @@ private val KairoTypography = Typography(
 @Composable
 fun KairoTheme(
     accent: KairoAccent = KairoAccent.RED,
+    lowPower: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val accentColor = Color(accent.hex)
@@ -80,7 +82,10 @@ fun KairoTheme(
         outline = KairoColors.Line,
         outlineVariant = KairoColors.LineStrong,
     )
-    CompositionLocalProvider(LocalKairoAccent provides accentColor) {
+    CompositionLocalProvider(
+        LocalKairoAccent provides accentColor,
+        LocalKairoLowPower provides lowPower,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = KairoTypography,
