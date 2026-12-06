@@ -166,6 +166,8 @@ fun ImmersiveMangaReaderOverlay(
     val prevChapter = session.allChaptersAsc.getOrNull(currentIdxInAsc - 1)
     val nextChapter = session.allChaptersAsc.getOrNull(currentIdxInAsc + 1)
 
+    val err = session.error ?: playerError
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -672,7 +674,7 @@ fun VideoPlayerOverlay(
                 // Auto failover to next stream if available, or lazily fetch SFHD failover for Anime
                 if (latest.selectedStreamIdx + 1 < latest.streams.size) {
                     currentOnSelectStream(latest.selectedStreamIdx + 1)
-                } else if (latest.mediaType == ContinueMediaType.ANIME && latest.streams.none { it.provider == "animesfhd" }) {
+                } else if (latest.mediaType == ContinueMediaType.ANIME && !latest.failoverAttempted) {
                     currentOnRequestFailover()
                 } else {
                     playerError = "Falha na reprodução (${error.errorCodeName})"
@@ -727,6 +729,8 @@ fun VideoPlayerOverlay(
         session.animeEpisodesList.getOrNull(idx + 1)
     }
 
+    val err = session.error ?: playerError
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -762,13 +766,12 @@ fun VideoPlayerOverlay(
                 modifier = if (isLandscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
             )
 
-            if (session.isLoading || isBuffering) {
+            if (err == null && (session.isLoading || isBuffering)) {
                 CircularProgressIndicator(color = accent)
             }
         }
 
         // Error or message overlay
-        val err = session.error ?: playerError
         if (err != null) {
             Column(
                 modifier = Modifier

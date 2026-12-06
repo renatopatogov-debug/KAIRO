@@ -600,7 +600,7 @@ private fun KairoRootScreen(
                 downloadProgress = mangaProgress,
                 onToggleFavorite = { viewModel.toggleFavoriteManga(detail.manga) },
                 onSwitchLang = { lang -> viewModel.switchMangaLanguage(lang) },
-                onSwitchKakaFallback = { viewModel.switchMangaKakaFallback() },
+                onSwitchSource = { source -> viewModel.switchMangaSource(source) },
                 onOpenChapter = { ch, asc ->
                     val savedProg = viewModel.store.getMangaProgress(detail.manga.id)
                     val startPage = if (savedProg?.mangaChapterId == ch.id) savedProg.mangaPageIndex else 0

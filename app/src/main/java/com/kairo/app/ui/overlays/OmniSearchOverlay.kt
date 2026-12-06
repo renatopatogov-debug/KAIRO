@@ -231,8 +231,8 @@ fun OmniSearchOverlay(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
                             "YOUTUBE · vídeos, canais e fila pessoal",
-                            "ANIMES · Otakulogia + animesfhd (LEG/DUB)",
-                            "MANGÁS · MangaDex + fallback KakaManga",
+                            "ANIMES · Otakulogia + AnimesTVS + AnimeFire + animesfhd",
+                            "MANGÁS · MangaDex + MangaLivre / MangaLer + KakaManga",
                             "MÚSICA · YT Music + Metrolist / Vivi / FastAPI",
                             "BIBLIOTECA · favoritos, histórico e downloads",
                         ).forEach { line ->

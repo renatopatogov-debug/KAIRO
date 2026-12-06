@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
+import java.text.Normalizer
 
 data class AnimeCategory(
     val id: String,
@@ -128,6 +129,178 @@ object SfhdParser {
     }
 }
 
+object AnimesTvsHelper {
+    const val API_BASE = "https://api.animestvs.org"
+    const val SITE_ORIGIN = "https://animestvs.org"
+    private val COMBINING = Regex("[\\p{InCombiningDiacriticalMarks}]")
+    private val NON_ALNUM = Regex("[^a-z0-9]+")
+    private val EP_NUM_REGEX = Regex("(\\d{1,4})")
+
+    fun slugify(title: String): String {
+        val nfd = Normalizer.normalize(title.trim(), Normalizer.Form.NFD)
+        return COMBINING.replace(nfd, "")
+            .lowercase()
+            .let { NON_ALNUM.replace(it, "-") }
+            .trim('-')
+    }
+
+    fun parseCatalog(rawJson: String, kind: String): List<AnimeItem> {
+        val arr = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonArray }.getOrNull() ?: return emptyList()
+        val audioMix = if (kind.equals("dublados", ignoreCase = true)) "DUB" else "LEG"
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val title = o["titulo"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: o["title"]?.jsonPrimitive?.contentOrNull?.trim()
+                ?: return@mapNotNull null
+            val slug = slugify(title)
+            if (slug.isEmpty()) return@mapNotNull null
+            AnimeItem(
+                id = "atvs_${kind}_$slug",
+                source = "animestvs",
+                sfhdSeriesId = "$kind/$slug",
+                title = title,
+                year = o["ano"]?.jsonPrimitive?.intOrNull,
+                synopsis = o["sinopse"]?.jsonPrimitive?.contentOrNull,
+                posterUrl = o["imagem"]?.jsonPrimitive?.contentOrNull,
+                audioMix = audioMix,
+                genres = o["generos"]?.jsonPrimitive?.contentOrNull
+                    ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+            )
+        }
+    }
+
+    fun parseEpisodes(rawJson: String, fallbackAudio: String?): List<AnimeEpisode> {
+        val arr = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapIndexedNotNull { idx, el ->
+            val o = el as? JsonObject ?: return@mapIndexedNotNull null
+            val videoUrl = (o["link_video"]?.jsonPrimitive?.contentOrNull
+                ?: o["link"]?.jsonPrimitive?.contentOrNull)?.trim()?.takeIf { it.startsWith("http") }
+                ?: return@mapIndexedNotNull null
+            val epText = o["episodio"]?.jsonPrimitive?.contentOrNull?.trim()
+            val num = epText?.let { EP_NUM_REGEX.findAll(it).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull() }
+                ?: (idx + 1)
+            val tipo = o["tipo"]?.jsonPrimitive?.contentOrNull ?: fallbackAudio
+            val audio = if (tipo?.contains("dubl", ignoreCase = true) == true) "DUB" else "LEG"
+            val idVal = o["id"]?.jsonPrimitive?.contentOrNull ?: "ep_$num"
+            AnimeEpisode(
+                id = "atvs_ep_$idVal",
+                number = num,
+                title = epText,
+                thumbnailUrl = o["image"]?.jsonPrimitive?.contentOrNull,
+                audioType = audio,
+                videoUrl = videoUrl,
+            )
+        }.sortedBy { it.number }
+    }
+}
+
+object AnimeFireHelper {
+    const val API_BASE = "https://api.animefire.one"
+
+    private fun extractAnimeTitle(titlesObj: JsonObject?): Pair<String?, String?> {
+        if (titlesObj == null) return null to null
+        val br = titlesObj["BR"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val en = titlesObj["EN"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val romaji = titlesObj["romaji"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        return (br ?: en ?: romaji) to (en ?: romaji)
+    }
+
+    fun parseAudioMix(rawAudio: String?): String? {
+        val a = rawAudio?.lowercase().orEmpty()
+        val hasDub = a.contains("dublado")
+        val hasLeg = a.contains("legendado")
+        return when {
+            hasDub && !hasLeg -> "DUB"
+            hasLeg && !hasDub -> "LEG"
+            hasDub && hasLeg -> "DUB/LEG"
+            else -> null
+        }
+    }
+
+    fun parseSearch(rawJson: String): List<AnimeItem> {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+        val arr = root["data"] as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val (title, titleEn) = extractAnimeTitle(o["titles"] as? JsonObject)
+            val cleanTitle = title ?: o["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            AnimeItem(
+                id = "af_$id",
+                source = "animefire",
+                sfhdSeriesId = id,
+                title = cleanTitle,
+                titleEn = titleEn,
+                synopsis = o["synopsis"]?.jsonPrimitive?.contentOrNull,
+                posterUrl = o["poster_src"]?.jsonPrimitive?.contentOrNull,
+                audioMix = parseAudioMix(o["audio"]?.jsonPrimitive?.contentOrNull),
+            )
+        }
+    }
+
+    fun parseDetail(rawJson: String, fallbackItem: AnimeItem): AnimeDetailData {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+        val data = (root?.get("data") as? JsonObject) ?: root
+            ?: return AnimeDetailData(fallbackItem, emptyList(), emptyList())
+        val (title, titleEn) = extractAnimeTitle(data["titles"] as? JsonObject)
+        val epsArr = data["episodes"] as? JsonArray ?: JsonArray(emptyList())
+        val episodes = epsArr.mapIndexedNotNull { idx, el ->
+            val e = el as? JsonObject ?: return@mapIndexedNotNull null
+            val epId = e["id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
+            val num = e["number"]?.jsonPrimitive?.intOrNull ?: (idx + 1)
+            AnimeEpisode(
+                id = "afep_$epId",
+                number = num,
+                title = e["title"]?.jsonPrimitive?.contentOrNull,
+                description = e["synopsis"]?.jsonPrimitive?.contentOrNull,
+                thumbnailUrl = e["still_src"]?.jsonPrimitive?.contentOrNull,
+                audioType = parseAudioMix(e["audio"]?.jsonPrimitive?.contentOrNull),
+            )
+        }.sortedBy { it.number }
+        val updatedAnime = fallbackItem.copy(
+            source = "animefire",
+            title = title ?: fallbackItem.title,
+            titleEn = titleEn ?: fallbackItem.titleEn,
+            synopsis = data["synopsis"]?.jsonPrimitive?.contentOrNull ?: fallbackItem.synopsis,
+            posterUrl = data["poster_src"]?.jsonPrimitive?.contentOrNull ?: fallbackItem.posterUrl,
+            audioMix = parseAudioMix(data["audio"]?.jsonPrimitive?.contentOrNull) ?: fallbackItem.audioMix,
+        )
+        return AnimeDetailData(
+            anime = updatedAnime,
+            seasons = emptyList(),
+            episodes = episodes,
+        )
+    }
+
+    fun parseEpisodeStreams(rawJson: String, preferredAudio: String? = null): List<VideoStreamCandidate> {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+        val data = (root["data"] as? JsonObject) ?: root
+        val streamsArr = data["streams"] as? JsonArray ?: return emptyList()
+        val candidates = streamsArr.mapNotNull { el ->
+            val s = el as? JsonObject ?: return@mapNotNull null
+            val url = s["url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.startsWith("http") }
+                ?: return@mapNotNull null
+            val rawAudio = s["audio"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val isDub = rawAudio.contains("dubl", ignoreCase = true)
+            val audioBadge = if (isDub) "DUB" else "LEG"
+            val qLabel = (s["qualities"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "HLS"
+            val isHls = url.contains(".m3u8", ignoreCase = true) || url.contains("akumast.net", ignoreCase = true)
+            VideoStreamCandidate(
+                label = "AnimeFire · $audioBadge $qLabel",
+                provider = "animefire",
+                url = url,
+                isHls = isHls,
+            )
+        }
+        val wantDub = preferredAudio.equals("DUB", ignoreCase = true)
+        return if (wantDub) {
+            candidates.sortedByDescending { it.label.contains("DUB") }
+        } else {
+            candidates.sortedByDescending { it.label.contains("LEG") }
+        }
+    }
+}
+
 class AnimeProvider(
     private val http: KairoHttpClient,
     val anilist: AniListClient = AniListClient(http),
@@ -151,6 +324,25 @@ class AnimeProvider(
             audioMix
             hasNewEpisode
         """
+
+        /** Restaura `sfhdSeriesId` a partir de `id` e `source` quando salvo sem metadado completo (favoritos/histórico). */
+        fun restoreSeriesId(itemId: String, source: String?, explicitSeriesId: String? = null): String? {
+            if (!explicitSeriesId.isNullOrBlank()) return explicitSeriesId
+            return when {
+                source == "sfhd" || itemId.startsWith("sfhd_") ->
+                    itemId.removePrefix("sfhd_").takeIf { it.isNotBlank() }
+                source == "animefire" || itemId.startsWith("af_") ->
+                    itemId.removePrefix("af_").takeIf { it.isNotBlank() }
+                source == "animestvs" || itemId.startsWith("atvs_") -> {
+                    val rest = itemId.removePrefix("atvs_")
+                    val sep = rest.indexOf('_')
+                    if (sep > 0 && sep + 1 < rest.length) {
+                        "${rest.substring(0, sep)}/${rest.substring(sep + 1)}"
+                    } else null
+                }
+                else -> null
+            }
+        }
     }
 
     /* ==================== Otakulogia (Direct System DNS) ==================== */
@@ -284,13 +476,21 @@ class AnimeProvider(
             if (otk.size >= 4) {
                 return@cached otk
             }
-            val sfhd = sfhdSearch(q).take(8)
-            if (otk.isNotEmpty()) {
-                val seenTitles = otk.map { TitleMatcher.normalize(it.title) }.toSet()
-                otk + sfhd.filterNot { seenTitles.contains(TitleMatcher.normalize(it.title)) }
-            } else {
-                sfhd
+            val (sfhd, fire, atvs) = coroutineScope {
+                val a = async { runCatching { sfhdSearch(q).take(6) }.getOrDefault(emptyList()) }
+                val b = async { runCatching { animeFireSearch(q).take(6) }.getOrDefault(emptyList()) }
+                val c = async { runCatching { animesTvsSearch(q).take(6) }.getOrDefault(emptyList()) }
+                Triple(a.await(), b.await(), c.await())
             }
+            val merged = ArrayList<AnimeItem>(otk.size + sfhd.size + fire.size + atvs.size)
+            val seenTitles = HashSet<String>()
+            for (item in otk + atvs + fire + sfhd) {
+                val norm = TitleMatcher.normalize(item.title)
+                if (norm.isBlank() || seenTitles.add(norm)) {
+                    merged.add(item)
+                }
+            }
+            merged.take(limit)
         } ?: emptyList()
     }
 
@@ -328,10 +528,20 @@ class AnimeProvider(
         item: AnimeItem,
         upstreamTid: Int? = null,
     ): AnimeDetailData = coroutineScope {
-        if (item.source == "sfhd" && !item.sfhdSeriesId.isNullOrBlank()) {
-            return@coroutineScope fetchSfhdDetailFull(item.sfhdSeriesId, item)
+        val seriesId = restoreSeriesId(item.id, item.source, item.sfhdSeriesId)
+        val normalizedItem = if (seriesId != null && item.sfhdSeriesId.isNullOrBlank()) {
+            item.copy(sfhdSeriesId = seriesId)
+        } else {
+            item
         }
-        val cid = item.upstreamCid
+        if (seriesId != null) {
+            when (normalizedItem.source) {
+                "sfhd" -> return@coroutineScope fetchSfhdDetailFull(seriesId, normalizedItem)
+                "animestvs" -> return@coroutineScope fetchAnimesTvsDetail(seriesId, normalizedItem)
+                "animefire" -> return@coroutineScope fetchAnimeFireDetail(seriesId, normalizedItem)
+            }
+        }
+        val cid = normalizedItem.upstreamCid
         if (cid > 0) {
             val detailTask = async { queryOtakuDetail(cid, upstreamTid) }
             val enrichTask = async { anilist.enrichAnime(item.title, item.titleEn) }
@@ -623,12 +833,107 @@ class AnimeProvider(
         return parsed.map { (_, _, cand) -> cand.copy(subtitleVttText = vttText) }
     }
 
+    /* ==================== AnimesTVS (MP4 direto PT-BR) & AnimeFire (HLS PT-BR) ==================== */
+
+    private suspend fun animesTvsCatalog(kind: String): List<AnimeItem> {
+        return http.cached("atvs:cat:$kind", 20 * 60_000L) {
+            runCatching {
+                val raw = http.getTextDirect(
+                    "${AnimesTvsHelper.API_BASE}/animes-$kind",
+                    headers = mapOf("Accept" to "application/json, text/plain, */*"),
+                    timeoutMs = 8_000L,
+                )
+                AnimesTvsHelper.parseCatalog(raw, kind)
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
+    }
+
+    suspend fun animesTvsSearch(query: String): List<AnimeItem> = coroutineScope {
+        val q = query.trim()
+        if (q.isEmpty()) return@coroutineScope emptyList()
+        val legJob = async { animesTvsCatalog("legendados") }
+        val dubJob = async { animesTvsCatalog("dublados") }
+        val all = legJob.await() + dubJob.await()
+        all.mapNotNull { item ->
+            val sim = maxOf(
+                TitleMatcher.similarity(q, item.title),
+                if (item.title.contains(q, ignoreCase = true)) 0.85 else 0.0,
+            )
+            if (sim >= 0.60) item to sim else null
+        }.sortedByDescending { it.second }.map { it.first }
+    }
+
+    private suspend fun fetchAnimesTvsDetail(seriesPath: String, fallbackItem: AnimeItem): AnimeDetailData {
+        val parts = seriesPath.split('/', limit = 2)
+        val kind = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "legendados"
+        val slug = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: AnimesTvsHelper.slugify(fallbackItem.title)
+        val encSlug = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
+        val raw = runCatching {
+            http.getTextDirect(
+                "${AnimesTvsHelper.API_BASE}/animes-$kind/$encSlug/episodios",
+                headers = mapOf("Accept" to "application/json, text/plain, */*"),
+                timeoutMs = 7_500L,
+            )
+        }.getOrNull() ?: return AnimeDetailData(fallbackItem, emptyList(), emptyList())
+        val episodes = AnimesTvsHelper.parseEpisodes(raw, fallbackItem.audioMix)
+        return AnimeDetailData(fallbackItem, emptyList(), episodes)
+    }
+
+    suspend fun animeFireSearch(query: String): List<AnimeItem> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return http.cached("af:search:${q.lowercase()}", 20 * 60_000L) {
+            runCatching {
+                val enc = URLEncoder.encode(q, "UTF-8")
+                val raw = http.getTextDirect(
+                    "${AnimeFireHelper.API_BASE}/animes/pesquisar?q=$enc&page=1",
+                    headers = mapOf("Accept" to "application/json, text/plain, */*"),
+                    timeoutMs = 7_500L,
+                )
+                AnimeFireHelper.parseSearch(raw)
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
+    }
+
+    private suspend fun fetchAnimeFireDetail(animeId: String, fallbackItem: AnimeItem): AnimeDetailData {
+        val encId = URLEncoder.encode(animeId, "UTF-8")
+        val raw = runCatching {
+            http.getTextDirect(
+                "${AnimeFireHelper.API_BASE}/anime/$encId",
+                headers = mapOf("Accept" to "application/json, text/plain, */*"),
+                timeoutMs = 7_500L,
+            )
+        }.getOrNull() ?: return AnimeDetailData(fallbackItem, emptyList(), emptyList())
+        return AnimeFireHelper.parseDetail(raw, fallbackItem)
+    }
+
+    private suspend fun animeFireEpisodeStreams(rawEpId: String, preferredAudio: String?): List<VideoStreamCandidate> {
+        val epId = rawEpId.removePrefix("afep_")
+        if (epId.isBlank()) return emptyList()
+        val encId = URLEncoder.encode(epId, "UTF-8")
+        val raw = runCatching {
+            http.getTextDirect(
+                "${AnimeFireHelper.API_BASE}/episode/$encId",
+                headers = mapOf("Accept" to "application/json, text/plain, */*"),
+                timeoutMs = 7_500L,
+            )
+        }.getOrNull() ?: return emptyList()
+        return AnimeFireHelper.parseEpisodeStreams(raw, preferredAudio)
+    }
+
+    private fun headersForAnimeUrl(url: String): Map<String, String> {
+        return if (url.contains("animestvs.org", ignoreCase = true)) {
+            mapOf("Referer" to "${AnimesTvsHelper.SITE_ORIGIN}/", "Origin" to AnimesTvsHelper.SITE_ORIGIN)
+        } else {
+            emptyMap()
+        }
+    }
+
     /* ==================== Fast Primary + Lazy Failover Stream Resolver ==================== */
 
     /**
-     * Resolve imediatamente os streams diretos (Otakulogia MP4/HLS) sem bloquear 4-10s
-     * em buscas secundárias. Recorre ao animesfhd.net apenas se não houver stream direto.
-     * (Nota: Tomato API foi aposentado do caminho crítico após retornar "Banned user" / status_code 12).
+     * Resolve imediatamente os streams diretos (Otakulogia / AnimesTVS MP4) sem bloquear
+     * em buscas secundárias. Recorre a AnimesTVS / AnimeFire / animesfhd apenas como failover.
      */
     suspend fun resolveEpisodeStreams(
         anime: AnimeItem,
@@ -636,51 +941,117 @@ class AnimeProvider(
     ): List<VideoStreamCandidate> {
         val out = ArrayList<VideoStreamCandidate>()
 
-        // 1. Direct Otakulogia streams (0ms latency!)
+        // 1. Direct Otakulogia / AnimesTVS MP4/HLS streams (0ms latency)
+        val srcLabel = if (anime.source == "animestvs") "AnimesTVS" else "Otakulogia"
         episode.videoUrlFhd?.takeIf { it.isNotBlank() }?.let {
-            out.add(VideoStreamCandidate("Otakulogia FHD", "Otakulogia", it, isHls = it.contains(".m3u8", true)))
+            out.add(VideoStreamCandidate("$srcLabel FHD", srcLabel.lowercase(), it, headers = headersForAnimeUrl(it), isHls = it.contains(".m3u8", true)))
         }
         episode.videoUrl?.takeIf { it.isNotBlank() && it != episode.videoUrlFhd }?.let {
-            out.add(VideoStreamCandidate("Otakulogia HD", "Otakulogia", it, isHls = it.contains(".m3u8", true)))
+            out.add(VideoStreamCandidate("$srcLabel HD", srcLabel.lowercase(), it, headers = headersForAnimeUrl(it), isHls = it.contains(".m3u8", true)))
         }
         episode.videoUrlSd?.takeIf { it.isNotBlank() }?.let {
-            out.add(VideoStreamCandidate("Otakulogia SD", "Otakulogia", it, isHls = it.contains(".m3u8", true)))
+            out.add(VideoStreamCandidate("$srcLabel SD", srcLabel.lowercase(), it, headers = headersForAnimeUrl(it), isHls = it.contains(".m3u8", true)))
         }
 
         if (out.isNotEmpty()) {
             return out.distinctBy { it.url }
         }
 
-        // 2. Direct SFHD episode
+        // 2. Direct SFHD or AnimeFire episode
         if (!episode.sfhdEpisodeId.isNullOrBlank()) {
             out.addAll(sfhdEpisodeStreams(episode.sfhdEpisodeId))
             if (out.isNotEmpty()) return out.distinctBy { it.url }
         }
+        if (episode.id.startsWith("afep_")) {
+            out.addAll(animeFireEpisodeStreams(episode.id, episode.audioType ?: anime.audioMix))
+            if (out.isNotEmpty()) return out.distinctBy { it.url }
+        }
 
-        // 3. Failover via animesfhd.net match by title / MAL ID
+        // 3. Multi-provider PT-BR failover: AnimesTVS MP4 -> AnimeFire HLS -> animesfhd.net
         return resolveFailoverStreams(anime, episode)
     }
 
     suspend fun resolveFailoverStreams(
         anime: AnimeItem,
         episode: AnimeEpisode,
-    ): List<VideoStreamCandidate> {
-        if (!episode.sfhdEpisodeId.isNullOrBlank()) {
-            return sfhdEpisodeStreams(episode.sfhdEpisodeId)
-        }
-        val cands = sfhdSearch(anime.titleEn ?: anime.title).take(3)
-        for (cand in cands) {
-            val sid = cand.sfhdSeriesId ?: continue
-            val detail = fetchSfhdDetailFull(sid, cand)
-            val malMatches = anime.malId != null && detail.anime.malId == anime.malId
-            val titleClose = TitleMatcher.similarity(anime.title, detail.anime.title) >= 0.72
-            if (malMatches || titleClose) {
-                val matchedEp = detail.episodes.firstOrNull { it.number == episode.number }
-                if (matchedEp?.sfhdEpisodeId != null) {
-                    return sfhdEpisodeStreams(matchedEp.sfhdEpisodeId)
+    ): List<VideoStreamCandidate> = coroutineScope {
+        val prefAudio = episode.audioType ?: anime.audioMix
+        val searchTitle = anime.titleEn?.takeIf { it.isNotBlank() } ?: anime.title
+
+        val atvsJob = async {
+            if (anime.source == "animestvs") return@async emptyList()
+            val primaryCands = runCatching { animesTvsSearch(anime.title).take(4) }.getOrDefault(emptyList())
+            val cands = if (primaryCands.isNotEmpty() || searchTitle.equals(anime.title, ignoreCase = true)) {
+                primaryCands
+            } else {
+                runCatching { animesTvsSearch(searchTitle).take(4) }.getOrDefault(emptyList())
+            }
+            val wantDub = prefAudio.equals("DUB", ignoreCase = true)
+            val ordered = cands.sortedByDescending { it.audioMix.equals(if (wantDub) "DUB" else "LEG", ignoreCase = true) }
+            for (cand in ordered) {
+                val sid = cand.sfhdSeriesId ?: continue
+                val sim = maxOf(
+                    TitleMatcher.similarity(anime.title, cand.title),
+                    anime.titleEn?.let { TitleMatcher.similarity(it, cand.title) } ?: 0.0,
+                )
+                if (sim < 0.70) continue
+                val detail = fetchAnimesTvsDetail(sid, cand)
+                val matched = detail.episodes.firstOrNull { it.number == episode.number }
+                val u = matched?.videoUrl
+                if (!u.isNullOrBlank()) {
+                    val audioBadge = matched.audioType ?: cand.audioMix ?: "LEG"
+                    return@async listOf(
+                        VideoStreamCandidate(
+                            label = "AnimesTVS · $audioBadge MP4",
+                            provider = "animestvs",
+                            url = u,
+                            headers = headersForAnimeUrl(u),
+                            isHls = u.contains(".m3u8", true),
+                        ),
+                    )
                 }
             }
+            emptyList()
         }
-        return emptyList()
+
+        val afJob = async {
+            if (anime.source == "animefire") return@async emptyList()
+            val cands = runCatching { animeFireSearch(searchTitle).take(3) }.getOrDefault(emptyList())
+            for (cand in cands) {
+                val aid = cand.sfhdSeriesId ?: continue
+                val sim = maxOf(
+                    TitleMatcher.similarity(anime.title, cand.title),
+                    cand.titleEn?.let { TitleMatcher.similarity(searchTitle, it) } ?: 0.0,
+                )
+                if (sim < 0.70) continue
+                val detail = fetchAnimeFireDetail(aid, cand)
+                val matched = detail.episodes.firstOrNull { it.number == episode.number } ?: continue
+                val streams = animeFireEpisodeStreams(matched.id, prefAudio)
+                if (streams.isNotEmpty()) return@async streams
+            }
+            emptyList()
+        }
+
+        val sfhdJob = async {
+            if (!episode.sfhdEpisodeId.isNullOrBlank()) {
+                return@async sfhdEpisodeStreams(episode.sfhdEpisodeId)
+            }
+            val cands = runCatching { sfhdSearch(searchTitle).take(3) }.getOrDefault(emptyList())
+            for (cand in cands) {
+                val sid = cand.sfhdSeriesId ?: continue
+                val detail = fetchSfhdDetailFull(sid, cand)
+                val malMatches = anime.malId != null && detail.anime.malId == anime.malId
+                val titleClose = TitleMatcher.similarity(anime.title, detail.anime.title) >= 0.72
+                if (malMatches || titleClose) {
+                    val matchedEp = detail.episodes.firstOrNull { it.number == episode.number }
+                    if (matchedEp?.sfhdEpisodeId != null) {
+                        return@async sfhdEpisodeStreams(matchedEp.sfhdEpisodeId)
+                    }
+                }
+            }
+            emptyList()
+        }
+
+        (atvsJob.await() + afJob.await() + sfhdJob.await()).distinctBy { it.url }
     }
 }

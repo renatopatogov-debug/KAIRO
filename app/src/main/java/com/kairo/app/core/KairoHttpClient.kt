@@ -151,6 +151,12 @@ class KairoHttpClient(context: Context) {
                     builder.header("Referer", "https://animesfhd.net/")
                 host.endsWith("myembed.biz") ->
                     builder.header("Referer", "https://assistiranimesonline.net/")
+                host.endsWith("animestvs.org") ->
+                    builder.header("Referer", "https://animestvs.org/")
+                host.endsWith("mangalivre.blog") || host.endsWith("xn--c5wx58dnej.online") ->
+                    builder.header("Referer", "https://mangalivre.blog/")
+                host.endsWith("mangaler.site") ->
+                    builder.header("Referer", "https://mangaler.site/")
             }
         }
 

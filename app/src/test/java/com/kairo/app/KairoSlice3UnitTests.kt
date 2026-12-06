@@ -18,9 +18,13 @@ import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.providers.AnimeEpisodeNumbering
+import com.kairo.app.providers.AnimeFireHelper
+import com.kairo.app.providers.AnimeProvider
+import com.kairo.app.providers.AnimesTvsHelper
 import com.kairo.app.providers.HifiMusicHelper
 import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.SfhdParser
+import com.kairo.app.providers.WpMangaHelper
 import com.kairo.app.providers.SpotifyPlaylistParser
 import com.kairo.app.providers.TidalDecodedManifest
 import com.kairo.app.providers.TitleMatcher
@@ -628,5 +632,113 @@ class KairoSlice3UnitTests {
         assertEquals(fhdMp4, AnimeOfflinePolicy.selectDownloadCandidate(listOf(hls, fhdMp4, sdMp4), preferDataSaver = false))
         assertEquals(sdMp4, AnimeOfflinePolicy.selectDownloadCandidate(listOf(fhdMp4, hls, sdMp4), preferDataSaver = true))
         assertNull(AnimeOfflinePolicy.selectDownloadCandidate(emptyList(), preferDataSaver = false))
+    }
+
+    @Test
+    fun animesTvsAndAnimeFireHelpers_parseCatalogDetailAndStreams() {
+        assertEquals("kimetsu-no-yaiba-yuukaku-hen", AnimesTvsHelper.slugify("Kimetsu no Yaiba: Yuukaku-hen!"))
+
+        val atvsCatJson = """
+            [{"id":3,"titulo":"Naruto","imagem":"https://cdn.animestvs.org/capas/3.jpg","sinopse":"Ninja","generos":"Ação, Aventura","ano":2002}]
+        """.trimIndent()
+        val atvsItems = AnimesTvsHelper.parseCatalog(atvsCatJson, "legendados")
+        assertEquals(1, atvsItems.size)
+        assertEquals("animestvs", atvsItems[0].source)
+        assertEquals("legendados/naruto", atvsItems[0].sfhdSeriesId)
+        assertEquals("LEG", atvsItems[0].audioMix)
+
+        val atvsEpsJson = """
+            [{"id":714530,"episodio":"Episódio 001","link_video":"https://cdn.animestvs.org/legendados/hd2/41128.mp4","tipo":"Legendado"}]
+        """.trimIndent()
+        val atvsEps = AnimesTvsHelper.parseEpisodes(atvsEpsJson, "LEG")
+        assertEquals(1, atvsEps.size)
+        assertEquals(1, atvsEps[0].number)
+        assertEquals("https://cdn.animestvs.org/legendados/hd2/41128.mp4", atvsEps[0].videoUrl)
+
+        val afSearchJson = """
+            {"data":[{"id":"eU7t5IvcNKU","titles":{"BR":"Naruto"},"audio":"Dublado & Legendado","poster_src":"https://img/naruto.jpg"}]}
+        """.trimIndent()
+        val afItems = AnimeFireHelper.parseSearch(afSearchJson)
+        assertEquals(1, afItems.size)
+        assertEquals("animefire", afItems[0].source)
+        assertEquals("DUB/LEG", afItems[0].audioMix)
+
+        val afEpJson = """
+            {"data":{"streams":[
+              {"audio":"dublado","url":"https://akumast.net/i/abc/h.jpg","qualities":["480p"]},
+              {"audio":"legendado","url":"https://akumast.net/i/def/h.jpg","qualities":["720p"]}
+            ]}}
+        """.trimIndent()
+        val afStreams = AnimeFireHelper.parseEpisodeStreams(afEpJson, preferredAudio = "LEG")
+        assertEquals(2, afStreams.size)
+        assertTrue(afStreams[0].label.contains("LEG"))
+        assertTrue(afStreams[0].isHls)
+
+        assertEquals("legendados/naruto", AnimeProvider.restoreSeriesId("atvs_legendados_naruto", "animestvs"))
+        assertEquals("eU7t5IvcNKU", AnimeProvider.restoreSeriesId("af_eU7t5IvcNKU", "animefire"))
+        assertEquals("12345", AnimeProvider.restoreSeriesId("sfhd_12345", "sfhd"))
+        assertEquals("explicit", AnimeProvider.restoreSeriesId("atvs_legendados_naruto", "animestvs", "explicit"))
+    }
+
+    @Test
+    fun wpMangaHelper_parsesSearchChaptersAndReaderPages() {
+        val mlSite = WpMangaHelper.siteBySource("mangalivre")!!
+        val mlsSite = WpMangaHelper.siteBySource("mangaler")!!
+
+        val searchJson = """
+            [{
+              "id": 147852,
+              "slug": "juujika-no-rokunin",
+              "link": "https://mangaler.site/manga/juujika-no-rokunin/",
+              "title": {"rendered": "Juujika &#8211; no Rokunin"},
+              "content": {"rendered": "<p>&#8220;Suspense&#8221; de vingan\u00e7a.</p>"},
+              "_embedded": {"wp:featuredmedia": [{"source_url": "https://mangaler.site/wp-content/uploads/cover.jpg"}]}
+            }]
+        """.trimIndent()
+        val parsedItems = WpMangaHelper.parseSearchJson(searchJson, mlsSite)
+        assertEquals(1, parsedItems.size)
+        assertEquals("wpmg_item__mlsite__juujika-no-rokunin", parsedItems[0].id)
+        assertEquals("Juujika - no Rokunin", parsedItems[0].title)
+        assertEquals("https://mangaler.site/wp-content/uploads/cover.jpg", parsedItems[0].coverUrl)
+        assertEquals("\"Suspense\" de vingança.", parsedItems[0].description)
+
+        val detailHtml = """
+            <a href="https://mangalivre.blog/capitulo/solo-leveling-2-capitulo-1/">Iniciar Leitura</a>
+            <a href="https://mangalivre.blog/capitulo/solo-leveling-2-capitulo-200/">Capítulo 200: Capítulo 200</a>
+            <a href="https://mangalivre.blog/capitulo/solo-leveling-2-capitulo-200/">Ler</a>
+            <a href="https://mangalivre.blog/capitulo/solo-leveling-2-capitulo-232-5-extra/">Capítulo 232.5: O Sexto</a>
+        """.trimIndent()
+        val chapters = WpMangaHelper.parseChaptersFromHtml(detailHtml, mlSite)
+        assertEquals(3, chapters.size)
+        assertEquals("232.5", chapters[0].number)
+        assertEquals("O Sexto", chapters[0].title)
+        assertEquals("mangalivre", chapters[0].source)
+        assertEquals("pt-br", chapters[0].lang)
+        assertEquals("200", chapters[1].number)
+        assertNull(chapters[1].title)
+        assertEquals("1", chapters[2].number)
+
+        val parsedChap = WpMangaHelper.parseChapterId(chapters[0].id)
+        assertEquals(mlSite, parsedChap?.first)
+        assertEquals("capitulo/solo-leveling-2-capitulo-232-5-extra", parsedChap?.second)
+
+        val readerHtml = """
+            <header><img src="/wp-content/uploads/logo.png"></header>
+            <div class="chapter-content">
+              <img src="https://livre.xn--c5wx58dnej.online/mui/slimeread/577308/page-001.webp" />
+              <img data-src="//cdn.mangalivre.blog/pages/page-002.jpg" />
+              <img src="/uploads/page-003.png" />
+            </div>
+            <footer class="footer"><img src="https://mangalivre.blog/footer-banner.jpg" /></footer>
+        """.trimIndent()
+        val pages = WpMangaHelper.extractPagesFromHtml(readerHtml, mlSite.baseUrl)
+        assertEquals(
+            listOf(
+                "https://livre.xn--c5wx58dnej.online/mui/slimeread/577308/page-001.webp",
+                "https://cdn.mangalivre.blog/pages/page-002.jpg",
+                "https://mangalivre.blog/uploads/page-003.png",
+            ),
+            pages,
+        )
     }
 }

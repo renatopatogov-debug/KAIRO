@@ -1324,7 +1324,7 @@ fun AnimeDetailOverlay(
 }
 
 /* ============================================================================
-   MANGA DETAIL OVERLAY (Idiomas + KakaManga Fallback + Baixar Offline)
+   MANGA DETAIL OVERLAY (Idiomas + Fontes PT-BR/Fallback + Baixar Offline)
    ============================================================================ */
 
 @Composable
@@ -1336,7 +1336,7 @@ fun MangaDetailOverlay(
     downloadProgress: Map<String, ChapterDownloadProgress>,
     onToggleFavorite: () -> Unit,
     onSwitchLang: (String) -> Unit,
-    onSwitchKakaFallback: () -> Unit,
+    onSwitchSource: (String) -> Unit,
     onOpenChapter: (MangaChapter, List<MangaChapter>) -> Unit,
     onDownloadChapter: (MangaChapter) -> Unit,
     onDownloadNext5: (List<MangaChapter>) -> Unit,
@@ -1478,12 +1478,18 @@ fun MangaDetailOverlay(
                             onClick = { onSwitchLang(lang) },
                         )
                     }
-                    val kakaLabel = "KakaManga" + (detail.kakaAvailableCount?.let { " ($it)" } ?: " (2ª Fonte)")
-                    KairoFilterChip(
-                        label = kakaLabel,
-                        selected = detail.source == "kakamanga",
-                        onClick = onSwitchKakaFallback,
-                    )
+                    val kakaLabel = "KakaManga" + (detail.kakaAvailableCount?.let { " ($it)" } ?: " (Alt)")
+                    listOf(
+                        "mangalivre" to "MangaLivre",
+                        "mangaler" to "MangaLer",
+                        "kakamanga" to kakaLabel,
+                    ).forEach { (srcId, srcLabel) ->
+                        KairoFilterChip(
+                            label = srcLabel,
+                            selected = detail.source == srcId,
+                            onClick = { onSwitchSource(srcId) },
+                        )
+                    }
                 }
             }
 
@@ -1543,7 +1549,7 @@ fun MangaDetailOverlay(
             if (isLoading && detail.chapters.isEmpty()) {
                 item { LoadingRow("Carregando capítulos...") }
             } else if (visibleChapters.isEmpty()) {
-                item { EmptyBox("Nenhum capítulo encontrado neste filtro/idioma. Experimente trocar para EN ou KakaManga.") }
+                item { EmptyBox("Nenhum capítulo encontrado neste filtro/idioma. Experimente trocar o idioma ou testar MangaLivre, MangaLer ou KakaManga.") }
             } else {
                 items(visibleChapters, key = { it.id }, contentType = { "manga_chapter_row" }) { ch ->
                     val isOff = downloadedChapterIds.contains(ch.id)

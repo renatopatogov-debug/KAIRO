@@ -37,9 +37,11 @@ import com.kairo.app.model.YouTubeChannelDetail
 import com.kairo.app.model.YouTubeVideo
 import com.kairo.app.providers.AnimeCategory
 import com.kairo.app.providers.AnimeDetailData
+import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaFilter
+import com.kairo.app.providers.WpMangaHelper
 import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeQualityPolicy
 import com.kairo.app.ui.views.MusicCollectionCard
@@ -69,6 +71,7 @@ data class VideoPlayerSession(
     val animeEpisodesList: List<AnimeEpisode> = emptyList(),
     val ytVideo: YouTubeVideo? = null,
     val isLoading: Boolean = false,
+    val failoverAttempted: Boolean = false,
     val error: String? = null,
 )
 
@@ -818,18 +821,36 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _videoSession.value ?: return
         val anime = cur.anime ?: return
         val ep = cur.animeEpisode ?: return
-        if (cur.streams.any { it.provider == "animesfhd" }) return
+        if (cur.failoverAttempted) return
+        if (offlineManager.offlineMode.value) {
+            _videoSession.value = cur.copy(
+                failoverAttempted = true,
+                isLoading = false,
+                error = "Modo offline ativo: falha ao reproduzir o episódio salvo.",
+            )
+            return
+        }
+        _videoSession.value = cur.copy(failoverAttempted = true, isLoading = true, error = null)
         viewModelScope.launch {
             val extra = runCatching { app.animeProvider.resolveFailoverStreams(anime, ep) }.getOrDefault(emptyList())
             val latest = _videoSession.value ?: return@launch
-            if (extra.isNotEmpty() && latest.animeEpisode?.id == ep.id) {
-                val combined = (latest.streams + extra).distinctBy { it.url }
+            if (latest.animeEpisode?.id != ep.id) return@launch
+            val fresh = extra.filterNot { e -> latest.streams.any { it.url == e.url } }
+            if (fresh.isNotEmpty()) {
+                val combined = latest.streams + fresh
                 val firstNewIdx = latest.streams.size.coerceAtMost(combined.lastIndex)
                 _videoSession.value = latest.copy(
                     streams = combined,
                     selectedStreamIdx = firstNewIdx,
+                    failoverAttempted = true,
                     error = null,
                     isLoading = false,
+                )
+            } else {
+                _videoSession.value = latest.copy(
+                    failoverAttempted = true,
+                    isLoading = false,
+                    error = "Nenhuma fonte alternativa disponível para este episódio.",
                 )
             }
         }
@@ -970,9 +991,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         openMangaDetail(cur.manga, lang = lang, forceSource = null)
     }
 
-    fun switchMangaKakaFallback() {
+    fun switchMangaSource(source: String) {
         val cur = _selectedManga.value ?: return
-        openMangaDetail(cur.manga, lang = "en", forceSource = "kakamanga")
+        val lang = if (source == "kakamanga") "en" else "pt-br"
+        openMangaDetail(cur.manga, lang = lang, forceSource = source)
     }
 
     fun closeMangaDetail() {
@@ -1330,6 +1352,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     id = fav.id,
                     source = fav.source ?: "otakulogia",
                     upstreamCid = fav.numericCid ?: 0,
+                    sfhdSeriesId = AnimeProvider.restoreSeriesId(fav.id, fav.source),
                     title = fav.title,
                     posterUrl = fav.coverUrl,
                 ),
@@ -1380,11 +1403,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     openOfflineAnimeEpisode(offlineEp, initialPositionMs = item.videoPositionMs)
                     return
                 }
+                val rawAnimeId = item.id.removePrefix("anime_")
                 val anime = AnimeItem(
-                    id = item.id.removePrefix("anime_"),
+                    id = rawAnimeId,
                     source = item.animeSource ?: "otakulogia",
                     upstreamCid = item.animeCid ?: 0,
-                    sfhdSeriesId = item.animeSfhdSeriesId,
+                    sfhdSeriesId = AnimeProvider.restoreSeriesId(rawAnimeId, item.animeSource, item.animeSfhdSeriesId),
                     title = item.title,
                     posterUrl = item.coverUrl,
                     audioMix = item.animeAudioPref,
@@ -1510,6 +1534,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                             id = fav.id,
                             source = fav.source ?: "otakulogia",
                             upstreamCid = fav.numericCid ?: 0,
+                            sfhdSeriesId = AnimeProvider.restoreSeriesId(fav.id, fav.source),
                             title = fav.title,
                             posterUrl = fav.coverUrl,
                         )
@@ -1595,7 +1620,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 title = manga.title,
                 subtitle = manga.status ?: "Mangá",
                 coverUrl = manga.coverUrl,
-                source = "mangadex",
+                source = _selectedManga.value?.takeIf { it.manga.id == manga.id }?.source
+                    ?: WpMangaHelper.parseItemId(manga.id)?.first?.sourceId
+                    ?: "mangadex",
             ),
         )
     }
