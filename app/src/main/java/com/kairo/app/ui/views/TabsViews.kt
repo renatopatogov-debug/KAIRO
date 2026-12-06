@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +71,7 @@ import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
+import com.kairo.app.model.DownloadedAnimeEpisode
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
@@ -104,6 +106,9 @@ fun HomeTabView(
     audioState: AudioSessionState,
     onResumeContinue: (ContinueItem) -> Unit,
     onOpenOfflineManga: (DownloadedMangaChapter) -> Unit,
+    onOpenOfflineAnime: (DownloadedAnimeEpisode) -> Unit = {},
+    onDeleteOfflineChapter: (String) -> Unit = {},
+    onDeleteOfflineAnime: (String) -> Unit = {},
     onPlayTrack: (List<MusicTrack>, Int) -> Unit,
     onOpenFavorite: (FavoriteItem) -> Unit,
     bottomPaddingDp: Int,
@@ -257,7 +262,77 @@ fun HomeTabView(
                                     color = KairoColors.Muted,
                                 )
                             }
-                            KairoBadge("LER", saved = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KairoBadge("LER", saved = true)
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover capítulo offline",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable { onDeleteOfflineChapter(ch.chapterId) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (offlineMode && library.downloadedAnimes.isNotEmpty()) {
+            item {
+                KairoSectionHeader(
+                    title = "Animes em Cache Offline",
+                    meta = "${library.downloadedAnimes.size} episódios",
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    library.downloadedAnimes.forEach { ep ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(KairoColors.Surface)
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                                .clickable { onOpenOfflineAnime(ep) }
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ep.animeTitle,
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = KairoColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${ep.label} · ${formatBytes(ep.sizeBytes)}",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.sp,
+                                    color = KairoColors.Muted,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KairoBadge("ASSISTIR", saved = true)
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover episódio offline",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable { onDeleteOfflineAnime(ep.episodeId) },
+                                )
+                            }
                         }
                     }
                 }
@@ -966,11 +1041,23 @@ fun OtakuHubTabView(
     onSearchMangas: (String) -> Unit,
     onOpenManga: (MangaItem) -> Unit,
     onOpenDownloadedChapter: (DownloadedMangaChapter) -> Unit,
+    onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
+    onDeleteDownloadedChapter: (String) -> Unit = {},
+    onDeleteDownloadedAnime: (String) -> Unit = {},
     bottomPaddingDp: Int,
 ) {
-    // 0: Animes, 1: Mangás (default to Mangás automatically when offline if chapters are downloaded)
+    // 0: Animes, 1: Mangás
     var section by rememberSaveable { mutableIntStateOf(0) }
-    val effectiveSection = if (offlineMode) 1 else section
+    val effectiveSection = if (offlineMode) {
+        when {
+            section == 0 && library.downloadedAnimes.isNotEmpty() -> 0
+            section == 1 && library.downloadedChapters.isNotEmpty() -> 1
+            library.downloadedAnimes.isNotEmpty() && library.downloadedChapters.isEmpty() -> 0
+            else -> 1
+        }
+    } else {
+        section
+    }
     val accent = LocalKairoAccent.current
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -987,6 +1074,9 @@ fun OtakuHubTabView(
         ) {
             listOf("ANIMES", "MANGÁS").forEachIndexed { idx, label ->
                 val active = effectiveSection == idx
+                val tabEnabled = !offlineMode ||
+                    (idx == 0 && library.downloadedAnimes.isNotEmpty()) ||
+                    (idx == 1 && library.downloadedChapters.isNotEmpty())
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -998,7 +1088,7 @@ fun OtakuHubTabView(
                             if (active) accent else Color.Transparent,
                             RoundedCornerShape(7.dp),
                         )
-                        .clickable(enabled = !offlineMode || idx == 1) { section = idx },
+                        .clickable(enabled = tabEnabled) { section = idx },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1019,6 +1109,7 @@ fun OtakuHubTabView(
                 offlineMode = offlineMode,
                 settings = settings,
                 animes = animes,
+                downloadedAnimes = library.downloadedAnimes,
                 categories = animeCategories,
                 selectedCategoryId = selectedAnimeCategoryId,
                 isLoading = animeLoading,
@@ -1026,6 +1117,8 @@ fun OtakuHubTabView(
                 onSelectCategory = onSelectAnimeCategory,
                 onSearch = onSearchAnimes,
                 onOpenAnime = onOpenAnime,
+                onOpenDownloadedAnime = onOpenDownloadedAnime,
+                onDeleteDownloadedAnime = onDeleteDownloadedAnime,
                 bottomPaddingDp = bottomPaddingDp,
             )
         } else {
@@ -1040,6 +1133,7 @@ fun OtakuHubTabView(
                 onSearch = onSearchMangas,
                 onOpenManga = onOpenManga,
                 onOpenDownloadedChapter = onOpenDownloadedChapter,
+                onDeleteDownloadedChapter = onDeleteDownloadedChapter,
                 bottomPaddingDp = bottomPaddingDp,
             )
         }
@@ -1052,6 +1146,7 @@ fun AnimesTabView(
     offlineMode: Boolean,
     settings: KairoSettings,
     animes: List<AnimeItem>,
+    downloadedAnimes: List<DownloadedAnimeEpisode> = emptyList(),
     categories: List<AnimeCategory>,
     selectedCategoryId: String?,
     isLoading: Boolean,
@@ -1059,6 +1154,8 @@ fun AnimesTabView(
     onSelectCategory: (String?) -> Unit,
     onSearch: (String) -> Unit,
     onOpenAnime: (AnimeItem) -> Unit,
+    onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
+    onDeleteDownloadedAnime: (String) -> Unit = {},
     bottomPaddingDp: Int,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -1123,8 +1220,41 @@ fun AnimesTabView(
         }
 
         if (offlineMode) {
-            item(span = { GridItemSpan(2) }) {
-                EmptyBox("Nenhum episódio de anime salvo offline. Desative o Modo Offline no topo para navegar no catálogo.")
+            if (downloadedAnimes.isEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    EmptyBox("Nenhum episódio de anime salvo em cache offline. Desative o Modo Offline no topo para baixar episódios.")
+                }
+            } else {
+                items(downloadedAnimes, key = { it.episodeId }, contentType = { "poster_card" }) { ep ->
+                    Box {
+                        PosterArtCard(
+                            title = ep.animeTitle,
+                            subtitle = "${ep.label} · ${formatBytes(ep.sizeBytes)}",
+                            imageUrl = ep.coverUrl,
+                            topLeftBadge = "OFFLINE",
+                            topLeftSaved = true,
+                            bottomLeftBadge = ep.audioType ?: "CACHE",
+                            onClick = { onOpenDownloadedAnime(ep) },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .clickable { onDeleteDownloadedAnime(ep.episodeId) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Remover episódio offline",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
             }
             return@LazyVerticalGrid
         }
@@ -1171,6 +1301,7 @@ fun MangasTabView(
     onSearch: (String) -> Unit,
     onOpenManga: (MangaItem) -> Unit,
     onOpenDownloadedChapter: (DownloadedMangaChapter) -> Unit,
+    onDeleteDownloadedChapter: (String) -> Unit = {},
     bottomPaddingDp: Int,
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Catálogo, 1: Lendo / Offline
@@ -1274,15 +1405,34 @@ fun MangasTabView(
                 }
             } else {
                 items(library.downloadedChapters, key = { it.chapterId }, contentType = { "poster_card" }) { dl ->
-                    PosterArtCard(
-                        title = dl.mangaTitle,
-                        subtitle = "${dl.label} · ${formatBytes(dl.sizeBytes)}",
-                        imageUrl = dl.mangaCoverUrl,
-                        topLeftBadge = "OFFLINE",
-                        topLeftSaved = true,
-                        bottomLeftBadge = "${dl.pageCount} PÁGS",
-                        onClick = { onOpenDownloadedChapter(dl) },
-                    )
+                    Box {
+                        PosterArtCard(
+                            title = dl.mangaTitle,
+                            subtitle = "${dl.label} · ${formatBytes(dl.sizeBytes)}",
+                            imageUrl = dl.mangaCoverUrl,
+                            topLeftBadge = "OFFLINE",
+                            topLeftSaved = true,
+                            bottomLeftBadge = "${dl.pageCount} PÁGS",
+                            onClick = { onOpenDownloadedChapter(dl) },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .clickable { onDeleteDownloadedChapter(dl.chapterId) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Remover capítulo offline",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
                 }
             }
             return@LazyVerticalGrid

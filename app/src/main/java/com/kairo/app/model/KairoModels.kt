@@ -40,7 +40,7 @@ enum class YouTubeProviderMode(val label: String) {
 @Serializable
 enum class AudioQuality(val label: String, val maxBitrateBps: Long?) {
     HIFI("HiFi (FLAC · Servidor)", null),
-    HIGH("Máxima (OPUS/AAC)", null),
+    HIGH("Auto · Padrão (OPUS/AAC)", null),
     BALANCED("Equilibrada (~128 kbps)", 135_000L),
     DATA_SAVER("Economia (<=64 kbps)", 72_000L),
 }
@@ -182,6 +182,7 @@ data class VideoStreamCandidate(
     val headers: Map<String, String> = emptyMap(),
     val isHls: Boolean = false,
     val subtitleVttText: String? = null,
+    val cacheKey: String? = null,
 )
 
 @Serializable
@@ -350,6 +351,24 @@ data class DownloadedMangaChapter(
 )
 
 @Serializable
+data class DownloadedAnimeEpisode(
+    val episodeId: String,
+    val animeId: String,
+    val animeTitle: String,
+    val coverUrl: String? = null,
+    val episodeNumber: Int = 1,
+    val label: String,
+    val audioType: String? = null,
+    val streamUrl: String,
+    val isHls: Boolean = false,
+    val referer: String? = null,
+    val subtitlePath: String? = null,
+    val cacheKey: String,
+    val sizeBytes: Long = 0L,
+    val downloadedAtMs: Long = 0L,
+)
+
+@Serializable
 data class DownloadedAudioTrack(
     val trackId: String,
     val title: String,
@@ -380,7 +399,7 @@ data class KairoSettings(
     val useDoh: Boolean = true,
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
-    val audioQuality: AudioQuality = AudioQuality.HIFI,
+    val audioQuality: AudioQuality = AudioQuality.HIGH,
     val hifiWifiOnly: Boolean = true,
     val videoDataSaver: Boolean = false,
     val autoSkipIntro: Boolean = false,
@@ -404,6 +423,7 @@ data class KairoLibrarySnapshot(
     val subscribedPodcasts: List<PodcastShow> = emptyList(),
     val downloadedChapters: List<DownloadedMangaChapter> = emptyList(),
     val downloadedAudio: List<DownloadedAudioTrack> = emptyList(),
+    val downloadedAnimes: List<DownloadedAnimeEpisode> = emptyList(),
     val lastAudioTrackId: String? = null,
     val podcastProgress: Map<String, PodcastPlaybackProgress> = emptyMap(),
     val knownContentMarkers: Map<String, String> = emptyMap(),

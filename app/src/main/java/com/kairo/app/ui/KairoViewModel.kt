@@ -14,6 +14,7 @@ import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
+import com.kairo.app.model.DownloadedAnimeEpisode
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
@@ -278,7 +279,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             combine(store.library, offlineManager.offlineMode) { lib, isOffline ->
                 val counts = OfflineTabPolicy.tabCounts(
                     offlineYoutubeCount = 0,
-                    offlineAnimeCount = 0,
+                    offlineAnimeCount = lib.downloadedAnimes.map { it.animeId }.distinct().size,
                     offlineMangaCount = lib.downloadedChapters.map { it.mangaId }.distinct().size,
                     offlineMusicCount = lib.downloadedAudio.size,
                 )
@@ -702,6 +703,33 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _selectedAnime.value = null
     }
 
+    fun openOfflineAnimeEpisode(entry: DownloadedAnimeEpisode, initialPositionMs: Long = 0L) {
+        val animeEpisodes = store.library.value.downloadedAnimes
+            .filter { it.animeId == entry.animeId }
+            .sortedBy { it.episodeNumber }
+            .map { d ->
+                AnimeEpisode(
+                    id = d.episodeId,
+                    number = d.episodeNumber,
+                    title = d.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+                    audioType = d.audioType,
+                )
+            }
+        val anime = AnimeItem(
+            id = entry.animeId,
+            title = entry.animeTitle,
+            posterUrl = entry.coverUrl,
+            audioMix = entry.audioType,
+        )
+        val ep = animeEpisodes.firstOrNull { it.id == entry.episodeId } ?: AnimeEpisode(
+            id = entry.episodeId,
+            number = entry.episodeNumber,
+            title = entry.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+            audioType = entry.audioType,
+        )
+        playAnimeEpisode(anime, ep, animeEpisodes, initialPositionMs)
+    }
+
     fun playAnimeEpisode(
         anime: AnimeItem,
         episode: AnimeEpisode,
@@ -709,6 +737,48 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         initialPositionMs: Long = 0L,
     ) {
         mediaManager.acquireVideoFocus("${anime.title} · Ep. ${episode.number}", "ANIME")
+        val cachedEntry = store.library.value.downloadedAnimes.firstOrNull { it.episodeId == episode.id }
+        if (cachedEntry != null) {
+            val subText = cachedEntry.subtitlePath?.let(::File)
+                ?.takeIf { it.exists() }
+                ?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            val offlineCand = VideoStreamCandidate(
+                label = "OFFLINE · KAIRO CACHE",
+                provider = "offline_cache",
+                url = cachedEntry.streamUrl,
+                headers = cachedEntry.referer?.let { mapOf("Referer" to it) } ?: emptyMap(),
+                isHls = cachedEntry.isHls,
+                subtitleVttText = subText,
+                cacheKey = if (cachedEntry.isHls) null else cachedEntry.cacheKey,
+            )
+            _videoSession.value = VideoPlayerSession(
+                mediaType = ContinueMediaType.ANIME,
+                title = "${anime.title} — Ep. ${episode.number}",
+                sourceBadge = "ANIME · OFFLINE",
+                streams = listOf(offlineCand),
+                initialPositionMs = initialPositionMs,
+                anime = anime,
+                animeEpisode = episode,
+                animeEpisodesList = allEpisodes,
+                isLoading = false,
+            )
+            return
+        }
+        if (offlineManager.offlineMode.value) {
+            _videoSession.value = VideoPlayerSession(
+                mediaType = ContinueMediaType.ANIME,
+                title = "${anime.title} — Ep. ${episode.number}",
+                sourceBadge = "ANIME · OFFLINE",
+                streams = emptyList(),
+                initialPositionMs = initialPositionMs,
+                anime = anime,
+                animeEpisode = episode,
+                animeEpisodesList = allEpisodes,
+                isLoading = false,
+                error = "Episódio não salvo no cache offline.",
+            )
+            return
+        }
         _videoSession.value = VideoPlayerSession(
             mediaType = ContinueMediaType.ANIME,
             title = "${anime.title} — Ep. ${episode.number}",
@@ -1304,6 +1374,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             ContinueMediaType.ANIME -> {
+                val epId = item.animeEpisodeId
+                val offlineEp = epId?.let { id -> store.library.value.downloadedAnimes.firstOrNull { it.episodeId == id } }
+                if (offlineEp != null && offlineManager.offlineMode.value) {
+                    openOfflineAnimeEpisode(offlineEp, initialPositionMs = item.videoPositionMs)
+                    return
+                }
                 val anime = AnimeItem(
                     id = item.id.removePrefix("anime_"),
                     source = item.animeSource ?: "otakulogia",

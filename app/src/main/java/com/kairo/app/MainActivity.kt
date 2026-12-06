@@ -137,6 +137,7 @@ private fun KairoRootScreen(
     val storageStats by viewModel.offlineManager.storageStats.collectAsState()
     val offlineCounts by viewModel.offlineCounts.collectAsState()
     val mangaProgress by viewModel.offlineManager.mangaProgress.collectAsState()
+    val animeDownloadProgress by viewModel.offlineManager.animeDownloadingProgress.collectAsState()
     val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
     val audioState by viewModel.mediaManager.state.collectAsState()
     val appUpdateState by viewModel.appUpdateManager.state.collectAsState()
@@ -295,6 +296,9 @@ private fun KairoRootScreen(
                             )
                             viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
                         },
+                        onOpenOfflineAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
+                        onDeleteOfflineChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+                        onDeleteOfflineAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
                         onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
                         onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
                         bottomPaddingDp = contentBottomPaddingDp,
@@ -357,6 +361,9 @@ private fun KairoRootScreen(
                             )
                             viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
                         },
+                        onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
+                        onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+                        onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
                         bottomPaddingDp = contentBottomPaddingDp,
                     )
 
@@ -566,13 +573,18 @@ private fun KairoRootScreen(
 
         // Detail Overlays (Anime & Manga)
         selectedAnime?.let { detail ->
+            val downloadedEpIds = library.downloadedAnimes.map { it.episodeId }.toSet()
             AnimeDetailOverlay(
                 detail = detail,
                 isLoading = animeDetailLoading,
                 isFavorite = library.favorites.any { it.id == detail.anime.id },
+                downloadedEpisodeIds = downloadedEpIds,
+                downloadProgress = animeDownloadProgress,
                 onToggleFavorite = { viewModel.toggleFavoriteAnime(detail.anime) },
                 onSelectSeason = { season -> viewModel.selectAnimeSeason(season) },
                 onPlayEpisode = { ep -> viewModel.playAnimeEpisode(detail.anime, ep, detail.episodes) },
+                onDownloadEpisode = { ep -> viewModel.offlineManager.downloadAnimeEpisode(detail.anime, ep) },
+                onDeleteOfflineEpisode = { epId -> viewModel.offlineManager.deleteAnimeEpisode(epId) },
                 onOpenRec = { rec -> viewModel.openAnimeDetail(rec) },
                 onClose = { viewModel.closeAnimeDetail() },
             )
@@ -604,6 +616,8 @@ private fun KairoRootScreen(
                     val startIdx = idxAfterRead ?: firstUnreadIdx
                     viewModel.offlineManager.downloadNextChapters(detail.manga.id, detail.manga.title, detail.manga.coverUrl, asc, startIdx, 5)
                 },
+                onDeleteChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+                onDeleteMangaOfflineChapters = { ids -> viewModel.offlineManager.deleteMangaChapters(ids) },
                 onOpenRec = { rec -> viewModel.openMangaDetail(rec) },
                 onClose = { viewModel.closeMangaDetail() },
             )
@@ -653,7 +667,11 @@ private fun KairoRootScreen(
                 onSetReadingMode = { viewModel.setMangaReadingMode(it) },
                 onClearCache = { viewModel.offlineManager.clearHttpAndImageCaches() },
                 onClearDownloads = { viewModel.offlineManager.clearAllDownloads() },
+                onClearMangaDownloads = { viewModel.offlineManager.clearMangaDownloads() },
+                onClearAudioDownloads = { viewModel.offlineManager.clearAudioDownloads() },
+                onClearAnimeDownloads = { viewModel.offlineManager.clearAnimeDownloads() },
                 onDeleteChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+                onDeleteAnimeEpisode = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
                 onClose = { viewModel.closeSettings() },
                 isLowEndDevice = isLowEndDevice,
                 onSetLowPowerMode = { viewModel.setLowPowerMode(it) },
@@ -729,6 +747,7 @@ private fun KairoRootScreen(
             VideoPlayerOverlay(
                 session = session,
                 httpClient = viewModel.httpClient,
+                animeCache = viewModel.offlineManager.animeCache,
                 isInPipMode = isInPipMode,
                 autoSkipIntro = settings.autoSkipIntro,
                 onEnterPip = onEnterPip,

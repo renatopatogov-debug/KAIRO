@@ -63,7 +63,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         mangaProvider = MangaProvider(httpClient)
         youtubeProvider = YouTubeProvider(httpClient)
         musicProvider = MusicProvider(httpClient, youtubeProvider)
-        offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider)
+        offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider)
         mediaManager = MediaManager(this, store, musicProvider, isWifiProvider = { offlineManager.isWifi.value })
         appUpdateManager = AppUpdateManager(this, httpClient)
         notifications = KairoNotificationHelper(this)

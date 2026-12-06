@@ -125,7 +125,11 @@ fun SettingsOverlay(
     onSetReadingMode: (MangaReadingMode) -> Unit,
     onClearCache: () -> Unit,
     onClearDownloads: () -> Unit,
+    onClearMangaDownloads: () -> Unit = {},
+    onClearAudioDownloads: () -> Unit = {},
+    onClearAnimeDownloads: () -> Unit = {},
     onDeleteChapter: (String) -> Unit,
+    onDeleteAnimeEpisode: (String) -> Unit = {},
     onClose: () -> Unit,
     isLowEndDevice: Boolean = false,
     onSetLowPowerMode: (Boolean) -> Unit = {},
@@ -815,7 +819,7 @@ fun SettingsOverlay(
                     }
                     KairoProgressBar(pct)
                     Text(
-                        text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Áudio ${formatBytes(storageStats.audioBytes)} · Cache ${formatBytes(storageStats.cacheBytes)}",
+                        text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Animes ${formatBytes(storageStats.animeBytes)} · Áudio ${formatBytes(storageStats.audioBytes)}",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.sp,
                         color = KairoColors.Muted,
@@ -882,7 +886,45 @@ fun SettingsOverlay(
                             KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
                         }
                     }
-                    KairoActionChip("APAGAR DOWNLOADS OFFLINE", accentActive = true, onClick = onClearDownloads)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("APAGAR MANGÁS", onClick = onClearMangaDownloads)
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("APAGAR ANIMES", onClick = onClearAnimeDownloads)
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("APAGAR MÚSICAS", onClick = onClearAudioDownloads)
+                        }
+                    }
+                    KairoActionChip("APAGAR TODOS OS DOWNLOADS", accentActive = true, onClick = onClearDownloads)
+                }
+            }
+
+            if (library.downloadedAnimes.isNotEmpty()) {
+                item {
+                    SettingGroup("ANIMES EM CACHE OFFLINE (${library.downloadedAnimes.size})") {
+                        library.downloadedAnimes.forEach { ep ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ep.animeTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = KairoColors.Muted)
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover episódio",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clickable { onDeleteAnimeEpisode(ep.episodeId) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -971,9 +1013,13 @@ fun AnimeDetailOverlay(
     detail: AnimeDetailData,
     isLoading: Boolean,
     isFavorite: Boolean,
+    downloadedEpisodeIds: Set<String> = emptySet(),
+    downloadProgress: Map<String, Int> = emptyMap(),
     onToggleFavorite: () -> Unit,
     onSelectSeason: (AnimeSeason) -> Unit,
     onPlayEpisode: (AnimeEpisode) -> Unit,
+    onDownloadEpisode: (AnimeEpisode) -> Unit = {},
+    onDeleteOfflineEpisode: (String) -> Unit = {},
     onOpenRec: (AnimeItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1160,6 +1206,8 @@ fun AnimeDetailOverlay(
                 item { EmptyBox("Nenhum episódio listado nesta fonte.") }
             } else {
                 items(visibleEpisodes, key = { it.id }, contentType = { "anime_episode_row" }) { ep ->
+                    val isEpOffline = downloadedEpisodeIds.contains(ep.id)
+                    val epProg = downloadProgress[ep.id]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1183,13 +1231,58 @@ fun AnimeDetailOverlay(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = ep.audioType ?: anime.audioMix ?: "HLS",
+                                text = listOfNotNull(
+                                    ep.audioType ?: anime.audioMix ?: "HLS",
+                                    if (isEpOffline) "CACHE OFFLINE" else null,
+                                ).joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 11.sp,
-                                color = KairoColors.Muted,
+                                color = if (isEpOffline) KairoColors.SavedGreen else KairoColors.Muted,
                             )
                         }
-                        KairoBadge("PLAY", hot = true)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            when {
+                                epProg != null -> {
+                                    Text(
+                                        text = if (epProg > 0) "${epProg}%" else "...",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 10.sp,
+                                        color = accent,
+                                    )
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
+                                }
+                                isEpOffline -> {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = "Em cache offline",
+                                        tint = KairoColors.SavedGreen,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover cache offline",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clickable { onDeleteOfflineEpisode(ep.id) },
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = "Salvar episódio offline",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clickable { onDownloadEpisode(ep) },
+                                    )
+                                }
+                            }
+                            KairoBadge("PLAY", hot = true)
+                        }
                     }
                 }
             }
@@ -1247,6 +1340,8 @@ fun MangaDetailOverlay(
     onOpenChapter: (MangaChapter, List<MangaChapter>) -> Unit,
     onDownloadChapter: (MangaChapter) -> Unit,
     onDownloadNext5: (List<MangaChapter>) -> Unit,
+    onDeleteChapter: (String) -> Unit = {},
+    onDeleteMangaOfflineChapters: (List<String>) -> Unit = {},
     onOpenRec: (MangaItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1415,6 +1510,15 @@ fun MangaDetailOverlay(
                             if (chaptersAsc.isNotEmpty()) {
                                 KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
                             }
+                            val offlineChapterIdsHere = detail.chapters
+                                .map { it.id }
+                                .filter { downloadedChapterIds.contains(it) }
+                            if (offlineChapterIdsHere.isNotEmpty()) {
+                                KairoActionChip(
+                                    label = "LIMPAR (${offlineChapterIdsHere.size})",
+                                    onClick = { onDeleteMangaOfflineChapters(offlineChapterIdsHere) },
+                                )
+                            }
                         }
                     }
                     if (detail.chapters.size > 12) {
@@ -1486,14 +1590,34 @@ fun MangaDetailOverlay(
                                 )
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
                             }
+                        } else if (isOff) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "Salvo offline",
+                                    tint = KairoColors.SavedGreen,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover download",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clickable { onDeleteChapter(ch.id) },
+                                )
+                            }
                         } else {
                             Icon(
-                                imageVector = if (isOff) Icons.Outlined.Check else Icons.Outlined.Download,
+                                imageVector = Icons.Outlined.Download,
                                 contentDescription = "Baixar capítulo",
-                                tint = if (isOff) KairoColors.SavedGreen else KairoColors.Muted,
+                                tint = KairoColors.Muted,
                                 modifier = Modifier
                                     .size(22.dp)
-                                    .clickable { if (!isOff) onDownloadChapter(ch) },
+                                    .clickable { onDownloadChapter(ch) },
                             )
                         }
                     }

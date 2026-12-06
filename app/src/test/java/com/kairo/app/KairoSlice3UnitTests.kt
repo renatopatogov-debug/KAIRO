@@ -1,6 +1,7 @@
 package com.kairo.app
 
 import androidx.media3.common.C
+import com.kairo.app.core.AnimeOfflinePolicy
 import com.kairo.app.core.AppUpdateVersionPolicy
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.GitHubReleaseAssetDto
@@ -13,6 +14,7 @@ import com.kairo.app.core.YoutubeChunkRangePlanner
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
 import com.kairo.app.model.FollowedChannel
+import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.providers.AnimeEpisodeNumbering
@@ -612,5 +614,19 @@ class KairoSlice3UnitTests {
         assertEquals("222", parsed[0].id)
         assertEquals("One More Time", parsed[0].title)
         assertEquals("Daft Punk", parsed[0].artist)
+    }
+
+    @Test
+    fun settingsDefaultAndAnimeOfflinePolicy_behaveAsExpected() {
+        assertEquals(AudioQuality.HIGH, KairoSettings().audioQuality)
+        assertEquals("kairo_ep_ep_123_abc", AnimeOfflinePolicy.cacheKeyForEpisode("ep/123:abc"))
+
+        val fhdMp4 = VideoStreamCandidate(label = "Otakulogia FHD", provider = "Otakulogia", url = "https://cdn/fhd.mp4", isHls = false)
+        val sdMp4 = VideoStreamCandidate(label = "Otakulogia SD", provider = "Otakulogia", url = "https://cdn/sd.mp4", isHls = false)
+        val hls = VideoStreamCandidate(label = "SFHD HLS", provider = "animesfhd", url = "https://cdn/master.m3u8", isHls = true)
+
+        assertEquals(fhdMp4, AnimeOfflinePolicy.selectDownloadCandidate(listOf(hls, fhdMp4, sdMp4), preferDataSaver = false))
+        assertEquals(sdMp4, AnimeOfflinePolicy.selectDownloadCandidate(listOf(fhdMp4, hls, sdMp4), preferDataSaver = true))
+        assertNull(AnimeOfflinePolicy.selectDownloadCandidate(emptyList(), preferDataSaver = false))
     }
 }

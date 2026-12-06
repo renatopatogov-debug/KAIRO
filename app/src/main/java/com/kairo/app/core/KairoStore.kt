@@ -10,6 +10,7 @@ import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
+import com.kairo.app.model.DownloadedAnimeEpisode
 import com.kairo.app.model.DownloadedAudioTrack
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
@@ -89,6 +90,7 @@ class KairoStore(private val context: Context) {
         val AUTO_SMART_CACHE_CLEAN = booleanPreferencesKey("auto_smart_cache_clean")
         val NORMALIZE_AUDIO = booleanPreferencesKey("normalize_audio")
         val SOFT_AUDIO_FADE = booleanPreferencesKey("soft_audio_fade")
+        val LOW_POWER_MODE = booleanPreferencesKey("low_power_mode")
     }
 
     init {
@@ -107,7 +109,7 @@ class KairoStore(private val context: Context) {
                 animeAudioPref = prefs[Keys.ANIME_AUDIO]?.let { runCatching { AnimeAudioPref.valueOf(it) }.getOrNull() }
                     ?: AnimeAudioPref.ALL,
                 audioQuality = prefs[Keys.AUDIO_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
-                    ?: AudioQuality.HIFI,
+                    ?: AudioQuality.HIGH,
                 hifiWifiOnly = prefs[Keys.HIFI_WIFI_ONLY] ?: true,
                 videoDataSaver = prefs[Keys.VIDEO_DATA_SAVER] ?: false,
                 autoSkipIntro = prefs[Keys.AUTO_SKIP_INTRO] ?: false,
@@ -117,6 +119,7 @@ class KairoStore(private val context: Context) {
                 autoSmartCacheClean = prefs[Keys.AUTO_SMART_CACHE_CLEAN] ?: true,
                 normalizeAudio = prefs[Keys.NORMALIZE_AUDIO] ?: false,
                 softAudioFade = prefs[Keys.SOFT_AUDIO_FADE] ?: true,
+                lowPowerMode = prefs[Keys.LOW_POWER_MODE] ?: false,
             )
         }
     }
@@ -168,6 +171,7 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.AUTO_SMART_CACHE_CLEAN] = next.autoSmartCacheClean
                 prefs[Keys.NORMALIZE_AUDIO] = next.normalizeAudio
                 prefs[Keys.SOFT_AUDIO_FADE] = next.softAudioFade
+                prefs[Keys.LOW_POWER_MODE] = next.lowPowerMode
             }
         }
     }
@@ -363,9 +367,38 @@ class KairoStore(private val context: Context) {
         }
     }
 
+    fun saveDownloadedAnime(episode: DownloadedAnimeEpisode) {
+        updateLibrary { cur ->
+            val next = listOf(episode) + cur.downloadedAnimes.filterNot { it.episodeId == episode.episodeId }
+            cur.copy(downloadedAnimes = next)
+        }
+    }
+
+    fun removeDownloadedAnime(episodeId: String) {
+        updateLibrary { cur ->
+            cur.copy(downloadedAnimes = cur.downloadedAnimes.filterNot { it.episodeId == episodeId })
+        }
+    }
+
+    fun clearDownloadedChaptersMetadata() {
+        updateLibrary { it.copy(downloadedChapters = emptyList()) }
+    }
+
+    fun clearDownloadedAudioMetadata() {
+        updateLibrary { it.copy(downloadedAudio = emptyList()) }
+    }
+
+    fun clearDownloadedAnimesMetadata() {
+        updateLibrary { it.copy(downloadedAnimes = emptyList()) }
+    }
+
     fun clearAllDownloadsMetadata() {
         updateLibrary { cur ->
-            cur.copy(downloadedChapters = emptyList(), downloadedAudio = emptyList())
+            cur.copy(
+                downloadedChapters = emptyList(),
+                downloadedAudio = emptyList(),
+                downloadedAnimes = emptyList(),
+            )
         }
     }
 

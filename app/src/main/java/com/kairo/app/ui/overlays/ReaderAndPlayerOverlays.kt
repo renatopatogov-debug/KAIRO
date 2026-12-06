@@ -74,6 +74,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -510,6 +512,7 @@ fun ImmersiveMangaReaderOverlay(
 fun VideoPlayerOverlay(
     session: VideoPlayerSession,
     httpClient: KairoHttpClient,
+    animeCache: SimpleCache? = null,
     isInPipMode: Boolean = false,
     autoSkipIntro: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
@@ -594,13 +597,21 @@ fun VideoPlayerOverlay(
         playerError = null
         isBuffering = true
 
-        // YouTube MUST use directOkHttp + KairoYoutubeDataSource (chunked range + client UA); Anime uses okHttp
+        // YouTube MUST use directOkHttp + KairoYoutubeDataSource (chunked range + client UA); Anime uses okHttp + offline SimpleCache
         val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
             if (session.mediaType == ContinueMediaType.YOUTUBE) {
                 KairoYoutubeDataSource.Factory(httpClient.directOkHttp, cand.headers)
             } else {
-                OkHttpDataSource.Factory(httpClient.okHttp).apply {
+                val httpFactory = OkHttpDataSource.Factory(httpClient.okHttp).apply {
                     if (cand.headers.isNotEmpty()) setDefaultRequestProperties(cand.headers)
+                }
+                if (animeCache != null) {
+                    CacheDataSource.Factory()
+                        .setCache(animeCache)
+                        .setUpstreamDataSourceFactory(httpFactory)
+                        .setCacheWriteDataSinkFactory(null)
+                } else {
+                    httpFactory
                 }
             }
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
@@ -623,6 +634,7 @@ fun VideoPlayerOverlay(
             .setUri(cand.url)
             .apply {
                 if (cand.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                if (!cand.cacheKey.isNullOrBlank()) setCustomCacheKey(cand.cacheKey)
                 if (subConfigs.isNotEmpty()) setSubtitleConfigurations(subConfigs)
             }
             .build()
