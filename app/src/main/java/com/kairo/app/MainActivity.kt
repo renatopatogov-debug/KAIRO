@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kairo.app.core.KairoDevicePerformance
+import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.ui.KairoViewModel
