@@ -751,15 +751,22 @@ fun PosterArtCard(
 }
 
 @Composable
-fun EmptyBox(message: String, modifier: Modifier = Modifier) {
-    Box(
+fun EmptyBox(
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val accent = LocalKairoAccent.current
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
             .background(KairoColors.Bg)
-            .padding(horizontal = 16.dp, vertical = 24.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 16.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = message,
@@ -767,6 +774,25 @@ fun EmptyBox(message: String, modifier: Modifier = Modifier) {
             fontSize = 13.sp,
             color = KairoColors.Muted,
         )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent.copy(alpha = 0.16f))
+                    .border(1.dp, accent, RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionLabel,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = KairoColors.Text,
+                )
+            }
+        }
     }
 }
 

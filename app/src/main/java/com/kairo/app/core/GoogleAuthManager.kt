@@ -1,6 +1,9 @@
 package com.kairo.app.core
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.webkit.CookieManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +20,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.security.KeyStore
 import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 data class GoogleAccountState(
     val isConnected: Boolean = false,
@@ -95,6 +103,59 @@ object SapisidAuth {
     }
 }
 
+object KairoSecretVault {
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "kairo_google_session_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val ENVELOPE_PREFIX = "enc_v1:"
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGen.init(spec)
+        return keyGen.generateKey()
+    }
+
+    fun isEncryptedEnvelope(raw: String): Boolean = raw.startsWith(ENVELOPE_PREFIX)
+
+    fun encrypt(plainText: String): String? {
+        if (plainText.isEmpty()) return null
+        return runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val ctB64 = Base64.encodeToString(cipher.doFinal(plainText.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            "$ENVELOPE_PREFIX$ivB64:$ctB64"
+        }.onFailure { t ->
+            KairoDiagnosticLog.record("AUTH", "Falha ao criptografar cookie com Keystore", t)
+        }.getOrNull()
+    }
+
+    fun decrypt(stored: String): String {
+        if (!isEncryptedEnvelope(stored)) return stored
+        val parts = stored.removePrefix(ENVELOPE_PREFIX).split(':', limit = 2)
+        if (parts.size != 2) return ""
+        return runCatching {
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.onFailure { t ->
+            KairoDiagnosticLog.record("AUTH", "Falha ao descriptografar cookie do Keystore", t)
+        }.getOrDefault("")
+    }
+}
+
 class GoogleAuthManager(
     context: Context,
     private val http: KairoHttpClient,
@@ -106,8 +167,15 @@ class GoogleAuthManager(
     val state: StateFlow<GoogleAccountState> = _state.asStateFlow()
 
     private fun loadStoredState(): GoogleAccountState {
-        val cookie = prefs.getString("cookie", "").orEmpty()
+        val rawStored = prefs.getString("cookie", "").orEmpty()
+        if (rawStored.isEmpty()) return GoogleAccountState()
+        val cookie = KairoSecretVault.decrypt(rawStored)
         val valid = SapisidAuth.hasValidGoogleSession(cookie)
+        if (valid && !KairoSecretVault.isEncryptedEnvelope(rawStored)) {
+            KairoSecretVault.encrypt(cookie)?.let { encrypted ->
+                prefs.edit().putString("cookie", encrypted).apply()
+            }
+        }
         return if (valid) {
             GoogleAccountState(
                 isConnected = true,
@@ -123,7 +191,8 @@ class GoogleAuthManager(
 
     fun saveSession(cookieHeader: String, onProfileLoaded: (() -> Unit)? = null) {
         if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return
-        prefs.edit().putString("cookie", cookieHeader).apply()
+        val toStore = KairoSecretVault.encrypt(cookieHeader) ?: cookieHeader
+        prefs.edit().putString("cookie", toStore).apply()
         _state.value = _state.value.copy(isConnected = true, cookieHeader = cookieHeader)
         scope.launch {
             fetchAccountProfile(cookieHeader)

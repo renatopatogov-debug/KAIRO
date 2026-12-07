@@ -151,6 +151,37 @@ private fun KairoRootScreen(
         if (granted) viewModel.checkFavoriteReleases(manual = true)
     }
 
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = viewModel.exportLibraryBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                viewModel.showToast("Backup exportado com sucesso")
+            }.onFailure {
+                viewModel.showToast("Falha ao salvar backup")
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { inp ->
+                    inp.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }.getOrNull()?.let { raw ->
+                viewModel.importLibraryBackupJson(raw)
+            } ?: viewModel.showToast("Não foi possível ler o arquivo")
+        }
+    }
+
     val settingsOpen by viewModel.settingsOpen.collectAsState()
     val googleLoginOpen by viewModel.googleLoginOpen.collectAsState()
     val omniSearchOpen by viewModel.omniSearchOpen.collectAsState()
@@ -171,6 +202,7 @@ private fun KairoRootScreen(
     val ytSearchResults by viewModel.ytSearchResults.collectAsState()
     val ytChannelResults by viewModel.ytChannelResults.collectAsState()
     val ytLoading by viewModel.ytLoading.collectAsState()
+    val ytError by viewModel.ytError.collectAsState()
     val selectedYouTubeChannel by viewModel.selectedYouTubeChannel.collectAsState()
     val ytChannelLoading by viewModel.ytChannelLoading.collectAsState()
 
@@ -178,10 +210,14 @@ private fun KairoRootScreen(
     val animeCategories by viewModel.animeCategories.collectAsState()
     val selectedAnimeCategory by viewModel.selectedAnimeCategoryId.collectAsState()
     val animeLoading by viewModel.animeLoading.collectAsState()
+    val animeError by viewModel.animeError.collectAsState()
+    val animeDetailError by viewModel.animeDetailError.collectAsState()
 
     val mangaCatalog by viewModel.mangaCatalog.collectAsState()
     val mangaFilter by viewModel.mangaFilter.collectAsState()
     val mangaLoading by viewModel.mangaLoading.collectAsState()
+    val mangaError by viewModel.mangaError.collectAsState()
+    val mangaDetailError by viewModel.mangaDetailError.collectAsState()
 
     val musicSearchFilter by viewModel.musicSearchFilter.collectAsState()
     val musicSearchResults by viewModel.musicSearchResults.collectAsState()
@@ -322,6 +358,8 @@ private fun KairoRootScreen(
                         channelResults = ytChannelResults,
                         recentSearches = library.recentYouTubeSearches,
                         isLoading = ytLoading,
+                        errorMessage = ytError,
+                        onRetrySearch = { viewModel.retryYouTubeSearch() },
                         onSearch = { viewModel.searchYouTube(it) },
                         onClearSearchHistory = { viewModel.clearSearchHistory("youtube") },
                         onFollowInput = { viewModel.followChannelByInput(it) },
@@ -348,9 +386,13 @@ private fun KairoRootScreen(
                         animeCategories = animeCategories,
                         selectedAnimeCategoryId = selectedAnimeCategory,
                         animeLoading = animeLoading,
+                        animeError = animeError,
+                        onRetryAnimes = { viewModel.retryAnimes() },
                         mangas = mangaCatalog,
                         mangaFilter = mangaFilter,
                         mangaLoading = mangaLoading,
+                        mangaError = mangaError,
+                        onRetryMangas = { viewModel.retryMangas() },
                         onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
                         onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null) },
                         onSearchAnimes = { viewModel.searchAnimes(it) },
@@ -534,6 +576,7 @@ private fun KairoRootScreen(
                 downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet(),
                 recentSearches = library.recentOmniSearches,
                 onQueryChange = { viewModel.runOmniSearch(it) },
+                onRetry = { viewModel.runOmniSearch(it) },
                 onRecordHistory = { viewModel.recordSearchHistory("omni", it) },
                 onClearHistory = { viewModel.clearSearchHistory("omni") },
                 onResumeContinue = { viewModel.resumeContinueItem(it) },
@@ -584,9 +627,11 @@ private fun KairoRootScreen(
             AnimeDetailOverlay(
                 detail = detail,
                 isLoading = animeDetailLoading,
+                errorMessage = animeDetailError,
                 isFavorite = library.favorites.any { it.id == detail.anime.id },
                 downloadedEpisodeIds = downloadedEpIds,
                 downloadProgress = animeDownloadProgress,
+                onRetry = { viewModel.retryAnimeDetail() },
                 onToggleFavorite = { viewModel.toggleFavoriteAnime(detail.anime) },
                 onSelectSeason = { season -> viewModel.selectAnimeSeason(season) },
                 onPlayEpisode = { ep -> viewModel.playAnimeEpisode(detail.anime, ep, detail.episodes) },
@@ -602,9 +647,11 @@ private fun KairoRootScreen(
             MangaDetailOverlay(
                 detail = detail,
                 isLoading = mangaDetailLoading,
+                errorMessage = mangaDetailError,
                 isFavorite = library.favorites.any { it.id == detail.manga.id },
                 downloadedChapterIds = downloadedIds,
                 downloadProgress = mangaProgress,
+                onRetry = { viewModel.retryMangaDetail() },
                 onToggleFavorite = { viewModel.toggleFavoriteManga(detail.manga) },
                 onSwitchLang = { lang -> viewModel.switchMangaLanguage(lang) },
                 onSwitchSource = { source -> viewModel.switchMangaSource(source) },
@@ -682,6 +729,13 @@ private fun KairoRootScreen(
                 onClose = { viewModel.closeSettings() },
                 isLowEndDevice = isLowEndDevice,
                 onSetLowPowerMode = { viewModel.setLowPowerMode(it) },
+                onShowToast = { viewModel.showToast(it) },
+                onExportLibraryBackup = {
+                    exportBackupLauncher.launch("kairo-backup-v${BuildConfig.VERSION_NAME}.json")
+                },
+                onImportLibraryBackup = {
+                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
             )
         }
 

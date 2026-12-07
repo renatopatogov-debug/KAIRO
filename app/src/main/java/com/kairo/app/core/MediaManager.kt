@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -58,7 +59,12 @@ class MediaManager(
 
     init {
         connectService()
-        restoreLastTrack()
+        scope.launch {
+            store.isLibraryReady.first { it }
+            if (!coordinator.state.hasTrack) {
+                restoreLastTrack()
+            }
+        }
     }
 
     private fun restoreLastTrack() {
@@ -619,6 +625,7 @@ class MediaManager(
             }
 
             if (resolvedUrl.isNullOrBlank()) {
+                KairoDiagnosticLog.record("AUDIO", "Stream indisponível para '${track.title}' (${track.source})")
                 _state.value = coordinator.setError("Stream de áudio indisponível")
                 return@launch
             }

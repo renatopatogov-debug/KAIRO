@@ -11,9 +11,11 @@ import coil3.request.crossfade
 import okio.Path.Companion.toOkioPath
 import com.kairo.app.core.AppUpdateManager
 import com.kairo.app.core.GoogleAuthManager
+import com.kairo.app.core.KairoCrashReporter
 import com.kairo.app.core.KairoDevicePerformance
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoNotificationHelper
+import com.kairo.app.core.KairoReleaseMonitor
 import com.kairo.app.core.KairoStore
 import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaManager
@@ -56,6 +58,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        KairoCrashReporter.install(this, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         httpClient = KairoHttpClient(this)
         googleAuth = GoogleAuthManager(this, httpClient)
         store = KairoStore(this)
@@ -68,9 +71,14 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         appUpdateManager = AppUpdateManager(this, httpClient)
         notifications = KairoNotificationHelper(this)
 
+        var lastNotifySetting: Boolean? = null
         appScope.launch {
             store.settings.collect { cfg ->
                 httpClient.dohEnabled = cfg.useDoh
+                if (lastNotifySetting != cfg.notifyNewReleases) {
+                    lastNotifySetting = cfg.notifyNewReleases
+                    KairoReleaseMonitor.syncBackgroundSchedule(this@KairoApplication, cfg.notifyNewReleases)
+                }
             }
         }
     }

@@ -511,6 +511,8 @@ fun YouTubeTabView(
     channelResults: List<FollowedChannel>,
     recentSearches: List<String> = emptyList(),
     isLoading: Boolean,
+    errorMessage: String? = null,
+    onRetrySearch: () -> Unit = {},
     onSearch: (String) -> Unit,
     onClearSearchHistory: () -> Unit = {},
     onFollowInput: (String) -> Unit,
@@ -684,7 +686,11 @@ fun YouTubeTabView(
                 }
                 if (!isLoading && searchResults.isEmpty() && channelResults.isEmpty()) {
                     item {
-                        EmptyBox("Digite na barra acima para buscar vídeos, canais ou colar um link do YouTube.")
+                        EmptyBox(
+                            message = errorMessage ?: "Digite na barra acima para buscar vídeos, canais ou colar um link do YouTube.",
+                            actionLabel = if (errorMessage != null) "TENTAR NOVAMENTE" else null,
+                            onAction = onRetrySearch,
+                        )
                     }
                 }
                 items(searchResults, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
@@ -836,7 +842,13 @@ fun YouTubeTabView(
                         item { LoadingRow("Sincronizando inscrições...") }
                     }
                     if (feed.isEmpty() && !isLoading) {
-                        item { EmptyBox("Nenhum vídeo recente encontrado. Toque em Atualizar.") }
+                        item {
+                            EmptyBox(
+                                message = "Nenhum vídeo recente encontrado. Toque para atualizar.",
+                                actionLabel = "ATUALIZAR",
+                                onAction = onRefreshFeed,
+                            )
+                        }
                     } else {
                         items(feed, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                             val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
@@ -1030,9 +1042,13 @@ fun OtakuHubTabView(
     animeCategories: List<AnimeCategory>,
     selectedAnimeCategoryId: String?,
     animeLoading: Boolean,
+    animeError: String? = null,
+    onRetryAnimes: () -> Unit = {},
     mangas: List<MangaItem>,
     mangaFilter: MangaFilter,
     mangaLoading: Boolean,
+    mangaError: String? = null,
+    onRetryMangas: () -> Unit = {},
     onSelectAudioPref: (AnimeAudioPref) -> Unit,
     onSelectAnimeCategory: (String?) -> Unit,
     onSearchAnimes: (String) -> Unit,
@@ -1113,6 +1129,8 @@ fun OtakuHubTabView(
                 categories = animeCategories,
                 selectedCategoryId = selectedAnimeCategoryId,
                 isLoading = animeLoading,
+                errorMessage = animeError,
+                onRetry = onRetryAnimes,
                 onSelectAudioPref = onSelectAudioPref,
                 onSelectCategory = onSelectAnimeCategory,
                 onSearch = onSearchAnimes,
@@ -1129,6 +1147,8 @@ fun OtakuHubTabView(
                 catalog = mangas,
                 filter = mangaFilter,
                 isLoading = mangaLoading,
+                errorMessage = mangaError,
+                onRetry = onRetryMangas,
                 onFilterChange = onMangaFilterChange,
                 onSearch = onSearchMangas,
                 onOpenManga = onOpenManga,
@@ -1150,6 +1170,8 @@ fun AnimesTabView(
     categories: List<AnimeCategory>,
     selectedCategoryId: String?,
     isLoading: Boolean,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
     onSelectAudioPref: (AnimeAudioPref) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onSearch: (String) -> Unit,
@@ -1265,7 +1287,11 @@ fun AnimesTabView(
             }
         } else if (animes.isEmpty()) {
             item(span = { GridItemSpan(2) }) {
-                EmptyBox("Nenhum anime encontrado.")
+                EmptyBox(
+                    message = errorMessage ?: "Nenhum anime encontrado.",
+                    actionLabel = "TENTAR NOVAMENTE",
+                    onAction = onRetry,
+                )
             }
         } else {
             items(animes, key = { it.id }, contentType = { "poster_card" }) { anime ->
@@ -1297,6 +1323,8 @@ fun MangasTabView(
     catalog: List<MangaItem>,
     filter: MangaFilter,
     isLoading: Boolean,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
     onFilterChange: (MangaFilter) -> Unit,
     onSearch: (String) -> Unit,
     onOpenManga: (MangaItem) -> Unit,
@@ -1444,7 +1472,13 @@ fun MangasTabView(
         } else if (displayed.isEmpty()) {
             item(span = { GridItemSpan(2) }) {
                 EmptyBox(
-                    if (subTab == 1) "Você ainda não começou nenhum mangá." else "Nenhum mangá encontrado.",
+                    message = if (subTab == 1) {
+                        "Você ainda não começou nenhum mangá."
+                    } else {
+                        errorMessage ?: "Nenhum mangá encontrado."
+                    },
+                    actionLabel = if (subTab != 1) "TENTAR NOVAMENTE" else null,
+                    onAction = onRetry,
                 )
             }
         } else {

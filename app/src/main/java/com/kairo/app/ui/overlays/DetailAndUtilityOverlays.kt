@@ -1,5 +1,9 @@
 package com.kairo.app.ui.overlays
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,16 +48,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kairo.app.BuildConfig
 import com.kairo.app.core.AppUpdateState
 import com.kairo.app.core.AppUpdateStatus
 import com.kairo.app.core.ChapterDownloadProgress
 import com.kairo.app.core.GoogleAccountState
+import com.kairo.app.core.KairoCrashReporter
+import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.StorageStats
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeEpisode
@@ -133,8 +141,16 @@ fun SettingsOverlay(
     onClose: () -> Unit,
     isLowEndDevice: Boolean = false,
     onSetLowPowerMode: (Boolean) -> Unit = {},
+    onShowToast: (String) -> Unit = {},
+    onExportLibraryBackup: () -> Unit = {},
+    onImportLibraryBackup: () -> Unit = {},
 ) {
     val accent = LocalKairoAccent.current
+    val context = LocalContext.current
+    var diagTick by remember { mutableIntStateOf(0) }
+    var showLogPreview by remember { mutableStateOf(false) }
+    val diagLines = remember(diagTick) { KairoDiagnosticLog.snapshotLines() }
+    val hasSavedCrash = remember(diagTick) { KairoCrashReporter.hasSavedCrash(context) }
 
     Column(
         modifier = Modifier
@@ -954,6 +970,135 @@ fun SettingsOverlay(
                     }
                 }
             }
+
+            // 8. Backup & Restauração da Biblioteca (.json)
+            item {
+                SettingGroup("BACKUP DA BIBLIOTECA (.JSON)") {
+                    Text(
+                        text = "${library.favorites.size} favoritos · ${library.followedChannels.size} canais · ${library.playlists.size} playlists · ${library.savedTracks.size} faixas",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = KairoColors.Muted,
+                    )
+                    Text(
+                        text = "Exporte seus favoritos, playlists e histórico para trocar de aparelho sem perder nada (downloads offline ficam apenas no aparelho atual).",
+                        fontFamily = InterFamily,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = KairoColors.Muted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("EXPORTAR BACKUP", onClick = onExportLibraryBackup)
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("RESTAURAR BACKUP", accentActive = true, onClick = onImportLibraryBackup)
+                        }
+                    }
+                }
+            }
+
+            // 9. Diagnóstico Local (Zero Telemetria)
+            item {
+                SettingGroup("DIAGNÓSTICO LOCAL (ZERO TELEMETRIA)") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${diagLines.size} eventos registrados nesta sessão",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = if (hasSavedCrash) {
+                                    "Último crash salvo localmente (pronto para exportar)"
+                                } else {
+                                    "Nenhum crash salvo · segredos filtrados automaticamente"
+                                },
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = if (hasSavedCrash) accent else KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (showLogPreview) "OCULTAR" else "VER LOG",
+                            selected = showLogPreview,
+                            onClick = {
+                                diagTick++
+                                showLogPreview = !showLogPreview
+                            },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("COPIAR LOG") {
+                                diagTick++
+                                val report = KairoCrashReporter.buildFullReport(
+                                    context,
+                                    BuildConfig.VERSION_NAME,
+                                    BuildConfig.VERSION_CODE,
+                                )
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("KAIRO Log", report))
+                                onShowToast("Log local copiado")
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoActionChip("COMPARTILHAR") {
+                                diagTick++
+                                val report = KairoCrashReporter.buildFullReport(
+                                    context,
+                                    BuildConfig.VERSION_NAME,
+                                    BuildConfig.VERSION_CODE,
+                                )
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "KAIRO v${BuildConfig.VERSION_NAME} Diagnóstico")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, "Exportar log local do KAIRO"))
+                                }
+                            }
+                        }
+                        Box(modifier = Modifier.weight(0.75f)) {
+                            KairoActionChip("LIMPAR") {
+                                KairoCrashReporter.clearAll(context)
+                                diagTick++
+                                showLogPreview = false
+                                onShowToast("Log local limpo")
+                            }
+                        }
+                    }
+                    if (showLogPreview) {
+                        val previewText = KairoCrashReporter.buildFullReport(
+                            context,
+                            BuildConfig.VERSION_NAME,
+                            BuildConfig.VERSION_CODE,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KairoColors.Bg)
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = previewText.takeLast(2000),
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1012,9 +1157,11 @@ private fun ChapterBucketRow(
 fun AnimeDetailOverlay(
     detail: AnimeDetailData,
     isLoading: Boolean,
+    errorMessage: String? = null,
     isFavorite: Boolean,
     downloadedEpisodeIds: Set<String> = emptySet(),
     downloadProgress: Map<String, Int> = emptyMap(),
+    onRetry: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onSelectSeason: (AnimeSeason) -> Unit,
     onPlayEpisode: (AnimeEpisode) -> Unit,
@@ -1203,7 +1350,13 @@ fun AnimeDetailOverlay(
             if (isLoading && detail.episodes.isEmpty()) {
                 item { LoadingRow("Carregando episódios e AniList...") }
             } else if (visibleEpisodes.isEmpty()) {
-                item { EmptyBox("Nenhum episódio listado nesta fonte.") }
+                item {
+                    EmptyBox(
+                        message = errorMessage ?: "Nenhum episódio listado nesta fonte.",
+                        actionLabel = "TENTAR NOVAMENTE",
+                        onAction = onRetry,
+                    )
+                }
             } else {
                 items(visibleEpisodes, key = { it.id }, contentType = { "anime_episode_row" }) { ep ->
                     val isEpOffline = downloadedEpisodeIds.contains(ep.id)
@@ -1331,9 +1484,11 @@ fun AnimeDetailOverlay(
 fun MangaDetailOverlay(
     detail: MangaDetailData,
     isLoading: Boolean,
+    errorMessage: String? = null,
     isFavorite: Boolean,
     downloadedChapterIds: Set<String>,
     downloadProgress: Map<String, ChapterDownloadProgress>,
+    onRetry: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onSwitchLang: (String) -> Unit,
     onSwitchSource: (String) -> Unit,
@@ -1549,7 +1704,13 @@ fun MangaDetailOverlay(
             if (isLoading && detail.chapters.isEmpty()) {
                 item { LoadingRow("Carregando capítulos...") }
             } else if (visibleChapters.isEmpty()) {
-                item { EmptyBox("Nenhum capítulo encontrado neste filtro/idioma. Experimente trocar o idioma ou testar MangaLivre, MangaLer ou KakaManga.") }
+                item {
+                    EmptyBox(
+                        message = errorMessage ?: "Nenhum capítulo encontrado neste filtro/idioma. Experimente trocar o idioma ou testar MangaLivre, MangaLer ou KakaManga.",
+                        actionLabel = "TENTAR NOVAMENTE",
+                        onAction = onRetry,
+                    )
+                }
             } else {
                 items(visibleChapters, key = { it.id }, contentType = { "manga_chapter_row" }) { ch ->
                     val isOff = downloadedChapterIds.contains(ch.id)

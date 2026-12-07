@@ -16,6 +16,7 @@ import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.KairoAccent
+import com.kairo.app.model.KairoBackupEnvelope
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MangaReadingMode
@@ -28,6 +29,7 @@ import com.kairo.app.model.YouTubeVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,14 +64,81 @@ object PodcastProgressPolicy {
     }
 }
 
+data class LibraryBackupSummary(
+    val favorites: Int,
+    val channels: Int,
+    val playlists: Int,
+    val tracks: Int,
+    val podcasts: Int,
+)
+
+/**
+ * Política pura de mesclagem segura de backup `.json`:
+ * importa biblioteca do usuário preservando downloads físicos existentes neste aparelho.
+ */
+object LibraryBackupPolicy {
+    fun decodeBackupSnapshot(rawJson: String): KairoLibrarySnapshot? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            KairoJson.decodeFromString(KairoBackupEnvelope.serializer(), trimmed).library
+        }.getOrElse {
+            runCatching { KairoJson.decodeFromString(KairoLibrarySnapshot.serializer(), trimmed) }.getOrNull()
+        }
+    }
+
+    fun mergeSnapshots(
+        current: KairoLibrarySnapshot,
+        imported: KairoLibrarySnapshot,
+    ): KairoLibrarySnapshot {
+        val mergedContinue = (current.continueItems + imported.continueItems)
+            .sortedByDescending { it.updatedAtMs }
+            .distinctBy { it.id }
+            .take(30)
+        val mergedFavorites = (current.favorites + imported.favorites).distinctBy { it.id }
+        val mergedChannels = (current.followedChannels + imported.followedChannels).distinctBy { it.channelId }
+        val mergedQueue = (current.youtubeQueue + imported.youtubeQueue).distinctBy { it.videoId }
+        val mergedYtHist = (current.youtubeHistory + imported.youtubeHistory).distinctBy { it.videoId }.take(50)
+        val mergedTracks = (current.savedTracks + imported.savedTracks).distinctBy { it.id }
+        val mergedPlaylists = (current.playlists + imported.playlists).distinctBy { it.id }
+        val mergedPodcasts = (current.subscribedPodcasts + imported.subscribedPodcasts).distinctBy { it.browseId }
+        val mergedPodProgress = imported.podcastProgress + current.podcastProgress
+        val mergedMarkers = imported.knownContentMarkers + current.knownContentMarkers
+
+        return current.copy(
+            continueItems = mergedContinue,
+            favorites = mergedFavorites,
+            followedChannels = mergedChannels,
+            youtubeQueue = mergedQueue,
+            youtubeHistory = mergedYtHist,
+            savedTracks = mergedTracks,
+            playlists = mergedPlaylists,
+            subscribedPodcasts = mergedPodcasts,
+            // Downloads físicos pertencem apenas a este aparelho; nunca sobrescrever caminhos locais.
+            downloadedChapters = current.downloadedChapters,
+            downloadedAudio = current.downloadedAudio,
+            downloadedAnimes = current.downloadedAnimes,
+            podcastProgress = mergedPodProgress,
+            knownContentMarkers = mergedMarkers,
+        )
+    }
+}
+
 class KairoStore(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val snapshotFile = File(context.filesDir, "kairo_library_v1.json")
     private val writeLock = Any()
+    private val persistSignals = Channel<Unit>(Channel.CONFLATED)
 
-    private val _library = MutableStateFlow(loadInitialSnapshot())
+    @Volatile
+    private var snapshotLoaded = false
+
+    private val _library = MutableStateFlow(KairoLibrarySnapshot())
     val library: StateFlow<KairoLibrarySnapshot> = _library.asStateFlow()
+
+    private val _isLibraryReady = MutableStateFlow(false)
+    val isLibraryReady: StateFlow<Boolean> = _isLibraryReady.asStateFlow()
 
     private val _settings = MutableStateFlow(KairoSettings())
     val settings: StateFlow<KairoSettings> = _settings.asStateFlow()
@@ -96,6 +165,7 @@ class KairoStore(private val context: Context) {
 
     init {
         scope.launch {
+            ensureSnapshotLoadedLocked()
             val prefs = context.kairoDataStore.data.first()
             _settings.value = KairoSettings(
                 accent = prefs[Keys.ACCENT]?.let { runCatching { KairoAccent.valueOf(it) }.getOrNull() }
@@ -123,6 +193,22 @@ class KairoStore(private val context: Context) {
                 lowPowerMode = prefs[Keys.LOW_POWER_MODE] ?: false,
             )
         }
+        scope.launch {
+            for (signal in persistSignals) {
+                writeLatestSnapshotLocked()
+            }
+        }
+    }
+
+    private fun ensureSnapshotLoadedLocked() {
+        if (snapshotLoaded) return
+        synchronized(writeLock) {
+            if (!snapshotLoaded) {
+                _library.value = loadInitialSnapshot()
+                snapshotLoaded = true
+                _isLibraryReady.value = true
+            }
+        }
     }
 
     private fun loadInitialSnapshot(): KairoLibrarySnapshot {
@@ -130,25 +216,35 @@ class KairoStore(private val context: Context) {
         return try {
             val text = snapshotFile.readText(Charsets.UTF_8)
             KairoJson.decodeFromString<KairoLibrarySnapshot>(text)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            KairoDiagnosticLog.record("STORE", "Falha ao ler snapshot local", t)
             KairoLibrarySnapshot()
+        }
+    }
+
+    private fun writeLatestSnapshotLocked() {
+        synchronized(writeLock) {
+            runCatching {
+                val latest = _library.value
+                val json = KairoJson.encodeToString(KairoLibrarySnapshot.serializer(), latest)
+                val tmp = File(context.filesDir, "kairo_library_v1.tmp")
+                tmp.writeText(json, Charsets.UTF_8)
+                if (!tmp.renameTo(snapshotFile)) {
+                    tmp.copyTo(snapshotFile, overwrite = true)
+                    tmp.delete()
+                }
+            }.onFailure { t ->
+                KairoDiagnosticLog.record("STORE", "Falha ao gravar snapshot local", t)
+            }
         }
     }
 
     private fun updateLibrary(transform: (KairoLibrarySnapshot) -> KairoLibrarySnapshot) {
         synchronized(writeLock) {
-            val updated = transform(_library.value)
-            _library.value = updated
-            scope.launch {
-                synchronized(writeLock) {
-                    runCatching {
-                        val tmp = File(context.filesDir, "kairo_library_v1.tmp")
-                        tmp.writeText(KairoJson.encodeToString(KairoLibrarySnapshot.serializer(), updated), Charsets.UTF_8)
-                        tmp.renameTo(snapshotFile)
-                    }
-                }
-            }
+            ensureSnapshotLoadedLocked()
+            _library.value = transform(_library.value)
         }
+        persistSignals.trySend(Unit)
     }
 
     fun updateSettings(transform: (KairoSettings) -> KairoSettings) {
@@ -470,5 +566,38 @@ class KairoStore(private val context: Context) {
                 else -> cur
             }
         }
+    }
+
+    /* ---------- Backup & Restore (.json) ---------- */
+
+    fun exportBackupJson(appVersion: String): String {
+        val snap = synchronized(writeLock) {
+            ensureSnapshotLoadedLocked()
+            _library.value
+        }
+        val cleanSnap = snap.copy(
+            downloadedChapters = emptyList(),
+            downloadedAudio = emptyList(),
+            downloadedAnimes = emptyList(),
+        )
+        val envelope = KairoBackupEnvelope(
+            formatVersion = 1,
+            exportedAtMs = System.currentTimeMillis(),
+            appVersion = appVersion,
+            library = cleanSnap,
+        )
+        return KairoJson.encodeToString(KairoBackupEnvelope.serializer(), envelope)
+    }
+
+    fun importBackupJson(rawJson: String): LibraryBackupSummary? {
+        val imported = LibraryBackupPolicy.decodeBackupSnapshot(rawJson) ?: return null
+        updateLibrary { cur -> LibraryBackupPolicy.mergeSnapshots(cur, imported) }
+        return LibraryBackupSummary(
+            favorites = imported.favorites.size,
+            channels = imported.followedChannels.size,
+            playlists = imported.playlists.size,
+            tracks = imported.savedTracks.size,
+            podcasts = imported.subscribedPodcasts.size,
+        )
     }
 }

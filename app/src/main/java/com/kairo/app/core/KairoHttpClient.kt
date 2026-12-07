@@ -249,6 +249,7 @@ class KairoHttpClient(context: Context) {
         headers.forEach { (k, v) -> rb.header(k, v) }
         client.newCall(rb.build()).execute().use { res ->
             if (!res.isSuccessful) {
+                KairoDiagnosticLog.record("HTTP", "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
                 throw HttpException(res.code, "HTTP ${res.code} em $url")
             }
             res.body?.string().orEmpty()
@@ -285,6 +286,7 @@ class KairoHttpClient(context: Context) {
         client.newCall(rb.build()).execute().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
+                KairoDiagnosticLog.record("HTTP", "POST ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
                 throw HttpException(res.code, "HTTP ${res.code} em $url", body)
             }
             body
@@ -340,6 +342,7 @@ class KairoHttpClient(context: Context) {
             client.newCall(rb.build()).execute().use { res ->
                 if (res.code == 416 && pos > 0L) return@withContext out.toByteArray()
                 if (!res.isSuccessful) {
+                    KairoDiagnosticLog.record("HTTP", "CHUNK ${res.code} ${KairoDiagnosticLog.hostSummary(chunkUrl)}")
                     throw HttpException(res.code, "HTTP ${res.code} em $chunkUrl")
                 }
                 if (knownTotal <= 0L) {
@@ -368,6 +371,7 @@ class KairoHttpClient(context: Context) {
         headers.forEach { (k, v) -> rb.header(k, v) }
         client.newCall(rb.build()).execute().use { res ->
             if (!res.isSuccessful) {
+                KairoDiagnosticLog.record("HTTP", "BYTES ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
                 throw HttpException(res.code, "HTTP ${res.code} em $url")
             }
             res.body?.bytes() ?: ByteArray(0)

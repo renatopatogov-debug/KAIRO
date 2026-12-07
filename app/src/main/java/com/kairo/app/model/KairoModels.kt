@@ -431,3 +431,11 @@ data class KairoLibrarySnapshot(
     val recentYouTubeSearches: List<String> = emptyList(),
     val recentOmniSearches: List<String> = emptyList(),
 )
+
+@Serializable
+data class KairoBackupEnvelope(
+    val formatVersion: Int = 1,
+    val exportedAtMs: Long = 0L,
+    val appVersion: String = "",
+    val library: KairoLibrarySnapshot,
+)

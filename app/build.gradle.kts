@@ -9,8 +9,8 @@ fun gradleOrEnv(name: String): String? =
     (findProperty(name) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
-val kairoVersionCode = gradleOrEnv("KAIRO_VERSION_CODE")?.toIntOrNull() ?: 10102
-val kairoVersionName = gradleOrEnv("KAIRO_VERSION_NAME") ?: "1.1.2"
+val kairoVersionCode = gradleOrEnv("KAIRO_VERSION_CODE")?.toIntOrNull() ?: 10200
+val kairoVersionName = gradleOrEnv("KAIRO_VERSION_NAME") ?: "1.2.0"
 
 val releaseKeystorePath = gradleOrEnv("ANDROID_KEYSTORE_PATH")
 val releaseKeystorePassword = gradleOrEnv("ANDROID_KEYSTORE_PASSWORD")
@@ -139,6 +139,7 @@ dependencies {
     // Unit Tests
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

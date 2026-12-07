@@ -5,6 +5,10 @@ import com.kairo.app.core.AnimeOfflinePolicy
 import com.kairo.app.core.AppUpdateVersionPolicy
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.GitHubReleaseAssetDto
+import com.kairo.app.core.KairoDiagnosticLog
+import com.kairo.app.core.KairoJson
+import com.kairo.app.core.KairoSecretVault
+import com.kairo.app.core.LibraryBackupPolicy
 import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.PodcastProgressPolicy
@@ -13,7 +17,12 @@ import com.kairo.app.core.SmartCachePolicy
 import com.kairo.app.core.YoutubeChunkRangePlanner
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
+import com.kairo.app.model.ContinueItem
+import com.kairo.app.model.ContinueMediaType
+import com.kairo.app.model.DownloadedMangaChapter
+import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
+import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.VideoStreamCandidate
@@ -760,5 +769,83 @@ class KairoSlice3UnitTests {
             ),
             pages,
         )
+    }
+
+    @Test
+    fun `KairoDiagnosticLog redacts cookies and query tokens and bounds entries`() {
+        KairoDiagnosticLog.clearMemory()
+        val raw = "GET https://music.youtube.com/api?key=SECRET123&token=ABC SAPISID=xyz987; Cookie: foo=bar"
+        val redacted = KairoDiagnosticLog.redactSecrets(raw)
+        assertFalse(redacted.contains("SECRET123"))
+        assertFalse(redacted.contains("ABC"))
+        assertFalse(redacted.contains("xyz987"))
+        assertTrue(redacted.contains("[REDACTED]"))
+
+        assertEquals("api.mangadex.org/manga/abc", KairoDiagnosticLog.hostSummary("https://api.mangadex.org/manga/abc?limit=10"))
+
+        repeat(150) { i ->
+            KairoDiagnosticLog.record("HTTP", "event_$i", nowMs = 1_700_000_000_000L + i)
+        }
+        val lines = KairoDiagnosticLog.snapshotLines()
+        assertEquals(120, lines.size)
+        assertTrue(lines.first().contains("event_30"))
+        assertTrue(lines.last().contains("event_149"))
+        KairoDiagnosticLog.clearMemory()
+
+        assertTrue(KairoSecretVault.isEncryptedEnvelope("enc_v1:abc:def"))
+        assertFalse(KairoSecretVault.isEncryptedEnvelope("SAPISID=legacy_plain"))
+    }
+
+    @Test
+    fun `LibraryBackupPolicy merges user data cleanly without overwriting local device downloads`() {
+        val localDl = DownloadedMangaChapter(
+            chapterId = "ch_local_1",
+            mangaId = "mg_1",
+            mangaTitle = "Local Manga",
+            label = "Cap. 1",
+            pageCount = 12,
+            sizeBytes = 4096L,
+            localDir = "/data/user/0/com.kairo.app/files/offline/manga/ch1",
+        )
+        val foreignDl = DownloadedMangaChapter(
+            chapterId = "ch_other_phone",
+            mangaId = "mg_2",
+            mangaTitle = "Other Phone Manga",
+            label = "Cap. 99",
+            pageCount = 20,
+            sizeBytes = 8192L,
+            localDir = "/data/user/0/other.device/ch99",
+        )
+        val current = KairoLibrarySnapshot(
+            favorites = listOf(FavoriteItem("fav1", ContinueMediaType.ANIME, "Local Anime")),
+            followedChannels = listOf(FollowedChannel("UC1", "Canal Local")),
+            downloadedChapters = listOf(localDl),
+            knownContentMarkers = mapOf("anime:fav1" to "ep:5"),
+        )
+        val imported = KairoLibrarySnapshot(
+            continueItems = listOf(ContinueItem("c2", ContinueMediaType.MANGA, "Manga 2", "Cap 10", updatedAtMs = 500L)),
+            favorites = listOf(
+                FavoriteItem("fav1", ContinueMediaType.ANIME, "Duplicate"),
+                FavoriteItem("fav2", ContinueMediaType.MANGA, "Imported Manga"),
+            ),
+            followedChannels = listOf(FollowedChannel("UC2", "Canal Importado")),
+            downloadedChapters = listOf(foreignDl),
+            knownContentMarkers = mapOf("anime:fav1" to "ep:1", "manga:fav2" to "42"),
+        )
+
+        val envelopeJson = """
+            {"formatVersion":1,"exportedAtMs":1000,"appVersion":"1.1.2","library":${
+            KairoJson.encodeToString(KairoLibrarySnapshot.serializer(), imported)
+        }}
+        """.trimIndent()
+        val decoded = LibraryBackupPolicy.decodeBackupSnapshot(envelopeJson)
+        assertNotNull(decoded)
+
+        val merged = LibraryBackupPolicy.mergeSnapshots(current, decoded!!)
+        assertEquals(listOf("fav1", "fav2"), merged.favorites.map { it.id })
+        assertEquals(listOf("UC1", "UC2"), merged.followedChannels.map { it.channelId })
+        assertEquals(listOf("ch_local_1"), merged.downloadedChapters.map { it.chapterId })
+        assertEquals("ep:5", merged.knownContentMarkers["anime:fav1"])
+        assertEquals("42", merged.knownContentMarkers["manga:fav2"])
     }
 }

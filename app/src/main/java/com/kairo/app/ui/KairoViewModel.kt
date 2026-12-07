@@ -3,7 +3,10 @@ package com.kairo.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kairo.app.BuildConfig
 import com.kairo.app.KairoApplication
+import com.kairo.app.core.KairoDiagnosticLog
+import com.kairo.app.core.KairoReleaseMonitor
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.ReleaseAlertPolicy
 import com.kairo.app.model.AnimeAudioPref
@@ -96,6 +99,7 @@ data class MangaReaderSession(
 data class OmniSearchState(
     val query: String = "",
     val isLoading: Boolean = false,
+    val remoteError: String? = null,
     val continueItems: List<ContinueItem> = emptyList(),
     val favorites: List<FavoriteItem> = emptyList(),
     val savedTracks: List<MusicTrack> = emptyList(),
@@ -135,11 +139,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedAnime = MutableStateFlow<AnimeDetailData?>(null)
     val selectedAnime: StateFlow<AnimeDetailData?> = _selectedAnime.asStateFlow()
 
+    private val _animeDetailError = MutableStateFlow<String?>(null)
+    val animeDetailError: StateFlow<String?> = _animeDetailError.asStateFlow()
+
     private val _animeDetailLoading = MutableStateFlow(false)
     val animeDetailLoading: StateFlow<Boolean> = _animeDetailLoading.asStateFlow()
 
     private val _selectedManga = MutableStateFlow<MangaDetailData?>(null)
     val selectedManga: StateFlow<MangaDetailData?> = _selectedManga.asStateFlow()
+
+    private val _mangaDetailError = MutableStateFlow<String?>(null)
+    val mangaDetailError: StateFlow<String?> = _mangaDetailError.asStateFlow()
 
     private val _mangaDetailLoading = MutableStateFlow(false)
     val mangaDetailLoading: StateFlow<Boolean> = _mangaDetailLoading.asStateFlow()
@@ -174,6 +184,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val ytChannelResults: StateFlow<List<FollowedChannel>> = _ytChannelResults.asStateFlow()
     private val _ytLoading = MutableStateFlow(false)
     val ytLoading: StateFlow<Boolean> = _ytLoading.asStateFlow()
+    private val _ytError = MutableStateFlow<String?>(null)
+    val ytError: StateFlow<String?> = _ytError.asStateFlow()
     private val _selectedYouTubeChannel = MutableStateFlow<YouTubeChannelDetail?>(null)
     val selectedYouTubeChannel: StateFlow<YouTubeChannelDetail?> = _selectedYouTubeChannel.asStateFlow()
     private val _ytChannelLoading = MutableStateFlow(false)
@@ -188,6 +200,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val selectedAnimeCategoryId: StateFlow<String?> = _selectedAnimeCategoryId.asStateFlow()
     private val _animeLoading = MutableStateFlow(false)
     val animeLoading: StateFlow<Boolean> = _animeLoading.asStateFlow()
+    private val _animeError = MutableStateFlow<String?>(null)
+    val animeError: StateFlow<String?> = _animeError.asStateFlow()
 
     // Tab Data: Mangas
     private val _mangaCatalog = MutableStateFlow<List<MangaItem>>(emptyList())
@@ -196,6 +210,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val mangaFilter: StateFlow<MangaFilter> = _mangaFilter.asStateFlow()
     private val _mangaLoading = MutableStateFlow(false)
     val mangaLoading: StateFlow<Boolean> = _mangaLoading.asStateFlow()
+    private val _mangaError = MutableStateFlow<String?>(null)
+    val mangaError: StateFlow<String?> = _mangaError.asStateFlow()
+
+    private var lastYtSearchQuery: String = ""
+    private var lastAnimeSearchQuery: String = ""
+    private var lastMangaSearchQuery: String = ""
+    private var lastAnimeDetailTarget: Pair<AnimeItem, Int?>? = null
+    private var lastMangaDetailTarget: Triple<MangaItem, String, String?>? = null
 
     // Tab Data: Music
     private val _musicSearchFilter = MutableStateFlow(MusicSearchFilter.ALL)
@@ -448,27 +470,44 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
             val cfg = store.settings.value
             coroutineScope {
+                var hadRemoteFailure = false
                 val ytTask = async {
-                    runCatching { app.youtubeProvider.search(q, cfg.youtubeEndpoint, cfg.youtubeMode) }.getOrNull()
+                    runCatching { app.youtubeProvider.search(q, cfg.youtubeEndpoint, cfg.youtubeMode) }
+                        .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro YouTube '$q'", it) }
+                        .getOrNull()
                 }
                 val animeTask = async {
-                    runCatching { app.animeProvider.searchAnimes(q, 12) }.getOrDefault(emptyList())
+                    runCatching { app.animeProvider.searchAnimes(q, 12) }
+                        .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro Animes '$q'", it) }
+                        .getOrDefault(emptyList())
                 }
                 val mangaTask = async {
-                    runCatching { app.mangaProvider.searchMangas(q, 0, 12) }.getOrDefault(emptyList())
+                    runCatching { app.mangaProvider.searchMangas(q, 0, 12) }
+                        .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro Mangás '$q'", it) }
+                        .getOrDefault(emptyList())
                 }
                 val musicTask = async {
-                    runCatching { app.musicProvider.searchMusic(q, cfg.musicEndpoint, cfg.youtubeEndpoint) }.getOrDefault(emptyList())
+                    runCatching { app.musicProvider.searchMusic(q, cfg.musicEndpoint, cfg.youtubeEndpoint) }
+                        .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro Música '$q'", it) }
+                        .getOrDefault(emptyList())
                 }
                 val yt = ytTask.await()
+                val an = animeTask.await()
+                val mg = mangaTask.await()
+                val mu = musicTask.await()
+                if (yt == null) hadRemoteFailure = true
                 val cur = _omniResults.value
                 if (cur.query == q) {
+                    val allRemoteEmpty = yt?.videos.isNullOrEmpty() && an.isEmpty() && mg.isEmpty() && mu.isEmpty()
                     _omniResults.value = cur.copy(
                         isLoading = false,
+                        remoteError = if (hadRemoteFailure && allRemoteEmpty) {
+                            "Falha na busca remota. Verifique sua conexão e tente novamente."
+                        } else null,
                         youtube = yt?.videos ?: emptyList(),
-                        animes = animeTask.await(),
-                        mangas = mangaTask.await(),
-                        music = musicTask.await(),
+                        animes = an,
+                        mangas = mg,
+                        music = mu,
                     )
                 }
             }
@@ -506,7 +545,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchYouTube(query: String) {
+        lastYtSearchQuery = query.trim()
         if (query.isBlank()) {
+            _ytError.value = null
             _ytSearchResults.value = emptyList()
             _ytChannelResults.value = emptyList()
             return
@@ -526,14 +567,26 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _ytLoading.value = true
+            _ytError.value = null
             val cfg = store.settings.value
             val res = runCatching {
                 app.youtubeProvider.search(query, cfg.youtubeEndpoint, cfg.youtubeMode)
+            }.onFailure { t ->
+                KairoDiagnosticLog.record("YT", "Falha na busca '$query'", t)
             }.getOrNull()
             _ytSearchResults.value = res?.videos ?: emptyList()
             _ytChannelResults.value = res?.channels ?: emptyList()
+            _ytError.value = if (res == null) "Falha ao buscar no YouTube. Verifique a conexão." else null
             _ytLoading.value = false
             store.addSearchHistory("youtube", query)
+        }
+    }
+
+    fun retryYouTubeSearch() {
+        if (lastYtSearchQuery.isNotBlank()) {
+            searchYouTube(lastYtSearchQuery)
+        } else {
+            refreshYouTubeFeeds()
         }
     }
 
@@ -618,6 +671,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             if (cur.ytVideo?.videoId == video.videoId) {
                 val defaultIdx = YouTubeQualityPolicy.selectDefaultVideoIndex(streams, cfg.videoDataSaver)
                 _videoSession.value = if (streams.isEmpty()) {
+                    KairoDiagnosticLog.record("YT", "Sem streams para ${video.videoId}")
                     cur.copy(isLoading = false, error = "Nenhum stream encontrado para este vídeo. Verifique a instância Piped/Invidious nos Ajustes.")
                 } else {
                     cur.copy(streams = streams, selectedStreamIdx = defaultIdx, isLoading = false, error = null)
@@ -639,14 +693,22 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         if (offlineManager.offlineMode.value) return
         val cat = if (resetCategory) null else categoryId
         _selectedAnimeCategoryId.value = cat
+        lastAnimeSearchQuery = ""
         viewModelScope.launch {
             _animeLoading.value = true
+            _animeError.value = null
             val pref = store.settings.value.animeAudioPref
-            _animeCatalog.value = if (cat != null) {
-                app.animeProvider.fetchByCategory(cat, 0, 24, pref)
-            } else {
-                app.animeProvider.fetchLatest(0, 24, pref)
+            val result = runCatching {
+                if (cat != null) app.animeProvider.fetchByCategory(cat, 0, 24, pref)
+                else app.animeProvider.fetchLatest(0, 24, pref)
+            }.onFailure { t ->
+                KairoDiagnosticLog.record("ANIME", "Erro ao carregar catálogo", t)
             }
+            val list = result.getOrDefault(emptyList())
+            _animeCatalog.value = list
+            _animeError.value = if (result.isFailure || (cat == null && list.isEmpty())) {
+                "Não foi possível carregar animes agora. Toque para tentar novamente."
+            } else null
             _animeLoading.value = false
         }
     }
@@ -657,19 +719,32 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchAnimes(query: String) {
+        lastAnimeSearchQuery = query.trim()
         if (query.isBlank()) {
             loadAnimeCatalog()
             return
         }
         viewModelScope.launch {
             _animeLoading.value = true
-            _animeCatalog.value = app.animeProvider.searchAnimes(query, 24)
+            _animeError.value = null
+            val result = runCatching { app.animeProvider.searchAnimes(query, 24) }
+                .onFailure { t -> KairoDiagnosticLog.record("ANIME", "Erro busca '$query'", t) }
+            val list = result.getOrDefault(emptyList())
+            _animeCatalog.value = list
+            _animeError.value = if (result.isFailure) "Falha ao buscar animes. Tente novamente." else null
             _animeLoading.value = false
         }
     }
 
+    fun retryAnimes() {
+        if (lastAnimeSearchQuery.isNotBlank()) searchAnimes(lastAnimeSearchQuery)
+        else loadAnimeCatalog()
+    }
+
     fun openAnimeDetail(item: AnimeItem, upstreamTid: Int? = null) {
+        lastAnimeDetailTarget = item to upstreamTid
         _animeDetailLoading.value = true
+        _animeDetailError.value = null
         val prev = _selectedAnime.value
         _selectedAnime.value = if (prev != null && prev.anime.id == item.id && upstreamTid != null) {
             prev.copy(selectedSeasonTid = upstreamTid)
@@ -677,12 +752,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             AnimeDetailData(item, emptyList(), emptyList(), selectedSeasonTid = upstreamTid)
         }
         viewModelScope.launch {
-            val detail = runCatching { app.animeProvider.fetchAnimeDetail(item, upstreamTid) }.getOrNull()
+            val res = runCatching { app.animeProvider.fetchAnimeDetail(item, upstreamTid) }
+                .onFailure { t -> KairoDiagnosticLog.record("ANIME", "Falha detalhe '${item.id}'", t) }
+            val detail = res.getOrNull()
             if (detail != null) {
                 _selectedAnime.value = detail
+                _animeDetailError.value = if (detail.episodes.isEmpty()) "Nenhum episódio retornado por esta fonte." else null
                 detail.episodes.maxByOrNull { it.number }?.let { ep ->
                     store.updateKnownContentMarkers(mapOf("anime:${detail.anime.id}" to "ep:${ep.number}"))
                 }
+            } else {
+                _animeDetailError.value = "Falha de rede ao carregar este anime."
             }
             _animeDetailLoading.value = false
             // Stage 2 (non-blocking): enrich PT-BR episode titles (ani.zip) + recommendations
@@ -693,6 +773,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun retryAnimeDetail() {
+        val target = lastAnimeDetailTarget ?: return
+        openAnimeDetail(target.first, target.second)
     }
 
     fun selectAnimeSeason(season: AnimeSeason) {
@@ -802,6 +887,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val cur = _videoSession.value ?: return@launch
             if (cur.animeEpisode?.id == episode.id) {
                 _videoSession.value = if (streams.isEmpty()) {
+                    KairoDiagnosticLog.record("ANIME", "Sem streams (${anime.source}) para '${anime.title}' Ep.${episode.number}")
                     cur.copy(isLoading = false, error = "Nenhuma fonte de vídeo disponível para este episódio.")
                 } else {
                     cur.copy(streams = streams, isLoading = false, error = null)
@@ -850,6 +936,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     isLoading = false,
                 )
             } else {
+                KairoDiagnosticLog.record("ANIME", "Failover vazio para '${anime.title}' Ep.${ep.number}")
                 _videoSession.value = latest.copy(
                     failoverAttempted = true,
                     isLoading = false,
@@ -972,27 +1059,47 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun loadMangaCatalog(filter: MangaFilter = _mangaFilter.value) {
         if (offlineManager.offlineMode.value) return
         _mangaFilter.value = filter
+        lastMangaSearchQuery = ""
         viewModelScope.launch {
             _mangaLoading.value = true
-            _mangaCatalog.value = app.mangaProvider.popularMangas(0, 24, filter)
+            _mangaError.value = null
+            val res = runCatching { app.mangaProvider.popularMangas(0, 24, filter) }
+                .onFailure { t -> KairoDiagnosticLog.record("MANGA", "Erro ao carregar catálogo", t) }
+            val list = res.getOrDefault(emptyList())
+            _mangaCatalog.value = list
+            _mangaError.value = if (res.isFailure || (filter.status == null && filter.demographic == null && list.isEmpty())) {
+                "Falha ao carregar catálogo de mangás. Toque para tentar novamente."
+            } else null
             _mangaLoading.value = false
         }
     }
 
     fun searchMangas(query: String) {
+        lastMangaSearchQuery = query.trim()
         if (query.isBlank()) {
             loadMangaCatalog()
             return
         }
         viewModelScope.launch {
             _mangaLoading.value = true
-            _mangaCatalog.value = app.mangaProvider.searchMangas(query, 0, 24, _mangaFilter.value.copy(sort = "relevance"))
+            _mangaError.value = null
+            val res = runCatching { app.mangaProvider.searchMangas(query, 0, 24, _mangaFilter.value.copy(sort = "relevance")) }
+                .onFailure { t -> KairoDiagnosticLog.record("MANGA", "Erro busca '$query'", t) }
+            _mangaCatalog.value = res.getOrDefault(emptyList())
+            _mangaError.value = if (res.isFailure) "Falha ao buscar mangás. Tente novamente." else null
             _mangaLoading.value = false
         }
     }
 
+    fun retryMangas() {
+        if (lastMangaSearchQuery.isNotBlank()) searchMangas(lastMangaSearchQuery)
+        else loadMangaCatalog()
+    }
+
     fun openMangaDetail(manga: MangaItem, lang: String = "pt-br", forceSource: String? = null) {
+        lastMangaDetailTarget = Triple(manga, lang, forceSource)
         _mangaDetailLoading.value = true
+        _mangaDetailError.value = null
         _selectedManga.value = MangaDetailData(
             manga = manga,
             author = null,
@@ -1002,13 +1109,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             langTotals = emptyMap(),
         )
         viewModelScope.launch {
-            val detail = runCatching { app.mangaProvider.mangaDetail(manga.id, lang, forceSource) }.getOrNull()
+            val res = runCatching { app.mangaProvider.mangaDetail(manga.id, lang, forceSource) }
+                .onFailure { t -> KairoDiagnosticLog.record("MANGA", "Falha detalhe '${manga.id}' ($lang/${forceSource ?: "auto"})", t) }
+            val detail = res.getOrNull()
             if (detail != null) {
                 _selectedManga.value = detail
                 val latest = detail.chapters.maxByOrNull { it.number?.toDoubleOrNull() ?: -1.0 } ?: detail.chapters.lastOrNull()
                 if (latest != null) {
                     store.updateKnownContentMarkers(mapOf("manga:${detail.manga.id}" to (latest.number ?: latest.id)))
                 }
+            } else {
+                _mangaDetailError.value = "Falha ao carregar capítulos desta obra."
             }
             _mangaDetailLoading.value = false
             // Stage 2 (non-blocking): load all language totals, fallback cover & recommendations
@@ -1019,6 +1130,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun retryMangaDetail() {
+        val target = lastMangaDetailTarget ?: return
+        openMangaDetail(target.first, target.second, target.third)
     }
 
     fun switchMangaLanguage(lang: String) {
@@ -1538,7 +1654,23 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
     fun setUseDoh(enabled: Boolean) = store.updateSettings { it.copy(useDoh = enabled) }
-    fun setNotifyNewReleases(enabled: Boolean) = store.updateSettings { it.copy(notifyNewReleases = enabled) }
+    fun setNotifyNewReleases(enabled: Boolean) {
+        store.updateSettings { it.copy(notifyNewReleases = enabled) }
+        KairoReleaseMonitor.syncBackgroundSchedule(app, enabled)
+    }
+
+    fun exportLibraryBackupJson(): String = store.exportBackupJson(BuildConfig.VERSION_NAME)
+
+    fun importLibraryBackupJson(rawJson: String): Boolean {
+        val summary = store.importBackupJson(rawJson)
+        return if (summary != null) {
+            showToast("Backup restaurado · ${summary.favorites} favs · ${summary.playlists} playlists")
+            true
+        } else {
+            showToast("Arquivo de backup inválido")
+            false
+        }
+    }
 
     fun checkFavoriteReleases(manual: Boolean = false) {
         if (releaseCheckJob?.isActive == true) return
@@ -1546,88 +1678,18 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
         releaseCheckJob = viewModelScope.launch {
             if (manual) _releaseCheckStatus.value = "Verificando favoritos e podcasts..."
-            val lib = store.library.value
-            val known = lib.knownContentMarkers
-            val markerUpdates = LinkedHashMap<String, String>()
-            val alerts = ArrayList<Triple<Int, String, String>>()
-
-            val animeFavs = lib.favorites.filter { it.mediaType == ContinueMediaType.ANIME }.take(4)
-            val mangaFavs = lib.favorites.filter { it.mediaType == ContinueMediaType.MANGA }.take(4)
-            val podcastSubs = lib.subscribedPodcasts.take(4)
-
-            if (animeFavs.isEmpty() && mangaFavs.isEmpty() && podcastSubs.isEmpty()) {
-                if (manual) {
-                    _releaseCheckStatus.value = "Favorite animes/mangás ou siga podcasts para receber alertas."
-                }
-                return@launch
-            }
-
-            coroutineScope {
-                val animeJobs = animeFavs.map { fav ->
-                    async {
-                        val anime = AnimeItem(
-                            id = fav.id,
-                            source = fav.source ?: "otakulogia",
-                            upstreamCid = fav.numericCid ?: 0,
-                            sfhdSeriesId = AnimeProvider.restoreSeriesId(fav.id, fav.source),
-                            title = fav.title,
-                            posterUrl = fav.coverUrl,
-                        )
-                        val detail = runCatching { app.animeProvider.fetchAnimeDetail(anime) }.getOrNull() ?: return@async null
-                        val latestEp = detail.episodes.maxByOrNull { it.number } ?: return@async null
-                        val key = "anime:${fav.id}"
-                        val marker = "ep:${latestEp.number}"
-                        val isNew = ReleaseAlertPolicy.evaluateMarker(known, key, marker)
-                        Triple(key, marker, Triple(isNew, fav.title, "Novo episódio disponível: Ep. ${latestEp.number}"))
-                    }
-                }
-                val mangaJobs = mangaFavs.map { fav ->
-                    async {
-                        val detail = runCatching { app.mangaProvider.mangaDetail(fav.id, "pt-br") }.getOrNull() ?: return@async null
-                        val latest = detail.chapters.maxByOrNull { it.number?.toDoubleOrNull() ?: -1.0 }
-                            ?: detail.chapters.lastOrNull()
-                            ?: return@async null
-                        val key = "manga:${fav.id}"
-                        val marker = latest.number ?: latest.id
-                        val isNew = ReleaseAlertPolicy.evaluateMarker(known, key, marker)
-                        Triple(key, marker, Triple(isNew, fav.title, "Novo capítulo: Cap. ${latest.number ?: latest.title}"))
-                    }
-                }
-                val podJobs = podcastSubs.map { show ->
-                    async {
-                        val (_, eps) = runCatching { app.musicProvider.fetchPodcastShow(show.browseId, show) }.getOrNull()
-                            ?: return@async null
-                        val latest = eps.firstOrNull() ?: return@async null
-                        val key = "podcast:${show.browseId}"
-                        val marker = "pod:${latest.videoId}"
-                        val isNew = ReleaseAlertPolicy.evaluateMarker(known, key, marker)
-                        Triple(key, marker, Triple(isNew, show.title, "Novo episódio: ${latest.title}"))
-                    }
-                }
-
-                (animeJobs.awaitAll() + mangaJobs.awaitAll() + podJobs.awaitAll())
-                    .filterNotNull()
-                    .forEach { (key, marker, alertInfo) ->
-                        markerUpdates[key] = marker
-                        if (alertInfo.first) {
-                            alerts.add(Triple(key.hashCode(), alertInfo.second, alertInfo.third))
-                        }
-                    }
-            }
-
-            if (markerUpdates.isNotEmpty()) {
-                store.updateKnownContentMarkers(markerUpdates)
-            }
-            if (store.settings.value.notifyNewReleases) {
-                alerts.take(3).forEach { (id, title, msg) ->
-                    app.notifications.notifyNewRelease(id, title, msg)
-                }
-            }
+            val res = KairoReleaseMonitor.checkAll(
+                store = store,
+                animeProvider = app.animeProvider,
+                mangaProvider = app.mangaProvider,
+                musicProvider = app.musicProvider,
+                notifications = app.notifications,
+            )
             if (manual) {
-                _releaseCheckStatus.value = if (alerts.isEmpty()) {
-                    "Tudo em dia (${markerUpdates.size} itens verificados)."
-                } else {
-                    "${alerts.size} novidade(s) encontrada(s)!"
+                _releaseCheckStatus.value = when {
+                    res.targetsChecked == 0 -> "Favorite animes/mangás ou siga podcasts para receber alertas."
+                    res.alertsCount == 0 -> "Tudo em dia (${res.targetsChecked} itens verificados)."
+                    else -> "${res.alertsCount} novidade(s) encontrada(s)!"
                 }
             }
         }

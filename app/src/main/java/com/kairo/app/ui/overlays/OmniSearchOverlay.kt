@@ -107,6 +107,7 @@ fun OmniSearchOverlay(
     downloadedAudioIds: Set<String>,
     recentSearches: List<String> = emptyList(),
     onQueryChange: (String) -> Unit,
+    onRetry: (String) -> Unit = {},
     onRecordHistory: (String) -> Unit = {},
     onClearHistory: () -> Unit = {},
     onResumeContinue: (ContinueItem) -> Unit,
@@ -420,7 +421,11 @@ fun OmniSearchOverlay(
                 state.downloadedChapters.isEmpty()
             if (nothingRemote && nothingLibrary) {
                 item(key = "none") {
-                    EmptyBox("Nada encontrado para \"${state.query}\".")
+                    EmptyBox(
+                        message = state.remoteError ?: "Nada encontrado para \"${state.query}\".",
+                        actionLabel = if (state.remoteError != null) "TENTAR NOVAMENTE" else null,
+                        onAction = { onRetry(state.query) },
+                    )
                 }
             }
         }

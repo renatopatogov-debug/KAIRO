@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="kairo_google_session.xml" />
+    <exclude domain="file" path="offline" />
+    <exclude domain="file" path="kairo_last_crash.txt" />
+</full-backup-content>
