@@ -363,8 +363,10 @@ fun KairoMiniPlayer(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
     progressFlow: StateFlow<PlaybackProgress>? = null,
+    onReturnToVideo: (() -> Unit)? = null,
 ) {
     val track = audio.currentTrack ?: return
+    val isBackgroundVideo = track.source.equals("youtube", ignoreCase = true)
     val accent = LocalKairoAccent.current
     val lowPower = LocalKairoLowPower.current
     val angle = if (audio.isPlaying && !lowPower) {
@@ -433,8 +435,10 @@ fun KairoMiniPlayer(
                 val status = when {
                     audio.error != null -> "ERRO"
                     audio.isBuffering -> "CARREGANDO"
+                    isBackgroundVideo && audio.isPlaying -> "VÍDEO · 2º PLANO"
                     audio.isPlaying -> "TOCANDO"
                     audio.pausedByVideo -> "PAUSADO (VÍDEO)"
+                    isBackgroundVideo -> "VÍDEO PAUSADO"
                     else -> "PAUSADO"
                 }
                 Text(
@@ -448,6 +452,26 @@ fun KairoMiniPlayer(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isBackgroundVideo && onReturnToVideo != null) {
+                    Box(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.18f))
+                            .border(1.dp, accent, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onReturnToVideo)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "VÍDEO",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = KairoColors.Text,
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .height(36.dp)

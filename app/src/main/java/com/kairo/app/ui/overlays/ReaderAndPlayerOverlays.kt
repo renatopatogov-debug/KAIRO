@@ -8,9 +8,11 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,6 +35,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -45,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,13 +61,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -513,7 +524,10 @@ fun VideoPlayerOverlay(
     session: VideoPlayerSession,
     httpClient: KairoHttpClient,
     isInPipMode: Boolean = false,
+    externalAudioPlaying: Boolean = false,
     autoSkipIntro: Boolean = false,
+    onToggleMinimize: ((Boolean) -> Unit)? = null,
+    onAcquireAudioFocus: (() -> Unit)? = null,
     onEnterPip: (() -> Unit)? = null,
     onMoveToBackground: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onSelectStream: (Int) -> Unit,
@@ -529,6 +543,7 @@ fun VideoPlayerOverlay(
         (context.applicationContext as? KairoApplication)?.offlineManager?.getAnimeSimpleCache()
     }
 
+    val isMiniInApp = session.isMinimized && !isInPipMode
     var hudVisible by remember { mutableStateOf(true) }
     var episodeDrawerOpen by remember { mutableStateOf(false) }
     var isLandscape by remember { mutableStateOf(false) }
@@ -543,9 +558,15 @@ fun VideoPlayerOverlay(
     var playerError by remember { mutableStateOf<String?>(null) }
     var lastAutoSkippedSegment by remember(session.animeEpisode?.id) { mutableStateOf<String?>(null) }
 
+    var miniOffsetX by remember { mutableFloatStateOf(-1f) }
+    var miniOffsetY by remember { mutableFloatStateOf(-1f) }
+
     val currentSession by rememberUpdatedState(session)
     val currentOnSelectStream by rememberUpdatedState(onSelectStream)
     val currentOnRequestFailover by rememberUpdatedState(onRequestFailover)
+    val currentOnToggleMinimize by rememberUpdatedState(onToggleMinimize)
+    val currentOnAcquireAudioFocus by rememberUpdatedState(onAcquireAudioFocus)
+    val currentExternalAudioPlaying by rememberUpdatedState(externalAudioPlaying)
     val activeCandidate = session.streams.getOrNull(session.selectedStreamIdx)
 
     val exoPlayer = remember {
@@ -560,13 +581,10 @@ fun VideoPlayerOverlay(
             .build()
     }
 
-    // Orientation + system bar cleanup
+    // Lifecycle cleanup on true exit only (stays alive across fullscreen <-> in-app PiP transitions)
     DisposableEffect(Unit) {
         val window = activity?.window
         val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insets?.hide(WindowInsetsCompat.Type.systemBars())
-
         onDispose {
             onSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
@@ -575,11 +593,29 @@ fun VideoPlayerOverlay(
         }
     }
 
-    LaunchedEffect(isLandscape) {
-        activity?.requestedOrientation = if (isLandscape) {
+    DisposableEffect(isMiniInApp, isInPipMode) {
+        val window = activity?.window
+        val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        if (isMiniInApp) {
+            insets?.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { }
+    }
+
+    LaunchedEffect(isLandscape, isMiniInApp) {
+        activity?.requestedOrientation = if (!isMiniInApp && isLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    LaunchedEffect(externalAudioPlaying) {
+        if (externalAudioPlaying && exoPlayer.isPlaying) {
+            exoPlayer.pause()
         }
     }
 
@@ -729,15 +765,45 @@ fun VideoPlayerOverlay(
 
     val err = session.error ?: playerError
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(KairoColors.Bg),
-    ) {
-        // Video Surface (with double-tap +/-10s & single-tap HUD toggle)
-        Box(
-            modifier = Modifier
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val miniWidthDp = 212.dp
+        val miniHeightDp = 119.dp
+        val miniWPx = with(density) { miniWidthDp.toPx() }
+        val miniHPx = with(density) { miniHeightDp.toPx() }
+        val marginPx = with(density) { 12.dp.toPx() }
+        val topMarginPx = with(density) { 56.dp.toPx() }
+        val bottomMarginPx = with(density) { 142.dp.toPx() }
+        val minX = marginPx
+        val maxX = (constraints.maxWidth.toFloat() - miniWPx - marginPx).coerceAtLeast(minX)
+        val minY = topMarginPx
+        val maxY = (constraints.maxHeight.toFloat() - miniHPx - bottomMarginPx).coerceAtLeast(minY)
+        val resolvedX = (if (miniOffsetX < 0f) maxX else miniOffsetX).coerceIn(minX, maxX)
+        val resolvedY = (if (miniOffsetY < 0f) maxY else miniOffsetY).coerceIn(minY, maxY)
+
+        val surfaceModifier = if (isMiniInApp) {
+            Modifier
+                .offset { IntOffset(resolvedX.roundToInt(), resolvedY.roundToInt()) }
+                .width(miniWidthDp)
+                .height(miniHeightDp)
+                .shadow(14.dp, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black)
+                .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                .pointerInput(maxX, maxY) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val curX = if (miniOffsetX < 0f) maxX else miniOffsetX
+                        val curY = if (miniOffsetY < 0f) maxY else miniOffsetY
+                        miniOffsetX = (curX + dragAmount.x).coerceIn(minX, maxX)
+                        miniOffsetY = (curY + dragAmount.y).coerceIn(minY, maxY)
+                    }
+                }
+                .clickable { currentOnToggleMinimize?.invoke(false) }
+        } else {
+            Modifier
                 .fillMaxSize()
+                .background(KairoColors.Bg)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { hudVisible = !hudVisible },
@@ -747,7 +813,12 @@ fun VideoPlayerOverlay(
                             exoPlayer.seekTo((exoPlayer.currentPosition + delta).coerceAtLeast(0L))
                         },
                     )
-                },
+                }
+        }
+
+        // Video Surface (morphs cleanly between Fullscreen, System PiP & Draggable In-App Mini)
+        Box(
+            modifier = surfaceModifier,
             contentAlignment = Alignment.Center,
         ) {
             AndroidView(
@@ -761,16 +832,84 @@ fun VideoPlayerOverlay(
                         player = exoPlayer
                     }
                 },
-                modifier = if (isLandscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                modifier = if (isMiniInApp || isLandscape || isInPipMode) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                },
             )
 
             if (err == null && (session.isLoading || isBuffering)) {
-                CircularProgressIndicator(color = accent)
+                CircularProgressIndicator(
+                    color = accent,
+                    modifier = if (isMiniInApp) Modifier.size(22.dp) else Modifier,
+                    strokeWidth = if (isMiniInApp) 2.dp else 3.dp,
+                )
+            }
+
+            if (isMiniInApp) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(KairoColors.Bg.copy(alpha = 0.78f))
+                            .clickable {
+                                if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                } else {
+                                    if (currentExternalAudioPlaying) currentOnAcquireAudioFocus?.invoke()
+                                    exoPlayer.play()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (isPlaying) "Pausar" else "Reproduzir",
+                            tint = KairoColors.Text,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(KairoColors.Bg.copy(alpha = 0.78f))
+                            .clickable { onClose() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Fechar mini-player",
+                            tint = KairoColors.Text,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+
+                val miniProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                if (miniProgress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(miniProgress)
+                            .height(2.dp)
+                            .background(accent),
+                    )
+                }
             }
         }
 
-        // Error or message overlay
-        if (err != null) {
+        // Error or message overlay (fullscreen/system PiP only)
+        if (!isMiniInApp && err != null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -783,8 +922,8 @@ fun VideoPlayerOverlay(
             }
         }
 
-        // AniSkip floating chip (hidden when compact PiP window is active)
-        if (activeSkip != null && !isInPipMode) {
+        // AniSkip floating chip (hidden when compact PiP or mini window is active)
+        if (activeSkip != null && !isInPipMode && !isMiniInApp) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -805,7 +944,7 @@ fun VideoPlayerOverlay(
         }
 
         // Top & Bottom Controls HUD (hidden cleanly when Android PiP floating window is active)
-        if (hudVisible && !isInPipMode) {
+        if (hudVisible && !isInPipMode && !isMiniInApp) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -835,6 +974,24 @@ fun VideoPlayerOverlay(
                             onMoveToBackground(
                                 exoPlayer.currentPosition.coerceAtLeast(0L),
                                 exoPlayer.duration.coerceAtLeast(0L),
+                            )
+                        }
+                    }
+                    if (onToggleMinimize != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .clickable { onToggleMinimize(true) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "Minimizar vídeo no app",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -962,7 +1119,7 @@ fun VideoPlayerOverlay(
             }
         }
 
-        if (episodeDrawerOpen && session.animeEpisodesList.isNotEmpty()) {
+        if (episodeDrawerOpen && session.animeEpisodesList.isNotEmpty() && !isMiniInApp) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

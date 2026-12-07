@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -140,8 +141,10 @@ fun FullMusicPlayerOverlay(
     onDeleteOfflineTrack: (String) -> Unit,
     onCollapse: () -> Unit,
     progressFlow: StateFlow<PlaybackProgress>? = null,
+    onReturnToVideo: (() -> Unit)? = null,
 ) {
     val track = audio.currentTrack ?: return
+    val isBackgroundVideo = track.source.equals("youtube", ignoreCase = true)
     val accent = LocalKairoAccent.current
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -441,9 +444,39 @@ fun FullMusicPlayerOverlay(
                 }
             }
 
-            val isLongFormOrPodcast = track.source.equals("podcast", ignoreCase = true) ||
-                totalDurationMs >= 15 * 60_000L
-            if (isLongFormOrPodcast) {
+            if (isBackgroundVideo && onReturnToVideo != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(1.dp, accent, RoundedCornerShape(10.dp))
+                        .clickable { onReturnToVideo() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SmartDisplay,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "VOLTAR PARA O VÍDEO (1º PLANO)",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.5.sp,
+                        color = KairoColors.Text,
+                    )
+                }
+            }
+
+            val isLongFormOrPodcast = !isBackgroundVideo &&
+                (track.source.equals("podcast", ignoreCase = true) || totalDurationMs >= 15 * 60_000L)
+            if (isLongFormOrPodcast || isBackgroundVideo) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

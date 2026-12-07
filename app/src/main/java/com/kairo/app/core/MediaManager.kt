@@ -314,9 +314,13 @@ class MediaManager(
         val track = coordinator.state.currentTrack ?: return
         val startMs = resolveResumeStartMs(track, initialPositionMs)
         emitProgress(startMs, 0L)
-        store.saveOrLikeTrack(track, toggleLike = false)
+        if (!track.source.equals("youtube", ignoreCase = true)) {
+            store.saveOrLikeTrack(track, toggleLike = false)
+            loadLyricsFor(track)
+        } else {
+            _state.value = coordinator.updateLyrics(emptyList(), loading = false)
+        }
         loadAndStartTrack(track, startMs)
-        loadLyricsFor(track)
     }
 
     fun playQueueIndex(index: Int) {
@@ -522,6 +526,18 @@ class MediaManager(
         _state.value = coordinator.releaseVideoFocus()
     }
 
+    fun dismissBackgroundVideoTrack() {
+        resolveJob?.cancel()
+        fadeJob?.cancel()
+        runCatching {
+            controller?.pause()
+            controller?.stop()
+            controller?.clearMediaItems()
+        }
+        _state.value = coordinator.dismissBackgroundVideoTracks()
+        emitProgress(0L, 0L)
+    }
+
     private fun loadLyricsFor(track: MusicTrack) {
         lyricsJob?.cancel()
         _state.value = coordinator.updateLyrics(emptyList(), loading = true)
@@ -589,7 +605,11 @@ class MediaManager(
                     }
                     _state.value = coordinator.updateStreamInfo(
                         codecLabel = resolved.codecBadge,
-                        sourceLabel = resolved.sourceLabel,
+                        sourceLabel = if (track.source.equals("youtube", ignoreCase = true)) {
+                            "VÍDEO · 2º PLANO"
+                        } else {
+                            resolved.sourceLabel
+                        },
                         isOffline = false,
                         hifiFallbackNote = resolved.hifiFallbackNote,
                     )

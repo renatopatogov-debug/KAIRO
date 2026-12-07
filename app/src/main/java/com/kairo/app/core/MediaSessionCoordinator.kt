@@ -202,6 +202,35 @@ class MediaSessionCoordinator {
         return state
     }
 
+    /** Remove faixas temporárias de vídeo em 2º plano (`source == "youtube"`) ao retornar para o player de vídeo. */
+    fun dismissBackgroundVideoTracks(): AudioSessionState {
+        val hadYoutube = state.queue.any { it.source.equals("youtube", ignoreCase = true) }
+        if (!hadYoutube) return state
+        val remaining = state.queue.filterNot { it.source.equals("youtube", ignoreCase = true) }
+        if (remaining.isEmpty()) {
+            state = state.copy(
+                queue = emptyList(),
+                currentIndex = -1,
+                isPlaying = false,
+                isBuffering = false,
+                pausedByVideo = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                error = null,
+            )
+        } else {
+            val prevId = state.currentTrack?.id
+            val nextIdx = remaining.indexOfFirst { it.id == prevId }.takeIf { it >= 0 } ?: 0
+            state = state.copy(
+                queue = remaining,
+                currentIndex = nextIdx,
+                isPlaying = false,
+                isBuffering = false,
+            )
+        }
+        return state
+    }
+
     fun syncPlaybackMetrics(isPlaying: Boolean, isBuffering: Boolean, positionMs: Long, durationMs: Long): AudioSessionState {
         state = state.copy(
             isPlaying = isPlaying,

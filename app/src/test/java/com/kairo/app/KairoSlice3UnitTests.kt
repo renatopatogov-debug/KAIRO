@@ -256,10 +256,30 @@ class KairoSlice3UnitTests {
         assertTrue(PodcastProgressPolicy.shouldPersistProgress("podcast", 60_000L))
         assertTrue(PodcastProgressPolicy.shouldPersistProgress("innertube", 20 * 60_000L))
         assertFalse(PodcastProgressPolicy.shouldPersistProgress("innertube", 180_000L))
+        assertFalse(PodcastProgressPolicy.shouldPersistProgress("youtube", 60 * 60_000L))
 
         assertEquals(0L, PodcastProgressPolicy.resolveResumePositionMs(1_500L, 600_000L))
         assertEquals(125_000L, PodcastProgressPolicy.resolveResumePositionMs(125_000L, 600_000L))
         assertEquals(0L, PodcastProgressPolicy.resolveResumePositionMs(585_000L, 600_000L))
+    }
+
+    @Test
+    fun `MediaSessionCoordinator dismissBackgroundVideoTracks clears youtube tracks cleanly`() {
+        val coord = MediaSessionCoordinator()
+        val ytBg = MusicTrack(id = "yt_vid_1", title = "Long Video", artist = "Canal", source = "youtube")
+        val song = MusicTrack(id = "song_1", title = "Track", artist = "Artist", source = "innertube")
+
+        coord.setQueueAndPlay(listOf(ytBg), 0)
+        val cleared = coord.dismissBackgroundVideoTracks()
+        assertFalse(cleared.hasTrack)
+        assertEquals(-1, cleared.currentIndex)
+        assertFalse(cleared.isPlaying)
+
+        coord.setQueueAndPlay(listOf(ytBg, song), 0)
+        val keptMusic = coord.dismissBackgroundVideoTracks()
+        assertTrue(keptMusic.hasTrack)
+        assertEquals("song_1", keptMusic.currentTrack?.id)
+        assertFalse(keptMusic.isPlaying)
     }
 
     @Test

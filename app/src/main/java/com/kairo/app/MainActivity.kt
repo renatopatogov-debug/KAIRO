@@ -212,8 +212,9 @@ private fun KairoRootScreen(
     val scope = rememberCoroutineScope()
 
     val hasMiniPlayer = audioState.hasTrack
+    val hasFullscreenVideo = videoSession != null && videoSession?.isMinimized != true
     val contentBottomPaddingDp = if (hasMiniPlayer) 168 else 96
-    val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && videoSession == null && readerSession == null && !googleLoginOpen
+    val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && !hasFullscreenVideo && readerSession == null && !googleLoginOpen
 
     DisposableEffect(fullPlayerVisible) {
         viewModel.mediaManager.setExpandedPlayerVisible(fullPlayerVisible)
@@ -238,7 +239,10 @@ private fun KairoRootScreen(
 
     BackHandler(enabled = hasActiveOverlay || activeTab != KairoTab.HOME) {
         when {
-            videoSession != null -> viewModel.closeVideoPlayer()
+            hasFullscreenVideo -> {
+                if (videoSession?.error != null) viewModel.closeVideoPlayer()
+                else viewModel.setVideoMinimized(true)
+            }
             readerSession != null -> viewModel.closeMangaReader()
             googleLoginOpen -> viewModel.closeGoogleLogin()
             musicPlayerOpen -> viewModel.closeMusicPlayer()
@@ -251,6 +255,7 @@ private fun KairoRootScreen(
             selectedManga != null -> viewModel.closeMangaDetail()
             omniSearchOpen -> viewModel.closeOmniSearch()
             activeTab != KairoTab.HOME -> viewModel.goHome()
+            videoSession != null -> viewModel.closeVideoPlayer()
         }
     }
 
@@ -424,13 +429,14 @@ private fun KairoRootScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(),
         ) {
-            if (hasMiniPlayer && readerSession == null && videoSession == null && !musicPlayerOpen && !googleLoginOpen) {
+            if (hasMiniPlayer && readerSession == null && !hasFullscreenVideo && !musicPlayerOpen && !googleLoginOpen) {
                 KairoMiniPlayer(
                     audio = audioState,
                     onOpenMusic = { viewModel.openMusicPlayer() },
                     onTogglePlay = { viewModel.mediaManager.toggleAudio() },
                     onNext = { viewModel.mediaManager.nextTrack() },
                     progressFlow = viewModel.mediaManager.progress,
+                    onReturnToVideo = { viewModel.restoreBackgroundVideoToForeground() },
                 )
             }
             KairoBottomNav(
@@ -721,6 +727,7 @@ private fun KairoRootScreen(
                 onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
                 onCollapse = { viewModel.closeMusicPlayer() },
                 progressFlow = viewModel.mediaManager.progress,
+                onReturnToVideo = { viewModel.restoreBackgroundVideoToForeground() },
             )
         }
 
@@ -748,7 +755,15 @@ private fun KairoRootScreen(
                 session = session,
                 httpClient = viewModel.httpClient,
                 isInPipMode = isInPipMode,
+                externalAudioPlaying = audioState.isPlaying,
                 autoSkipIntro = settings.autoSkipIntro,
+                onToggleMinimize = { minimized -> viewModel.setVideoMinimized(minimized) },
+                onAcquireAudioFocus = {
+                    viewModel.mediaManager.acquireVideoFocus(
+                        session.title,
+                        if (session.mediaType == ContinueMediaType.ANIME) "ANIME" else "YOUTUBE",
+                    )
+                },
                 onEnterPip = onEnterPip,
                 onMoveToBackground = { posMs, durMs -> viewModel.moveYouTubeVideoToBackgroundAudio(posMs, durMs) },
                 onSelectStream = { viewModel.selectVideoStream(it) },

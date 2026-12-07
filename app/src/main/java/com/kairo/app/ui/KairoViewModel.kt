@@ -71,6 +71,7 @@ data class VideoPlayerSession(
     val animeEpisodesList: List<AnimeEpisode> = emptyList(),
     val ytVideo: YouTubeVideo? = null,
     val isLoading: Boolean = false,
+    val isMinimized: Boolean = false,
     val failoverAttempted: Boolean = false,
     val error: String? = null,
 )
@@ -145,6 +146,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _videoSession = MutableStateFlow<VideoPlayerSession?>(null)
     val videoSession: StateFlow<VideoPlayerSession?> = _videoSession.asStateFlow()
+
+    private val _backgroundVideo = MutableStateFlow<YouTubeVideo?>(null)
 
     private val _readerSession = MutableStateFlow<MangaReaderSession?>(null)
     val readerSession: StateFlow<MangaReaderSession?> = _readerSession.asStateFlow()
@@ -908,6 +911,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setVideoMinimized(minimized: Boolean) {
+        val cur = _videoSession.value ?: return
+        if (cur.isMinimized != minimized) {
+            _videoSession.value = cur.copy(isMinimized = minimized)
+        }
+    }
+
     fun closeVideoPlayer() {
         _videoSession.value = null
         mediaManager.releaseVideoFocus()
@@ -917,6 +927,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _videoSession.value ?: return
         val yt = cur.ytVideo ?: return
         saveVideoProgress(positionMs, durationMs)
+        _backgroundVideo.value = yt
         _videoSession.value = null
         mediaManager.playSingleTrack(
             track = com.kairo.app.model.MusicTrack(
@@ -930,6 +941,30 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             ),
             initialPositionMs = positionMs,
         )
+    }
+
+    fun restoreBackgroundVideoToForeground() {
+        val track = mediaManager.state.value.currentTrack
+        val livePosMs = mediaManager.progress.value.positionMs
+            .takeIf { it > 0L }
+            ?: mediaManager.state.value.positionMs
+        val video = _backgroundVideo.value?.takeIf { track == null || it.videoId == track.id }
+            ?: track?.takeIf { it.source.equals("youtube", ignoreCase = true) }?.let { t ->
+                YouTubeVideo(
+                    videoId = t.id,
+                    title = t.title,
+                    channel = t.artist,
+                    thumbnailUrl = t.artworkUrl,
+                    durationText = t.durationText,
+                    durationSec = t.durationSec,
+                    lastPositionMs = livePosMs,
+                )
+            }
+            ?: return
+        _backgroundVideo.value = null
+        _musicPlayerOpen.value = false
+        mediaManager.dismissBackgroundVideoTrack()
+        playYouTubeVideo(video, initialPosMs = livePosMs)
     }
 
     /* ==================== Mangas ==================== */

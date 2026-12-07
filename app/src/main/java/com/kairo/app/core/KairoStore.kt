@@ -46,6 +46,7 @@ object PodcastProgressPolicy {
     const val COMPLETED_RATIO = 0.96
 
     fun shouldPersistProgress(trackSource: String, durationMs: Long): Boolean {
+        if (trackSource.equals("youtube", ignoreCase = true)) return false
         return trackSource.equals("podcast", ignoreCase = true) || durationMs >= LONG_AUDIO_THRESHOLD_MS
     }
 
