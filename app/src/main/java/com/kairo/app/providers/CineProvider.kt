@@ -152,6 +152,22 @@ object RedeCanaisParser {
         }
     }
 
+    /**
+     * RedeCanais proxies TMDB posters through `/tmdb/t/p/...`, which returns HTTP 403 to image
+     * clients without browser cookies. Rewriting to the official TMDB image CDN loads them reliably.
+     */
+    fun normalizePosterUrl(baseUrl: String, rawUrl: String?): String? {
+        val clean = rawUrl?.trim().orEmpty()
+        if (clean.isEmpty() || clean.startsWith("data:", ignoreCase = true)) return null
+        val resolved = resolveUrl(baseUrl, clean)
+        val tmdbIdx = resolved.indexOf("/tmdb/t/p/", ignoreCase = true)
+        if (tmdbIdx >= 0) {
+            val tmdbSuffix = resolved.substring(tmdbIdx + "/tmdb".length)
+            return "https://image.tmdb.org$tmdbSuffix"
+        }
+        return resolved
+    }
+
     fun decodeHtmlEntities(raw: String): String {
         if (!raw.contains('&')) return raw
         var out = raw
@@ -239,8 +255,7 @@ object RedeCanaisParser {
             if (out.containsKey(id)) return
             val meta = parseTitleMeta(rawTitle)
             if (meta.title.isBlank()) return
-            val poster = rawImg?.takeIf { it.isNotBlank() && !it.startsWith("data:", ignoreCase = true) }
-                ?.let { resolveUrl(base, it) }
+            val poster = normalizePosterUrl(base, rawImg)
             val isMovieGuess = !rawHref.contains("lista-de-episodios", ignoreCase = true) &&
                 !rawHref.contains("-episodio-", ignoreCase = true)
             out[id] = CineItem(
@@ -299,9 +314,8 @@ object RedeCanaisParser {
     fun parseDetail(html: String, baseUrl: String, fallback: CineItem): CineDetailData {
         val base = normalizeBaseUrl(baseUrl)
         val isAnime = isAnimeCategory(html)
-        val poster = OG_IMAGE_REGEX.find(html)?.groupValues?.get(1)
-            ?.let { resolveUrl(base, it) }
-            ?: fallback.posterUrl
+        val poster = normalizePosterUrl(base, OG_IMAGE_REGEX.find(html)?.groupValues?.get(1))
+            ?: normalizePosterUrl(base, fallback.posterUrl)
 
         val synopsis = extractSynopsis(html) ?: fallback.synopsis
         val genres = extractGenres(html).ifEmpty { fallback.genres }

@@ -421,7 +421,7 @@ class KairoCoreAndParsersTest {
         assertEquals("DUB", cards[0].audioLabel)
         assertEquals(2008, cards[0].year)
         assertEquals("1080p", cards[0].quality)
-        assertEquals("https://www.redecanais.is/tmdb/t/p/w342/dk.jpg", cards[1].posterUrl)
+        assertEquals("https://image.tmdb.org/t/p/w342/dk.jpg", cards[1].posterUrl)
 
         val movieHtml = """
             <html><head><meta property="og:image" content="/tmdb/t/p/w342/dk.jpg"></head>
