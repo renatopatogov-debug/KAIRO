@@ -710,7 +710,7 @@ private fun AudioPipelineDialog(
     accent: Color,
     onDismiss: () -> Unit,
 ) {
-    val srKhz = if (pipeline.sampleRateHz > 0) "${"%.1f".format(pipeline.sampleRateHz / 1000.0)} kHz" else "Auto"
+    val srKhz = if (pipeline.sampleRateHz > 0) "${"%.1f".format(java.util.Locale.US, pipeline.sampleRateHz / 1000.0)} kHz" else "Auto"
     val resampleNote = when {
         pipeline.sampleRateHz in 1..47_999 -> "$srKhz → 48.0 kHz (AudioTrack resampler)"
         pipeline.sampleRateHz == 48_000 -> "48.0 kHz nativo (sem reamostragem)"

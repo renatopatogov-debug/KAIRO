@@ -3,6 +3,7 @@ package com.kairo.app.core
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -11,6 +12,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.kairo.app.model.AudioQuality
@@ -131,6 +133,7 @@ class MediaManager(
                         }
                     }
 
+                    @OptIn(UnstableApi::class)
                     override fun onTracksChanged(tracks: Tracks) {
                         syncPipelineFromTracks(tracks)
                     }
@@ -722,6 +725,7 @@ class MediaManager(
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun syncPipelineFromTracks(tracks: Tracks) {
         for (group in tracks.groups) {
             if (group.type != C.TRACK_TYPE_AUDIO || !group.isSelected) continue
