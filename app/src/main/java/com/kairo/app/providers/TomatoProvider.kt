@@ -65,7 +65,7 @@ object TomatoParser {
         return arr.mapNotNull { el ->
             val c = el as? JsonObject ?: return@mapNotNull null
             val name = c["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            AnimeCategory(id = "tomcat:$name", name = name, slug = name)
+            AnimeCategory(id = "tomcat:$name", name = name, slug = name, count = 0)
         }
     }
 
@@ -331,8 +331,8 @@ class TomatoProvider(
             TomatoAuthHelper.BASES
         }
 
-        var retriedRefresh = false
-        while (true) {
+        var finalErr: Throwable? = null
+        for (attempt in 0..1) {
             var lastErr: Throwable? = null
             var authRejected = false
 
@@ -381,16 +381,17 @@ class TomatoProvider(
                 if (authRejected) break
             }
 
-            if (authRejected && !retriedRefresh) {
-                retriedRefresh = true
+            finalErr = lastErr
+            if (authRejected && attempt == 0) {
                 val refreshed = auth.getValidAccessToken(forceRefresh = true)
                 if (!refreshed.isNullOrBlank() && refreshed != token) {
                     token = refreshed
                     continue
                 }
             }
-            throw (lastErr ?: IllegalStateException("Falha ao consultar API Tomato."))
+            break
         }
+        throw (finalErr ?: IllegalStateException("Falha ao consultar API Tomato."))
     }
 
     /* ==================== Animes ==================== */

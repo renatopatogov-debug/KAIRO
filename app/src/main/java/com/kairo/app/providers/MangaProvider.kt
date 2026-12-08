@@ -473,13 +473,20 @@ class MangaProvider(
         } ?: emptyList()
 
         if (offset == 0 && filter.status == null && filter.demographic == null) {
-            val tomatoTask = if (tomato?.isReady() == true) {
-                coroutineScope {
-                    async { runCatching { tomato.searchMangas(q, 8) }.getOrDefault(emptyList()) }
+            val tom = tomato
+            val (tomResults, wpResults) = coroutineScope {
+                val tomTask = async {
+                    if (tom != null && tom.isReady()) {
+                        runCatching { tom.searchMangas(q, 8) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
                 }
-            } else null
-            val wpResults = if (mdResults.size < limit) searchWpMangas(q) else emptyList()
-            val tomResults = tomatoTask?.await().orEmpty()
+                val wpTask = async {
+                    if (mdResults.size < limit) searchWpMangas(q) else emptyList()
+                }
+                tomTask.await() to wpTask.await()
+            }
             if (wpResults.isNotEmpty() || tomResults.isNotEmpty()) {
                 val seenTitles = HashSet<String>().apply {
                     for (md in mdResults) {
@@ -591,11 +598,12 @@ class MangaProvider(
         preferredLang: String = "pt-br",
         forceSource: String? = null,
     ): MangaDetailData = coroutineScope {
-        if (TomatoParser.isTomatoMangaId(mangaId) && tomato != null) {
+        val tom = tomato
+        if (TomatoParser.isTomatoMangaId(mangaId) && tom != null) {
             if (forceSource == null || forceSource == "tomato") {
-                if (tomato.isReady()) {
+                if (tom.isReady()) {
                     val tomDetail = runCatching {
-                        tomato.fetchMangaDetail(MangaItem(id = mangaId, title = ""))
+                        tom.fetchMangaDetail(MangaItem(id = mangaId, title = ""))
                     }.getOrNull()
                     if (tomDetail != null) {
                         val recs = runCatching { mangaRecommendations(mangaId, tomDetail.manga) }.getOrDefault(emptyList())
@@ -604,7 +612,7 @@ class MangaProvider(
                 }
             } else {
                 val baseItem = runCatching {
-                    tomato.fetchMangaDetail(MangaItem(id = mangaId, title = "")).manga
+                    tom.fetchMangaDetail(MangaItem(id = mangaId, title = "")).manga
                 }.getOrNull()
                 if (baseItem != null) {
                     val forcedWp = WpMangaHelper.siteBySource(forceSource)
@@ -678,8 +686,8 @@ class MangaProvider(
             } else {
                 // Antes de cair para EN/ES no MangaDex, tenta os provedores PT-BR (Tomato -> MangaLivre -> MangaLer)
                 if (preferredLang == "pt-br") {
-                    if (tomato?.isReady() == true) {
-                        val tomChs = runCatching { tomato.fetchMangaChaptersByTitle(mangaBase) }.getOrDefault(emptyList())
+                    if (tom != null && tom.isReady()) {
+                        val tomChs = runCatching { tom.fetchMangaChaptersByTitle(mangaBase) }.getOrDefault(emptyList())
                         if (tomChs.isNotEmpty()) {
                             chapters = tomChs
                             loadedLang = "pt-br"

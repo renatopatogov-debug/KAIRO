@@ -479,13 +479,11 @@ class AnimeProvider(
             }.getOrDefault(emptyList())
         } ?: emptyList()
 
-        if (tomato?.isReady() != true) {
+        val tom = tomato
+        if (tom == null || !tom.isReady()) {
             return otk
         }
-        val tomTask = coroutineScope {
-            async { runCatching { tomato.searchAnimes(q, limit = 12) }.getOrDefault(emptyList()) }
-        }
-        val tomResults = tomTask.await()
+        val tomResults = runCatching { tom.searchAnimes(q, limit = 12) }.getOrDefault(emptyList())
         if (otk.size >= 4 && tomResults.isEmpty()) {
             return otk
         }
@@ -559,9 +557,10 @@ class AnimeProvider(
                 "animefire" -> return@coroutineScope fetchAnimeFireDetail(seriesId, normalizedItem)
             }
         }
+        val tom = tomato
         if (normalizedItem.source == "tomato" || TomatoParser.isTomatoAnimeId(normalizedItem.id)) {
-            if (tomato?.isReady() == true) {
-                val tomRes = runCatching { tomato.fetchAnimeDetail(normalizedItem, upstreamTid) }.getOrNull()
+            if (tom != null && tom.isReady()) {
+                val tomRes = runCatching { tom.fetchAnimeDetail(normalizedItem, upstreamTid) }.getOrNull()
                 if (tomRes != null) {
                     val alMedia = runCatching {
                         anilist.enrichAnime(tomRes.anime.title, tomRes.anime.titleEn)
@@ -1002,9 +1001,10 @@ class AnimeProvider(
         }
 
         // 2. Direct SFHD, AnimeFire, or Tomato episode
-        if (TomatoParser.isTomatoEpisodeId(episode.id) && tomato?.isReady() == true) {
+        val tom = tomato
+        if (TomatoParser.isTomatoEpisodeId(episode.id) && tom != null && tom.isReady()) {
             val tomStreams = runCatching {
-                tomato.resolveEpisodeStreams(episode.id, episode.audioType ?: anime.audioMix)
+                tom.resolveEpisodeStreams(episode.id, episode.audioType ?: anime.audioMix)
             }.getOrDefault(emptyList())
             if (tomStreams.isNotEmpty()) return tomStreams.distinctBy { it.url }
         }
@@ -1103,23 +1103,23 @@ class AnimeProvider(
         }
 
         val tomatoJob = async {
-            if (anime.source == "tomato" || tomato?.isReady() != true) return@async emptyList()
-            val cands = runCatching { tomato.searchAnimes(anime.title, limit = 4) }.getOrDefault(emptyList())
+            if (anime.source == "tomato" || tom == null || !tom.isReady()) return@async emptyList()
+            val cands = runCatching { tom.searchAnimes(anime.title, limit = 4) }.getOrDefault(emptyList())
             for (cand in cands) {
                 val sim = maxOf(
                     TitleMatcher.similarity(anime.title, cand.title),
                     anime.titleEn?.let { TitleMatcher.similarity(it, cand.title) } ?: 0.0,
                 )
                 if (sim < 0.70) continue
-                val detail = runCatching { tomato.fetchAnimeDetail(cand) }.getOrNull() ?: continue
+                val detail = runCatching { tom.fetchAnimeDetail(cand) }.getOrNull() ?: continue
                 val wantSeason = if (!prefAudio.isNullOrBlank()) {
                     detail.seasons.firstOrNull { it.audioType.equals(prefAudio, ignoreCase = true) }
                 } else null
                 val seasonDetail = if (wantSeason != null && wantSeason.upstreamTid != detail.selectedSeasonTid) {
-                    runCatching { tomato.fetchAnimeDetail(cand, wantSeason.upstreamTid) }.getOrDefault(detail)
+                    runCatching { tom.fetchAnimeDetail(cand, wantSeason.upstreamTid) }.getOrDefault(detail)
                 } else detail
                 val epMatch = seasonDetail.episodes.firstOrNull { it.number == episode.number } ?: continue
-                val streams = runCatching { tomato.resolveEpisodeStreams(epMatch.id, epMatch.audioType) }
+                val streams = runCatching { tom.resolveEpisodeStreams(epMatch.id, epMatch.audioType) }
                     .getOrDefault(emptyList())
                 if (streams.isNotEmpty()) return@async streams
             }
