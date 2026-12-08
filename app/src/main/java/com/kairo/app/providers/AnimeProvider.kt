@@ -468,8 +468,8 @@ class AnimeProvider(
     suspend fun searchAnimes(query: String, limit: Int = 24): List<AnimeItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        return http.cached("anime:search:${q.lowercase()}", 15 * 60_000L) {
-            val otk = runCatching {
+        val otk = http.cached("anime:search:${q.lowercase()}", 15 * 60_000L) {
+            runCatching {
                 val data = otakuGql(
                     "query Search(\$query: String, \$offset: Int, \$limit: Int) { searchAnimes(input: { query: \$query, offset: \$offset, limit: \$limit }) { items { $ANIME_FIELDS } } }",
                     buildJsonObject { put("query", q); put("offset", 0); put("limit", limit) },
@@ -479,8 +479,8 @@ class AnimeProvider(
             }.getOrDefault(emptyList())
         } ?: emptyList()
 
-        val tom = tomato
-        if (tom == null || !tom.isReady()) {
+        val tom = tomato ?: return otk
+        if (!tom.isReady()) {
             return otk
         }
         val tomResults = runCatching { tom.searchAnimes(q, limit = 12) }.getOrDefault(emptyList())
@@ -1027,6 +1027,7 @@ class AnimeProvider(
     ): List<VideoStreamCandidate> = coroutineScope {
         val prefAudio = episode.audioType ?: anime.audioMix
         val searchTitle = anime.titleEn?.takeIf { it.isNotBlank() } ?: anime.title
+        val tom = tomato
 
         val atvsJob = async {
             if (anime.source == "animestvs") return@async emptyList()
@@ -1103,23 +1104,24 @@ class AnimeProvider(
         }
 
         val tomatoJob = async {
-            if (anime.source == "tomato" || tom == null || !tom.isReady()) return@async emptyList()
-            val cands = runCatching { tom.searchAnimes(anime.title, limit = 4) }.getOrDefault(emptyList())
+            val tomProvider = tom ?: return@async emptyList()
+            if (anime.source == "tomato" || !tomProvider.isReady()) return@async emptyList()
+            val cands = runCatching { tomProvider.searchAnimes(anime.title, limit = 4) }.getOrDefault(emptyList())
             for (cand in cands) {
                 val sim = maxOf(
                     TitleMatcher.similarity(anime.title, cand.title),
                     anime.titleEn?.let { TitleMatcher.similarity(it, cand.title) } ?: 0.0,
                 )
                 if (sim < 0.70) continue
-                val detail = runCatching { tom.fetchAnimeDetail(cand) }.getOrNull() ?: continue
+                val detail = runCatching { tomProvider.fetchAnimeDetail(cand) }.getOrNull() ?: continue
                 val wantSeason = if (!prefAudio.isNullOrBlank()) {
                     detail.seasons.firstOrNull { it.audioType.equals(prefAudio, ignoreCase = true) }
                 } else null
                 val seasonDetail = if (wantSeason != null && wantSeason.upstreamTid != detail.selectedSeasonTid) {
-                    runCatching { tom.fetchAnimeDetail(cand, wantSeason.upstreamTid) }.getOrDefault(detail)
+                    runCatching { tomProvider.fetchAnimeDetail(cand, wantSeason.upstreamTid) }.getOrDefault(detail)
                 } else detail
                 val epMatch = seasonDetail.episodes.firstOrNull { it.number == episode.number } ?: continue
-                val streams = runCatching { tom.resolveEpisodeStreams(epMatch.id, epMatch.audioType) }
+                val streams = runCatching { tomProvider.resolveEpisodeStreams(epMatch.id, epMatch.audioType) }
                     .getOrDefault(emptyList())
                 if (streams.isNotEmpty()) return@async streams
             }

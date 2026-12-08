@@ -2,6 +2,16 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.2.5] — 2026-12-07
+
+### Nova Aba Cine
+- Nova organização de 5 abas na navegação inferior (`Otaku | Cine | Início | YouTube | Música`) mantendo animes e mangás isolados na aba **Otaku**.
+- Novo provedor e tela **Cine** (`CineProvider` / `CineTabView`) com catálogo de filmes, séries, doramas e novelas, player integrado (`DUB`/`LEG`), favoritos, histórico de progresso, busca unificada no Omni-Search e recomendações por similaridade.
+
+### Otaku & Provedores
+- Integração opcional de conta **Tomato** na aba **Otaku** para animes e mangás (`TomatoAuthManager` com login v3 + hCaptcha / Token Manual, *refresh* automático, cofre criptografado e failover transparente para fontes abertas).
+- Correções de compilação e tipagem nos provedores `AnimeProvider`, `MangaProvider` e `TomatoProvider`.
+
 ## [1.2.0] — 2026-12-07
 
 ### Estabilidade & Segurança
