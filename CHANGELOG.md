@@ -2,6 +2,13 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.2.6] — 2026-12-07
+
+### Correções & Detalhes no Cine
+- Reescrita automática dos pôsteres `/tmdb/t/p/...` do RedeCanais para o CDN `https://image.tmdb.org/t/p/...` (eliminando erros HTTP 403 no carregamento de capas).
+- Corrigida a extração de títulos e cards relacionados em `rc-watch-related` (ignorando regras `#pm-related` do `<head>` e priorizando o título real de cada card em `<h3><a>`).
+- Adicionado **índice rápido** (`Ficha & Sinopse`, `Episódios`, `Relacionados`) e **Ficha Técnica + Sinopse PT-BR enriquecida** (via JSON-LD/HTML, iTunes BR, IMDb Suggestion, TVMaze e Wikipedia PT).
+
 ## [1.2.5] — 2026-12-07
 
 ### Nova Aba Cine

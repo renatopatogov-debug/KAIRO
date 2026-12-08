@@ -424,19 +424,65 @@ class KairoCoreAndParsersTest {
         assertEquals("https://image.tmdb.org/t/p/w342/dk.jpg", cards[1].posterUrl)
 
         val movieHtml = """
-            <html><head><meta property="og:image" content="/tmdb/t/p/w342/dk.jpg"></head>
+            <html><head>
+              <style>#pm-related ul li { color: #fff; }</style>
+              <meta property="og:image" content="https://www.redecanais.is/tmdb/t/p/w342/dk.jpg">
+            </head>
             <body>
               <script>var pm_video_data = {category_str: "11,73"};</script>
               <script type="application/ld+json">{"description":"Gotham City sem limites."}</script>
+              <div class="rc-watch-taxonomy"><dl><dt>Categoria</dt><dd><a href="/browse-amazon-prime-video-videos-1-date.html">Amazon Prime Video</a></dd></dl></div>
               <iframe id="rcPlayer" src="/x/v/abc123XYZ"></iframe>
+              <div class="rc-watch-related">
+                <ul class="row pm-ul-browse-videos" id="pm-grid">
+                  <li class="col-xs-6 col-sm-4 col-md-3">
+                    <a class="rc-recommendation-link" href="/coringa-dublado_1111aaaa2.html" title="Batman: O Cavaleiro das Trevas (Dublado) - 2008 - 1080p">
+                      <img src="/tmdb/t/p/w342/joker.jpg" alt="Coringa (Dublado) - 2019 - 1080p" />
+                    </a>
+                    <div class="caption"><h3><a href="/coringa-dublado_1111aaaa2.html" title="Coringa (Dublado) - 2019 - 1080p">Coringa (Dublado) - 2019 - 1080p</a></h3></div>
+                  </li>
+                </ul>
+              </div>
             </body></html>
         """.trimIndent()
         val movieDetail = RedeCanaisParser.parseDetail(movieHtml, RedeCanaisParser.DEFAULT_BASE_URL, cards[1])
         assertTrue(movieDetail.item.isMovie)
         assertFalse(movieDetail.isAnimeTagged)
         assertEquals("Gotham City sem limites.", movieDetail.item.synopsis)
+        assertEquals("https://image.tmdb.org/t/p/w342/dk.jpg", movieDetail.item.posterUrl)
+        assertEquals(listOf("Amazon Prime Video"), movieDetail.item.platforms)
+        assertEquals(1, movieDetail.recommendations.size)
+        assertEquals("Coringa", movieDetail.recommendations[0].title)
+        assertEquals("https://image.tmdb.org/t/p/w342/joker.jpg", movieDetail.recommendations[0].posterUrl)
         assertEquals(1, movieDetail.episodes.size)
         assertEquals("/x/v/abc123XYZ", RedeCanaisParser.extractIframePath(movieHtml))
+
+        val imdbMeta = RedeCanaisParser.parseImdbSuggestionJson(
+            """{"d":[{"id":"tt33071426","l":"The Drama","qid":"movie","s":"Zendaya, Robert Pattinson","y":2026}]}""",
+            title = "O Drama",
+            year = 2026,
+            isMovie = true,
+        )
+        assertEquals("The Drama", imdbMeta?.originalTitle)
+        assertEquals("Zendaya, Robert Pattinson", imdbMeta?.castSummary)
+        assertEquals("tt33071426", imdbMeta?.imdbId)
+
+        val itunesMeta = RedeCanaisParser.parseItunesMovieJson(
+            """{"results":[{"trackName":"Coringa","releaseDate":"2019-10-03T07:00:00Z","primaryGenreName":"Drama","artistName":"Todd Phillips","trackTimeMillis":7320000,"longDescription":"Arthur Fleck trabalha como palhaço enquanto enfrenta o isolamento em Gotham City."}]}""",
+            title = "Coringa",
+            year = 2019,
+        )
+        assertEquals("Todd Phillips", itunesMeta?.director)
+        assertEquals(122, itunesMeta?.runtimeMinutes)
+        assertTrue(itunesMeta?.synopsis?.contains("Arthur Fleck") == true)
+
+        val wikiMeta = RedeCanaisParser.parseWikiSummaryJson(
+            """{"title":"O Drama","description":"filme de 2026 dirigido por Kristoffer Borgli","extract":"O Drama é um filme americano de romance estrelado por Zendaya e Robert Pattinson."}""",
+            title = "O Drama",
+            year = 2026,
+            originalTitle = "The Drama",
+        )
+        assertTrue(wikiMeta?.synopsis?.contains("Zendaya") == true)
 
         val seriesHtml = """
             <html><body>

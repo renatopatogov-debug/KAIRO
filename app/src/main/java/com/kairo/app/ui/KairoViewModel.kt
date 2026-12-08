@@ -1901,7 +1901,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _selectedCine.value = CineDetailData(item)
         viewModelScope.launch {
             val endpoint = store.settings.value.redecanaisEndpoint
-            val res = runCatching { app.cineProvider.fetchDetail(item, endpoint) }
+            val res = runCatching { app.cineProvider.fetchDetail(item, endpoint, enrichMetadata = true) }
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro detalhe '${item.id}'", t) }
             val detail = res.getOrNull()
             if (detail != null) {

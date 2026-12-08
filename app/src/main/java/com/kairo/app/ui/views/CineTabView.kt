@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,10 +37,12 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +67,7 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import kotlinx.coroutines.launch
 
 @Composable
 fun CineTabView(
@@ -182,12 +186,19 @@ fun CineDetailOverlay(
 ) {
     val accent = LocalKairoAccent.current
     val item = detail.item
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var synopsisExpanded by remember(item.id) { mutableStateOf(false) }
     var selectedSeasonNum by remember(item.id, detail.seasons.size) {
         mutableIntStateOf(detail.seasons.firstOrNull()?.number ?: 1)
     }
     var audioFilter by remember(item.id) { mutableStateOf<String?>(null) }
     var ascending by remember(item.id) { mutableStateOf(true) }
     var selectedBucket by remember(item.id, selectedSeasonNum, audioFilter, ascending) { mutableIntStateOf(0) }
+
+    LaunchedEffect(item.id) {
+        listState.scrollToItem(0)
+    }
 
     val seasonEpisodes = remember(detail.episodes, selectedSeasonNum, detail.seasons.size) {
         if (detail.seasons.size <= 1) detail.episodes
@@ -208,6 +219,17 @@ fun CineDetailOverlay(
         if (orderedEpisodes.size <= bucketSize) orderedEpisodes
         else orderedEpisodes.drop(safeBucket * bucketSize).take(bucketSize)
     }
+
+    val seasonsBlockCount = if (!item.isMovie && detail.seasons.size > 1) 1 else 0
+    val episodesHeaderIndex = 2 + seasonsBlockCount
+    val episodesBlockCount = when {
+        isLoading && detail.episodes.isEmpty() -> 1
+        visibleEpisodes.isEmpty() -> 1
+        !item.isMovie -> visibleEpisodes.size
+        else -> 0
+    }
+    val episodesSectionIndex = if (!item.isMovie) episodesHeaderIndex else 2
+    val recsSectionIndex = 2 + seasonsBlockCount + (if (!item.isMovie) 1 else 0) + episodesBlockCount
 
     Column(
         modifier = Modifier
@@ -245,7 +267,32 @@ fun CineDetailOverlay(
             }
         }
 
+        // Quick section index bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KairoActionChip("FICHA & SINOPSE") {
+                scope.launch { listState.animateScrollToItem(1) }
+            }
+            if (!item.isMovie) {
+                KairoActionChip("EPISÓDIOS (${orderedEpisodes.size})") {
+                    scope.launch { listState.animateScrollToItem(episodesSectionIndex) }
+                }
+            }
+            if (detail.recommendations.isNotEmpty()) {
+                KairoActionChip("RELACIONADOS (${detail.recommendations.size})") {
+                    scope.launch { listState.animateScrollToItem(recsSectionIndex) }
+                }
+            }
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -277,10 +324,22 @@ fun CineDetailOverlay(
                             fontSize = 18.sp,
                             color = KairoColors.Text,
                         )
+                        if (!item.originalTitle.isNullOrBlank() && !item.originalTitle.equals(item.title, ignoreCase = true)) {
+                            Text(
+                                text = item.originalTitle,
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         val meta = listOfNotNull(
                             item.year?.toString(),
                             item.audioLabel,
                             item.quality,
+                            item.runtimeMinutes?.let { if (item.isMovie) "${it}m" else "${it}m/ep" },
+                            item.rating?.let { "★ ${"%.1f".format(it)}" },
                         ).joinToString(" · ")
                         if (meta.isNotEmpty()) {
                             Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
@@ -323,15 +382,85 @@ fun CineDetailOverlay(
                 }
             }
 
-            if (!item.synopsis.isNullOrBlank()) {
-                item {
-                    Text(
-                        text = item.synopsis,
-                        fontFamily = InterFamily,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = KairoColors.Muted,
-                    )
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KairoSectionHeader("Sinopse & Ficha Técnica", item.imdbId ?: "Cine")
+                    val synopsisText = item.synopsis?.trim()
+                    if (!synopsisText.isNullOrBlank()) {
+                        Text(
+                            text = synopsisText,
+                            fontFamily = InterFamily,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = KairoColors.Muted,
+                            maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (synopsisText.length > 200) {
+                            Text(
+                                text = if (synopsisExpanded) "VER MENOS" else "VER MAIS",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = accent,
+                                modifier = Modifier.clickable { synopsisExpanded = !synopsisExpanded },
+                            )
+                        }
+                    } else if (!isLoading) {
+                        Text(
+                            text = "Sinopse indisponível para este título no momento.",
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = KairoColors.Muted,
+                        )
+                    }
+
+                    val detailsRows = buildList<Pair<String, String>> {
+                        add("Formato" to if (item.isMovie) "Filme" else if (detail.seasons.size > 1) "Série (${detail.seasons.size} temporadas)" else "Série")
+                        item.originalTitle?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) }
+                            ?.let { add("Original" to it) }
+                        item.year?.let { add("Ano" to it.toString()) }
+                        item.runtimeMinutes?.let { add("Duração" to if (item.isMovie) "$it min" else "$it min / ep") }
+                        item.rating?.let { add("Avaliação" to "★ ${"%.1f".format(it)}") }
+                        listOfNotNull(item.audioLabel, item.quality).takeIf { it.isNotEmpty() }
+                            ?.let { add("Áudio / Vídeo" to it.joinToString(" · ")) }
+                        if (item.platforms.isNotEmpty()) add("Catálogo" to item.platforms.joinToString(", "))
+                        if (item.genres.isNotEmpty()) add("Gêneros" to item.genres.joinToString(" · "))
+                        item.director?.takeIf { it.isNotBlank() }?.let { add("Direção" to it) }
+                        item.castSummary?.takeIf { it.isNotBlank() }?.let { add("Elenco" to it) }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(KairoColors.Surface)
+                            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        detailsRows.forEach { (label, value) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = label.uppercase(),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 10.sp,
+                                    color = KairoColors.Muted,
+                                    modifier = Modifier.width(92.dp),
+                                )
+                                Text(
+                                    text = value,
+                                    fontFamily = InterFamily,
+                                    fontSize = 12.sp,
+                                    color = KairoColors.Text,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

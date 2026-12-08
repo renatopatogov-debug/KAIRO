@@ -227,6 +227,13 @@ data class CineItem(
     val isMovie: Boolean = false,
     val synopsis: String? = null,
     val genres: List<String> = emptyList(),
+    val originalTitle: String? = null,
+    val runtimeMinutes: Int? = null,
+    val castSummary: String? = null,
+    val director: String? = null,
+    val rating: Double? = null,
+    val platforms: List<String> = emptyList(),
+    val imdbId: String? = null,
 )
 
 @Serializable
@@ -251,6 +258,7 @@ data class CineDetailData(
     val episodes: List<CineEpisode> = emptyList(),
     val recommendations: List<CineItem> = emptyList(),
     val isAnimeTagged: Boolean = false,
+    val isMetadataEnriched: Boolean = false,
 )
 
 @Serializable

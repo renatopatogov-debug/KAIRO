@@ -21,6 +21,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -29,14 +32,28 @@ import okhttp3.Request
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 data class ParsedRedeCanaisTitle(
     val title: String,
     val audioLabel: String?,
     val year: Int?,
     val quality: String?,
+)
+
+data class CineExternalMetadata(
+    val originalTitle: String? = null,
+    val synopsis: String? = null,
+    val runtimeMinutes: Int? = null,
+    val castSummary: String? = null,
+    val director: String? = null,
+    val rating: Double? = null,
+    val genres: List<String> = emptyList(),
+    val year: Int? = null,
+    val imdbId: String? = null,
 )
 
 object RedeCanaisParser {
@@ -64,8 +81,18 @@ object RedeCanaisParser {
         "disney+", "globoplay", "hbo max", "paramount+",
     )
 
+    private val PLATFORM_LABELS = setOf(
+        "netflix", "amazon prime video", "discovery+", "lionsgate+", "apple tv+",
+        "disney+", "globoplay", "hbo max", "paramount+",
+    )
+
     private val CARD_LI_REGEX = Regex(
         """<li\b[^>]*class=["'][^"']*\bcol-[^"']*["'][^>]*>(.*?)</li>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    private val CAPTION_LINK_REGEX = Regex(
+        """<h3[^>]*>\s*<a\b[^>]*href=["']([^"']*_[A-Za-z0-9]+\.html)["'][^>]*?(?:title=["']([^"']+)["'])?[^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 
@@ -81,6 +108,11 @@ object RedeCanaisParser {
 
     private val IMG_SRC_REGEX = Regex(
         """<img\b[^>]*?(?:data-src|src)=["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val IMG_ALT_REGEX = Regex(
+        """<img\b[^>]*?alt=["']([^"']+)["']""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -272,10 +304,22 @@ object RedeCanaisParser {
 
         for (liMatch in CARD_LI_REGEX.findAll(html)) {
             val block = liMatch.groupValues[1]
-            val linkHrefFirst = CARD_LINK_HREF_FIRST.find(block)
-            val linkTitleFirst = if (linkHrefFirst == null) CARD_LINK_TITLE_FIRST.find(block) else null
-            val href = linkHrefFirst?.groupValues?.get(1) ?: linkTitleFirst?.groupValues?.get(2) ?: continue
-            val rawTitle = linkHrefFirst?.groupValues?.get(2) ?: linkTitleFirst?.groupValues?.get(1) ?: continue
+            // Prefer <h3><a> inside .caption because RedeCanais related cards sometimes put the current page's title on the thumbnail <a class="rc-recommendation-link">
+            val captionLink = CAPTION_LINK_REGEX.find(block)
+            val linkHrefFirst = if (captionLink == null) CARD_LINK_HREF_FIRST.find(block) else null
+            val linkTitleFirst = if (captionLink == null && linkHrefFirst == null) CARD_LINK_TITLE_FIRST.find(block) else null
+            val href = captionLink?.groupValues?.get(1)
+                ?: linkHrefFirst?.groupValues?.get(1)
+                ?: linkTitleFirst?.groupValues?.get(2)
+                ?: continue
+            val imgAlt = IMG_ALT_REGEX.find(block)?.groupValues?.get(1)?.trim()
+            val rawTitle = captionLink?.let { m ->
+                m.groupValues[2].trim().ifBlank { m.groupValues[3].replace(Regex("""<[^>]+>"""), "").trim() }
+            }?.takeIf { it.isNotBlank() }
+                ?: imgAlt?.takeIf { it.isNotBlank() }
+                ?: linkHrefFirst?.groupValues?.get(2)
+                ?: linkTitleFirst?.groupValues?.get(1)
+                ?: continue
             val img = IMG_SRC_REGEX.find(block)?.groupValues?.get(1)
             addCard(href, rawTitle, img)
         }
@@ -319,6 +363,7 @@ object RedeCanaisParser {
 
         val synopsis = extractSynopsis(html) ?: fallback.synopsis
         val genres = extractGenres(html).ifEmpty { fallback.genres }
+        val platforms = extractPlatforms(html).ifEmpty { fallback.platforms }
 
         val iframeXv = extractIframePath(html)
         if (iframeXv != null) {
@@ -326,6 +371,7 @@ object RedeCanaisParser {
                 posterUrl = poster,
                 synopsis = synopsis,
                 genres = genres,
+                platforms = platforms,
                 isMovie = true,
             )
             val singleEp = CineEpisode(
@@ -425,6 +471,7 @@ object RedeCanaisParser {
             posterUrl = poster,
             synopsis = synopsis,
             genres = genres,
+            platforms = platforms,
             isMovie = false,
         )
         val recs = parseRecommendations(html, base, excludeId = fallback.id)
@@ -458,11 +505,23 @@ object RedeCanaisParser {
             ?.takeIf { it.length > 20 }
         if (ld != null) return ld
 
-        return OG_DESC_REGEX.find(html)?.groupValues?.get(1)
+        val og = OG_DESC_REGEX.find(html)?.groupValues?.get(1)
             ?.let { decodeHtmlEntities(it) }
             ?.replace(Regex("""^.*?no RedeCanais Oficial\.\s*""", RegexOption.IGNORE_CASE), "")
             ?.trim()
             ?.takeIf { it.length > 15 }
+        if (og != null) return og
+
+        val beforeTax = html.substringBefore("rc-watch-taxonomy", missingDelimiterValue = "")
+        if (beforeTax.isNotBlank()) {
+            val tail = beforeTax.takeLast(1200)
+                .substringAfterLast("<div class=\"clearfix\"></div>", missingDelimiterValue = "")
+                .replace(Regex("""<[^>]+>"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .let { decodeHtmlEntities(it).trim() }
+            if (tail.length > 25 && !tail.contains("Gostos", ignoreCase = true)) return tail
+        }
+        return null
     }
 
     private fun extractGenres(html: String): List<String> {
@@ -485,10 +544,167 @@ object RedeCanaisParser {
         return genres.take(6)
     }
 
+    private fun extractPlatforms(html: String): List<String> {
+        val out = mutableListOf<String>()
+        for (taxMatch in TAXONOMY_BLOCK_REGEX.findAll(html)) {
+            val block = taxMatch.groupValues[1].ifBlank { taxMatch.groupValues[2] }
+            for (link in BROWSE_LINK_REGEX.findAll(block)) {
+                val label = decodeHtmlEntities(link.groupValues[2]).trim()
+                if (label.lowercase() in PLATFORM_LABELS && !out.contains(label)) {
+                    out += label
+                }
+            }
+        }
+        return out.take(4)
+    }
+
     private fun parseRecommendations(html: String, baseUrl: String, excludeId: String): List<CineItem> {
-        val relatedSlice = html.substringAfter("pm-related", missingDelimiterValue = "")
+        // RedeCanais puts `#pm-related` CSS rules inside <head>, so match the actual body container `rc-watch-related`
+        val relatedSlice = html.substringAfter("rc-watch-related", missingDelimiterValue = "")
+            .ifBlank { html.substringAfter("id=\"pm-related\"", missingDelimiterValue = "") }
         if (relatedSlice.isBlank()) return emptyList()
-        return parseCards(relatedSlice, baseUrl).filter { it.id != excludeId }.take(12)
+        val section = relatedSlice.substringBefore("container-footer", missingDelimiterValue = relatedSlice)
+        return parseCards(section, baseUrl).filter { it.id != excludeId }.take(12)
+    }
+
+    fun parseImdbSuggestionJson(
+        rawJson: String,
+        title: String,
+        year: Int?,
+        isMovie: Boolean,
+    ): CineExternalMetadata? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val arr = obj["d"] as? JsonArray ?: return null
+        var bestScore = -1.0
+        var best: CineExternalMetadata? = null
+        for (el in arr) {
+            val c = el as? JsonObject ?: continue
+            val id = c["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (!id.startsWith("tt")) continue
+            val candTitle = c["l"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val candYear = c["y"]?.jsonPrimitive?.intOrNull
+            val qid = c["qid"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+            val typeMatch = if (isMovie) qid == "movie" || qid == "tvmovie" else qid.contains("series") || qid == "tvminiseries"
+            if (qid.isNotEmpty() && !typeMatch && qid != "short") continue
+
+            val sim = TitleMatcher.similarity(title, candTitle)
+            if (year != null && candYear != null && abs(year - candYear) > 2 && sim < 0.85) continue
+            if (sim < 0.35 && (year == null || candYear != year)) continue
+            val yearBonus = if (year != null && candYear != null && abs(year - candYear) <= 1) 0.35 else 0.0
+            val score = sim + yearBonus + (if (typeMatch) 0.1 else 0.0)
+            if (score > bestScore) {
+                bestScore = score
+                best = CineExternalMetadata(
+                    originalTitle = candTitle.takeIf { !it.equals(title, ignoreCase = true) },
+                    castSummary = c["s"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
+                    year = candYear,
+                    imdbId = id,
+                )
+            }
+        }
+        return best
+    }
+
+    fun parseItunesMovieJson(
+        rawJson: String,
+        title: String,
+        year: Int?,
+    ): CineExternalMetadata? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val arr = obj["results"] as? JsonArray ?: return null
+        var bestScore = -1.0
+        var best: CineExternalMetadata? = null
+        for (el in arr) {
+            val c = el as? JsonObject ?: continue
+            val trackName = c["trackName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val candYear = c["releaseDate"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
+            val sim = TitleMatcher.similarity(title, trackName)
+            if (sim < 0.55) continue
+            if (year != null && candYear != null && abs(year - candYear) > 2) continue
+            val score = sim + (if (year != null && candYear == year) 0.25 else 0.0)
+            if (score > bestScore) {
+                bestScore = score
+                val desc = (c["longDescription"] ?: c["shortDescription"])?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.length > 20 }
+                val mins = c["trackTimeMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    ?.let { (it / 60_000L).toInt() }
+                    ?.takeIf { it in 20..400 }
+                val genre = c["primaryGenreName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                best = CineExternalMetadata(
+                    synopsis = desc,
+                    director = c["artistName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
+                    runtimeMinutes = mins,
+                    genres = listOfNotNull(genre),
+                    year = candYear,
+                )
+            }
+        }
+        return best
+    }
+
+    fun parseTvMazeShowJson(
+        rawJson: String,
+        title: String,
+        year: Int?,
+    ): CineExternalMetadata? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val candYear = obj["premiered"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
+        val sim = TitleMatcher.similarity(title, name)
+        if (sim < 0.45 && (year == null || candYear != year)) return null
+        val rating = (obj["rating"] as? JsonObject)?.get("average")?.jsonPrimitive?.doubleOrNull
+        val mins = (obj["averageRuntime"] ?: obj["runtime"])?.jsonPrimitive?.intOrNull?.takeIf { it in 5..300 }
+        val genres = (obj["genres"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+            ?.filter { it.isNotEmpty() }.orEmpty()
+        val rawSummary = obj["summary"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            .replace(Regex("""<[^>]+>"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .let { decodeHtmlEntities(it).trim() }
+            .takeIf { it.length > 25 }
+        return CineExternalMetadata(
+            originalTitle = name.takeIf { !it.equals(title, ignoreCase = true) },
+            rating = rating,
+            runtimeMinutes = mins,
+            genres = genres,
+            synopsis = rawSummary,
+            year = candYear,
+        )
+    }
+
+    fun parseWikiSummaryJson(
+        rawJson: String,
+        title: String,
+        year: Int?,
+        originalTitle: String?,
+    ): CineExternalMetadata? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val wikiTitle = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val desc = obj["description"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+        val extract = obj["extract"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (extract.length < 30) return null
+
+        val combined = "$desc ${extract.lowercase()}"
+        val looksMedia = listOf(
+            "filme", "série", "serie", "telenovela", "dorama", "minissérie", "minisserie",
+            "animação", "animacao", "sitcom", "longa-metragem", "documentário", "documentario",
+        ).any { combined.contains(it) } || (year != null && combined.contains(year.toString()))
+        if (!looksMedia) return null
+
+        val cleanWikiTitle = wikiTitle.replace(Regex("""\s*\([^)]*\)\s*$"""), "").trim()
+        val bestSim = maxOf(
+            TitleMatcher.similarity(title, cleanWikiTitle),
+            originalTitle?.let { TitleMatcher.similarity(it, cleanWikiTitle) } ?: 0.0,
+        )
+        if (bestSim < 0.45) return null
+        return CineExternalMetadata(synopsis = extract)
+    }
+
+    fun imdbSuggestionPrefix(query: String): String {
+        val norm = Normalizer.normalize(query.trim(), Normalizer.Form.NFD)
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .lowercase()
+        val first = norm.firstOrNull { it in 'a'..'z' || it in '0'..'9' } ?: 'x'
+        return first.toString()
     }
 
     private fun unescapeJsonString(raw: String): String {
@@ -648,16 +864,144 @@ class CineProvider(private val http: KairoHttpClient) {
     suspend fun fetchDetail(
         item: CineItem,
         endpointOverride: String,
+        enrichMetadata: Boolean = false,
     ): CineDetailData {
         val base = RedeCanaisParser.normalizeBaseUrl(endpointOverride)
         val targetUrl = RedeCanaisParser.rebaseToActiveHost(item.pageUrl, base)
         val cacheKey = "cine:detail:$base:${item.id}"
-        http.cache.get<CineDetailData>(cacheKey)?.let { return it }
+        val cached = http.cache.get<CineDetailData>(cacheKey)
+        val parsed = if (cached != null) {
+            cached
+        } else {
+            val html = http.getText(targetUrl)
+            RedeCanaisParser.parseDetail(html, base, item.copy(pageUrl = targetUrl)).also {
+                http.cache.put(cacheKey, it, 12 * 60_000L)
+            }
+        }
+        if (!enrichMetadata || parsed.isMetadataEnriched) return parsed
 
-        val html = http.getText(targetUrl)
-        val parsed = RedeCanaisParser.parseDetail(html, base, item.copy(pageUrl = targetUrl))
-        http.cache.put(cacheKey, parsed, 12 * 60_000L)
-        return parsed
+        val enrichedItem = enrichCineItem(parsed.item)
+        val updated = parsed.copy(item = enrichedItem, isMetadataEnriched = true)
+        http.cache.put(cacheKey, updated, 12 * 60_000L)
+        return updated
+    }
+
+    private suspend fun enrichCineItem(item: CineItem): CineItem {
+        val metaCacheKey = "cine:meta:${item.id}"
+        val meta = http.cached(metaCacheKey, 12 * 60 * 60_000L) {
+            withTimeoutOrNull(3_200L) {
+                coroutineScope {
+                    val encodedTitle = withContext(Dispatchers.IO) { URLEncoder.encode(item.title, "UTF-8") }
+                    val imdbJob = async {
+                        runCatching {
+                            val prefix = RedeCanaisParser.imdbSuggestionPrefix(item.title)
+                            val qSlug = withContext(Dispatchers.IO) {
+                                URLEncoder.encode(item.title.lowercase(), "UTF-8").replace("+", "%20")
+                            }
+                            val raw = http.getText("https://v3.sg.media-imdb.com/suggestion/$prefix/$qSlug.json")
+                            RedeCanaisParser.parseImdbSuggestionJson(raw, item.title, item.year, item.isMovie)
+                        }.getOrNull()
+                    }
+                    val itunesJob = async {
+                        if (!item.isMovie) return@async null
+                        runCatching {
+                            val raw = http.getText(
+                                "https://itunes.apple.com/search?term=$encodedTitle&country=br&media=movie&limit=4",
+                            )
+                            RedeCanaisParser.parseItunesMovieJson(raw, item.title, item.year)
+                        }.getOrNull()
+                    }
+                    val tvMazeJob = async {
+                        if (item.isMovie) return@async null
+                        runCatching {
+                            val raw = http.getText("https://api.tvmaze.com/singlesearch/shows?q=$encodedTitle")
+                            RedeCanaisParser.parseTvMazeShowJson(raw, item.title, item.year)
+                        }.getOrNull()
+                    }
+
+                    val imdbMeta = imdbJob.await()
+                    val itunesMeta = itunesJob.await()
+                    val tvMeta = tvMazeJob.await()
+
+                    val bestSynopsis = item.synopsis?.takeIf { it.length > 25 }
+                        ?: itunesMeta?.synopsis
+                    val wikiMeta = if (bestSynopsis.isNullOrBlank()) {
+                        fetchWikipediaPtSummary(
+                            title = item.title,
+                            year = item.year ?: imdbMeta?.year,
+                            isMovie = item.isMovie,
+                            originalTitle = imdbMeta?.originalTitle,
+                        )
+                    } else null
+
+                    CineExternalMetadata(
+                        originalTitle = imdbMeta?.originalTitle ?: tvMeta?.originalTitle,
+                        synopsis = bestSynopsis ?: wikiMeta?.synopsis ?: tvMeta?.synopsis,
+                        runtimeMinutes = itunesMeta?.runtimeMinutes ?: tvMeta?.runtimeMinutes,
+                        castSummary = imdbMeta?.castSummary,
+                        director = itunesMeta?.director,
+                        rating = tvMeta?.rating,
+                        genres = (itunesMeta?.genres.orEmpty() + tvMeta?.genres.orEmpty()).distinct(),
+                        year = imdbMeta?.year ?: itunesMeta?.year ?: tvMeta?.year,
+                        imdbId = imdbMeta?.imdbId,
+                    )
+                }
+            }
+        } ?: return item
+
+        return item.copy(
+            year = item.year ?: meta.year,
+            synopsis = item.synopsis?.takeIf { it.length > 25 } ?: meta.synopsis ?: item.synopsis,
+            genres = if (item.genres.isNotEmpty()) item.genres else meta.genres.take(5),
+            originalTitle = item.originalTitle ?: meta.originalTitle,
+            runtimeMinutes = item.runtimeMinutes ?: meta.runtimeMinutes,
+            castSummary = item.castSummary ?: meta.castSummary,
+            director = item.director ?: meta.director,
+            rating = item.rating ?: meta.rating,
+            imdbId = item.imdbId ?: meta.imdbId,
+        )
+    }
+
+    private suspend fun fetchWikipediaPtSummary(
+        title: String,
+        year: Int?,
+        isMovie: Boolean,
+        originalTitle: String?,
+    ): CineExternalMetadata? = withContext(Dispatchers.IO) {
+        val wikiUa = mapOf("User-Agent" to "KAIRO-Android/1.2.6 (https://github.com/renatopatogov-debug/KAIRO)")
+        val queries = listOfNotNull(
+            "$title (${if (isMovie) "filme" else "série"}${year?.let { " de $it" } ?: ""})",
+            title,
+            originalTitle?.takeIf { !it.equals(title, ignoreCase = true) },
+        ).distinct()
+
+        for (q in queries) {
+            val encodedQ = URLEncoder.encode(q, "UTF-8")
+            val searchJson = runCatching {
+                http.getText(
+                    "https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encodedQ&srlimit=2&format=json",
+                    headers = wikiUa,
+                )
+            }.getOrNull() ?: continue
+            val hits = runCatching {
+                val root = KairoJson.parseToJsonElement(searchJson) as? JsonObject
+                (root?.get("query") as? JsonObject)?.get("search") as? JsonArray
+            }.getOrNull() ?: continue
+
+            for (hit in hits) {
+                val pageTitle = (hit as? JsonObject)?.get("title")?.jsonPrimitive?.contentOrNull ?: continue
+                val encodedPage = URLEncoder.encode(pageTitle.replace(" ", "_"), "UTF-8").replace("+", "%20")
+                val sumJson = runCatching {
+                    http.getText(
+                        "https://pt.wikipedia.org/api/rest_v1/page/summary/$encodedPage",
+                        headers = wikiUa,
+                    )
+                }.getOrNull() ?: continue
+                val parsed = RedeCanaisParser.parseWikiSummaryJson(sumJson, title, year, originalTitle)
+                if (parsed != null) return@withContext parsed
+            }
+        }
+        null
     }
 
     /**
