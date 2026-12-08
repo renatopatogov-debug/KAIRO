@@ -4,11 +4,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.kairo.app.model.AudioQuality
@@ -127,6 +129,10 @@ class MediaManager(
                         } else {
                             syncMetrics()
                         }
+                    }
+
+                    override fun onTracksChanged(tracks: Tracks) {
+                        syncPipelineFromTracks(tracks)
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
@@ -292,6 +298,8 @@ class MediaManager(
                     quality = effQuality,
                     trackTitle = nextTrack.title,
                     trackArtist = nextTrack.artist,
+                    durationSec = nextTrack.durationSec,
+                    jiosaavn320Enabled = cfg.jiosaavn320Enabled,
                 )
             }
         }
@@ -563,6 +571,7 @@ class MediaManager(
             val offlineEntry = store.library.value.downloadedAudio.firstOrNull { it.trackId == track.id }
             val localFile = offlineEntry?.localFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
 
+            val cfgNow = store.settings.value
             val resolvedUrl: String?
             var resolvedMimeType: String? = null
             if (localFile != null) {
@@ -572,6 +581,15 @@ class MediaManager(
                     codecLabel = "$ext · LOCAL",
                     sourceLabel = "KAIRO AUDIO · OFFLINE",
                     isOffline = true,
+                    pipeline = AudioPipelineInfo(
+                        sourceOrigin = "Armazenamento Local",
+                        containerFormat = ext,
+                        codec = ext,
+                        bitrateKbps = if (ext == "FLAC") 1411 else 0,
+                        sampleRateHz = if (ext == "FLAC") 44_100 else 48_000,
+                        decoderName = if (ext == "FLAC") "libFLAC / Media3" else "Media3 ($ext)",
+                        normalizeActive = cfgNow.normalizeAudio,
+                    ),
                 )
             } else if (!track.streamUrl.isNullOrBlank()) {
                 resolvedUrl = track.streamUrl
@@ -579,9 +597,17 @@ class MediaManager(
                     codecLabel = "STREAM · DIRECT",
                     sourceLabel = "KAIRO AUDIO · DIRECT",
                     isOffline = false,
+                    pipeline = AudioPipelineInfo(
+                        sourceOrigin = "Stream Direto",
+                        containerFormat = "HTTP Audio",
+                        codec = "AUTO",
+                        bitrateKbps = 0,
+                        decoderName = "Media3",
+                        normalizeActive = cfgNow.normalizeAudio,
+                    ),
                 )
             } else {
-                val cfg = store.settings.value
+                val cfg = cfgNow
                 val effectiveQuality = if (cfg.audioQuality == AudioQuality.HIFI && cfg.hifiWifiOnly && !isWifiProvider()) {
                     AudioQuality.HIGH
                 } else {
@@ -595,6 +621,8 @@ class MediaManager(
                         quality = effectiveQuality,
                         trackTitle = track.title,
                         trackArtist = track.artist,
+                        durationSec = track.durationSec,
+                        jiosaavn320Enabled = cfg.jiosaavn320Enabled,
                     )
                 }.getOrNull()
                 if (resolved != null) {
@@ -609,6 +637,25 @@ class MediaManager(
                         resolvedUrl = resolved.url
                         resolvedMimeType = resolved.mimeType
                     }
+                    val sourceOrigin = when {
+                        resolved.sourceLabel.contains("SAAVN", ignoreCase = true) -> "JioSaavn (Match exato)"
+                        resolved.sourceLabel.contains("ADD-ON", ignoreCase = true) -> "Add-on Lossless"
+                        resolved.sourceLabel.contains("HIFI", ignoreCase = true) -> "Servidor Hi-Fi"
+                        track.source.equals("youtube", ignoreCase = true) -> "YouTube Vídeo (2º plano)"
+                        else -> "YouTube Music (InnerTube)"
+                    }
+                    val decoderHint = when {
+                        resolved.codec.startsWith("FLAC", ignoreCase = true) -> "libFLAC (Media3)"
+                        resolved.codec.contains("OPUS", ignoreCase = true) -> "Media3 Opus"
+                        resolved.codec.contains("AAC", ignoreCase = true) -> "MediaCodec AAC"
+                        else -> "Media3"
+                    }
+                    val containerHint = when {
+                        resolved.mimeType.contains("flac", ignoreCase = true) -> "FLAC"
+                        resolved.mimeType.contains("mp4", ignoreCase = true) -> "MP4 / M4A"
+                        resolved.mimeType.contains("dash", ignoreCase = true) -> "MPEG-DASH"
+                        else -> "WebM"
+                    }
                     _state.value = coordinator.updateStreamInfo(
                         codecLabel = resolved.codecBadge,
                         sourceLabel = if (track.source.equals("youtube", ignoreCase = true)) {
@@ -618,6 +665,17 @@ class MediaManager(
                         },
                         isOffline = false,
                         hifiFallbackNote = resolved.hifiFallbackNote,
+                        pipeline = AudioPipelineInfo(
+                            sourceOrigin = sourceOrigin,
+                            containerFormat = containerHint,
+                            codec = resolved.codec,
+                            bitrateKbps = resolved.bitrateKbps,
+                            sampleRateHz = if (resolved.sampleRateHz > 0) resolved.sampleRateHz else if (resolved.codec.startsWith("OPUS")) 48_000 else 44_100,
+                            channels = 2,
+                            decoderName = decoderHint,
+                            normalizeActive = cfg.normalizeAudio,
+                            isrc = resolved.isrc,
+                        ),
                     )
                 } else {
                     resolvedUrl = null
@@ -661,6 +719,56 @@ class MediaManager(
             ctrl.setMediaItem(item, initialPositionMs.coerceAtLeast(0L))
             ctrl.prepare()
             ctrl.play()
+        }
+    }
+
+    private fun syncPipelineFromTracks(tracks: Tracks) {
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO || !group.isSelected) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val fmt = group.getTrackFormat(i)
+                val mime = fmt.sampleMimeType.orEmpty().lowercase()
+                val rawCodecs = fmt.codecs.orEmpty().uppercase()
+                val cur = coordinator.state.pipeline
+                val codecName = when {
+                    mime.contains("flac") -> "FLAC"
+                    mime.contains("opus") || rawCodecs.contains("OPUS") -> "OPUS"
+                    mime.contains("mp4a") || rawCodecs.contains("MP4A") -> "AAC"
+                    mime.contains("mpeg") -> "MP3"
+                    else -> cur.codec
+                }
+                val container = when {
+                    mime.contains("flac") -> "FLAC"
+                    mime.contains("webm") -> "WebM"
+                    mime.contains("mp4") -> "MP4 / M4A"
+                    else -> cur.containerFormat
+                }
+                val decoder = when (codecName) {
+                    "FLAC" -> "libFLAC (Media3)"
+                    "OPUS" -> "Media3 Opus"
+                    "AAC" -> "MediaCodec AAC"
+                    "MP3" -> "MediaCodec MP3"
+                    else -> cur.decoderName
+                }
+                val realBitrateKbps = if (fmt.bitrate > 0) (fmt.bitrate / 1000) else cur.bitrateKbps
+                val realSr = if (fmt.sampleRate > 0) fmt.sampleRate else cur.sampleRateHz
+                val realCh = if (fmt.channelCount > 0) fmt.channelCount else cur.channels
+                val updatedBadge = if (realBitrateKbps > 0) "$codecName · ${realBitrateKbps}KBPS" else cur.codec
+                _state.value = coordinator.updatePipeline(
+                    pipeline = cur.copy(
+                        containerFormat = container,
+                        codec = codecName,
+                        bitrateKbps = realBitrateKbps,
+                        sampleRateHz = realSr,
+                        channels = realCh,
+                        decoderName = decoder,
+                        normalizeActive = store.settings.value.normalizeAudio,
+                    ),
+                    updatedCodecLabel = if (coordinator.state.isPlayingOfflineFile) null else updatedBadge,
+                )
+                return
+            }
         }
     }
 }

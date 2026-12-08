@@ -19,6 +19,18 @@ data class PlaybackProgress(
     val durationMs: Long = 0L,
 )
 
+data class AudioPipelineInfo(
+    val sourceOrigin: String = "YouTube",
+    val containerFormat: String = "WebM",
+    val codec: String = "OPUS",
+    val bitrateKbps: Int = 160,
+    val sampleRateHz: Int = 48_000,
+    val channels: Int = 2,
+    val decoderName: String = "Media3 Opus",
+    val normalizeActive: Boolean = false,
+    val isrc: String? = null,
+)
+
 data class AudioSessionState(
     val queue: List<MusicTrack> = emptyList(),
     val currentIndex: Int = -1,
@@ -36,6 +48,7 @@ data class AudioSessionState(
     val sourceLabel: String = "KAIRO AUDIO · DIRECT",
     val hifiFallbackNote: String? = null,
     val isPlayingOfflineFile: Boolean = false,
+    val pipeline: AudioPipelineInfo = AudioPipelineInfo(),
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
     val activeVideoTitle: String? = null,
@@ -130,12 +143,22 @@ class MediaSessionCoordinator {
         sourceLabel: String,
         isOffline: Boolean,
         hifiFallbackNote: String? = null,
+        pipeline: AudioPipelineInfo? = null,
     ): AudioSessionState {
         state = state.copy(
             codecLabel = codecLabel,
             sourceLabel = sourceLabel,
             isPlayingOfflineFile = isOffline,
             hifiFallbackNote = hifiFallbackNote,
+            pipeline = pipeline ?: state.pipeline,
+        )
+        return state
+    }
+
+    fun updatePipeline(pipeline: AudioPipelineInfo, updatedCodecLabel: String? = null): AudioSessionState {
+        state = state.copy(
+            pipeline = pipeline,
+            codecLabel = updatedCodecLabel ?: state.codecLabel,
         )
         return state
     }

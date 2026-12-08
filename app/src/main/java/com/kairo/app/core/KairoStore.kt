@@ -148,11 +148,13 @@ class KairoStore(private val context: Context) {
         val YT_ENDPOINT = stringPreferencesKey("yt_endpoint")
         val YT_MODE = stringPreferencesKey("yt_mode")
         val MUSIC_ENDPOINT = stringPreferencesKey("music_endpoint")
+        val REDECANAIS_ENDPOINT = stringPreferencesKey("redecanais_endpoint")
         val USE_DOH = booleanPreferencesKey("use_doh")
         val MANGA_MODE = stringPreferencesKey("manga_mode")
         val ANIME_AUDIO = stringPreferencesKey("anime_audio")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         val HIFI_WIFI_ONLY = booleanPreferencesKey("hifi_wifi_only")
+        val JIOSAAVN_320_ENABLED = booleanPreferencesKey("jiosaavn_320_enabled")
         val VIDEO_DATA_SAVER = booleanPreferencesKey("video_data_saver")
         val AUTO_SKIP_INTRO = booleanPreferencesKey("auto_skip_intro")
         val NOTIFY_NEW_RELEASES = booleanPreferencesKey("notify_new_releases")
@@ -174,6 +176,7 @@ class KairoStore(private val context: Context) {
                 youtubeMode = prefs[Keys.YT_MODE]?.let { runCatching { YouTubeProviderMode.valueOf(it) }.getOrNull() }
                     ?: YouTubeProviderMode.AUTO,
                 musicEndpoint = prefs[Keys.MUSIC_ENDPOINT]?.trim().orEmpty(),
+                redecanaisEndpoint = prefs[Keys.REDECANAIS_ENDPOINT]?.trim().orEmpty(),
                 useDoh = prefs[Keys.USE_DOH] ?: true,
                 mangaReadingMode = prefs[Keys.MANGA_MODE]?.let { runCatching { MangaReadingMode.valueOf(it) }.getOrNull() }
                     ?: MangaReadingMode.WEBTOON,
@@ -182,6 +185,7 @@ class KairoStore(private val context: Context) {
                 audioQuality = prefs[Keys.AUDIO_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
                     ?: AudioQuality.HIGH,
                 hifiWifiOnly = prefs[Keys.HIFI_WIFI_ONLY] ?: true,
+                jiosaavn320Enabled = prefs[Keys.JIOSAAVN_320_ENABLED] ?: true,
                 videoDataSaver = prefs[Keys.VIDEO_DATA_SAVER] ?: false,
                 autoSkipIntro = prefs[Keys.AUTO_SKIP_INTRO] ?: false,
                 notifyNewReleases = prefs[Keys.NOTIFY_NEW_RELEASES] ?: true,
@@ -256,11 +260,13 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.YT_ENDPOINT] = next.youtubeEndpoint.trim()
                 prefs[Keys.YT_MODE] = next.youtubeMode.name
                 prefs[Keys.MUSIC_ENDPOINT] = next.musicEndpoint.trim()
+                prefs[Keys.REDECANAIS_ENDPOINT] = next.redecanaisEndpoint.trim()
                 prefs[Keys.USE_DOH] = next.useDoh
                 prefs[Keys.MANGA_MODE] = next.mangaReadingMode.name
                 prefs[Keys.ANIME_AUDIO] = next.animeAudioPref.name
                 prefs[Keys.AUDIO_QUALITY] = next.audioQuality.name
                 prefs[Keys.HIFI_WIFI_ONLY] = next.hifiWifiOnly
+                prefs[Keys.JIOSAAVN_320_ENABLED] = next.jiosaavn320Enabled
                 prefs[Keys.VIDEO_DATA_SAVER] = next.videoDataSaver
                 prefs[Keys.AUTO_SKIP_INTRO] = next.autoSkipIntro
                 prefs[Keys.NOTIFY_NEW_RELEASES] = next.notifyNewReleases

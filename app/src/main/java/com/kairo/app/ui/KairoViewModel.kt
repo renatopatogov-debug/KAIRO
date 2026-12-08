@@ -1792,6 +1792,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHifiWifiOnly(enabled: Boolean) = store.updateSettings { it.copy(hifiWifiOnly = enabled) }
+    fun setJiosaavn320Enabled(enabled: Boolean) {
+        store.updateSettings { it.copy(jiosaavn320Enabled = enabled) }
+        mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
+    }
     fun setMusicEndpoint(endpoint: String) {
         store.updateSettings { it.copy(musicEndpoint = endpoint.trim()) }
         _hifiTestResult.value = null

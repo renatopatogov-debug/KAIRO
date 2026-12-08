@@ -16,6 +16,9 @@ import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.AnimeEpisodeNumbering
+import com.kairo.app.providers.DeezerMetaHelper
+import com.kairo.app.providers.HifiMusicHelper
+import com.kairo.app.providers.JioSaavnHelper
 import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.LrcParser
 import com.kairo.app.providers.MusicPlaylistParser
@@ -484,6 +487,14 @@ class KairoCoreAndParsersTest {
         )
         assertTrue(wikiMeta?.synopsis?.contains("Zendaya") == true)
 
+        val cinemeta = RedeCanaisParser.parseCinemetaJson(
+            """{"meta":{"name":"The Drama","imdbRating":"7.6","runtime":"108 min","director":["Kristoffer Borgli"],"cast":["Zendaya","Robert Pattinson"],"genre":["Drama","Romance"],"description":"A couple faces surprises before the wedding."}}""",
+        )
+        assertEquals(7.6, cinemeta?.rating ?: 0.0, 0.01)
+        assertEquals(108, cinemeta?.runtimeMinutes)
+        assertEquals("Kristoffer Borgli", cinemeta?.director)
+        assertTrue(cinemeta?.castSummary?.contains("Zendaya") == true)
+
         val seriesHtml = """
             <html><body>
               <script>var pm_video_data = {category_str: "35,53,363"};</script>
@@ -597,5 +608,60 @@ class KairoCoreAndParsersTest {
 
         val pages = TomatoParser.parseMangaPages("""{"data":[{"page_url":"https://cdn.tomatoanimes.com/p1.webp"}]}""")
         assertEquals(listOf("https://cdn.tomatoanimes.com/p1.webp"), pages)
+    }
+
+    @Test
+    fun `Music Hi-Fi addon, JioSaavn 320k, and Deezer ISRC helpers parse and validate strictly`() {
+        assertEquals("Blinding Lights", JioSaavnHelper.cleanTrackTitle("The Weeknd - Blinding Lights (Official Video) [4K]", "The Weeknd - Topic"))
+        assertEquals("The Weeknd", JioSaavnHelper.cleanTrackArtist("The Weeknd - Topic"))
+
+        val saavnSearchJson = """
+            {"results":[
+              {"id":"bad1","song":"Blinding Lights (Techno)","primary_artists":"Error404","more_info":{"duration":"154"}},
+              {"id":"good1","song":"Blinding Lights","primary_artists":"The Weeknd","more_info":{"duration":"200"}}
+            ]}
+        """.trimIndent()
+        val cands = JioSaavnHelper.parseSearchCandidateIds(saavnSearchJson, "Blinding Lights", "The Weeknd", 200L)
+        assertEquals(listOf("good1"), cands)
+
+        val keySpec = javax.crypto.spec.SecretKeySpec("38346591".toByteArray(Charsets.UTF_8), "DES")
+        val cipher = javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, keySpec)
+        }
+        val rawUrl = "https://aac.saavncdn.com/123/abc_96.mp4"
+        val encB64 = java.util.Base64.getEncoder().encodeToString(cipher.doFinal(rawUrl.toByteArray(Charsets.UTF_8)))
+        val saavnDetailJson = """
+            {"good1":{"song":"Blinding Lights","primary_artists":"The Weeknd","duration":"200","320kbps":"true","encrypted_media_url":"$encB64"}}
+        """.trimIndent()
+        val saavnStream = JioSaavnHelper.parseSongDetail320(saavnDetailJson, "good1", "Blinding Lights", "The Weeknd", 200L)
+        assertEquals("https://aac.saavncdn.com/123/abc_320.mp4", saavnStream?.url)
+        assertEquals(320, saavnStream?.bitrateKbps)
+        assertEquals("AAC", saavnStream?.codec)
+
+        val dzJson = """
+            {"data":[
+              {"id":"99","title":"Blinding Lights","duration":120,"artist":{"name":"Cover Band"}},
+              {"id":"908604612","title":"Blinding Lights","duration":200,"isrc":"USUG11904206","artist":{"name":"The Weeknd"}}
+            ]}
+        """.trimIndent()
+        val dz = DeezerMetaHelper.parseSearchBestMatch(dzJson, "Blinding Lights", "The Weeknd", 200L)
+        assertEquals("USUG11904206", dz?.isrc)
+        assertEquals("908604612", dz?.id)
+
+        val manifest = HifiMusicHelper.parseAddonManifest(
+            """{"id":"dev.test.hires","name":"Test HiRes","resources":["search","stream"],"checkValidLossless":1,"settings":[{"key":"quality","options":[{"value":"lossless"},{"value":"hi_res"}]}]}""",
+        )
+        assertNotNull(manifest)
+        assertTrue(manifest!!.checkValidLossless)
+        assertEquals("hi_res", manifest.defaultParams["quality"])
+        val addonUrl = HifiMusicHelper.buildAddonSearchUrl("https://addon.example.com/", "Blinding Lights", manifest, "USUG11904206")
+        assertTrue(addonUrl.contains("isrc=USUG11904206"))
+        assertTrue(HifiMusicHelper.isFlacSignature(byteArrayOf(0x66, 0x4C, 0x61, 0x43, 0x00)))
+        assertFalse(HifiMusicHelper.isFlacSignature(byteArrayOf(0x49, 0x44, 0x33, 0x03)))
+        val parsedAddonStream = HifiMusicHelper.parseAddonStreamJson(
+            """{"url":"https://cdn.example.com/track.flac","mimeType":"audio/flac","bitDepth":24,"sampleRate":96000}""",
+        )
+        assertEquals("FLAC 24B", parsedAddonStream?.codec)
+        assertEquals(2304, parsedAddonStream?.bitrateKbps)
     }
 }

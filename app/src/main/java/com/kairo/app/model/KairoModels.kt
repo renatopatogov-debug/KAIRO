@@ -466,6 +466,7 @@ data class KairoSettings(
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
     val audioQuality: AudioQuality = AudioQuality.HIGH,
     val hifiWifiOnly: Boolean = true,
+    val jiosaavn320Enabled: Boolean = true,
     val videoDataSaver: Boolean = false,
     val autoSkipIntro: Boolean = false,
     val notifyNewReleases: Boolean = true,

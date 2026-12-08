@@ -122,6 +122,7 @@ fun SettingsOverlay(
     onInstallDownloadedUpdate: () -> Unit,
     onSetAudioQuality: (AudioQuality) -> Unit,
     onSetHifiWifiOnly: (Boolean) -> Unit,
+    onSetJiosaavn320Enabled: (Boolean) -> Unit = {},
     onSetMusicEndpoint: (String) -> Unit,
     onTestHifiConnection: (String) -> Unit = {},
     onSetNormalizeAudio: (Boolean) -> Unit,
@@ -589,7 +590,7 @@ fun SettingsOverlay(
                             )
                         } else {
                             Text(
-                                text = "Dica: instâncias públicas HiFi oscilam com frequência. Para FLAC garantido, cole a URL do seu servidor hifi-api / Subsonic acima.",
+                                text = "Compatível com add-ons Opentune/BitChord (/manifest.json), hifi-api e OpenSubsonic. Se ausente ou sem match, cai para Saavn 320k / YouTube.",
                                 fontFamily = InterFamily,
                                 fontSize = 11.sp,
                                 color = KairoColors.Muted,
@@ -619,6 +620,34 @@ fun SettingsOverlay(
                                 label = if (settings.hifiWifiOnly) "SÓ WI-FI" else "SEMPRE",
                                 selected = settings.hifiWifiOnly,
                                 onClick = { onSetHifiWifiOnly(!settings.hifiWifiOnly) },
+                            )
+                        }
+                    }
+                    if (settings.audioQuality == AudioQuality.HIFI || settings.audioQuality == AudioQuality.HIGH) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Upgrade AAC 320 kbps (JioSaavn)",
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    color = KairoColors.Text,
+                                )
+                                Text(
+                                    text = "Usa AAC 320k quando bater título, artista e duração exatos; senão toca YouTube",
+                                    fontFamily = InterFamily,
+                                    fontSize = 11.sp,
+                                    color = KairoColors.Muted,
+                                )
+                            }
+                            KairoFilterChip(
+                                label = if (settings.jiosaavn320Enabled) "ATIVO" else "OFF",
+                                selected = settings.jiosaavn320Enabled,
+                                onClick = { onSetJiosaavn320Enabled(!settings.jiosaavn320Enabled) },
                             )
                         }
                     }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +37,9 @@ import kotlinx.serialization.json.put
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+import kotlin.math.abs
 
 data class LyricLine(
     val timeMs: Long,
@@ -126,7 +130,219 @@ data class HifiTrackMatch(
     val suffix: String = "flac",
     val bitRateKbps: Int = 900,
     val directStreamUrl: String? = null,
+    val durationSec: Long = 0L,
 )
+
+data class DeezerTrackMeta(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val durationSec: Long,
+    val isrc: String? = null,
+    val coverUrl: String? = null,
+)
+
+data class AddonManifestInfo(
+    val id: String,
+    val name: String,
+    val checkValidLossless: Boolean,
+    val hasSearch: Boolean,
+    val hasStream: Boolean,
+    val defaultParams: Map<String, String>,
+)
+
+object DeezerMetaHelper {
+    fun parseSearchBestMatch(
+        rawJson: String,
+        targetTitle: String,
+        targetArtist: String,
+        targetDurationSec: Long = 0L,
+    ): DeezerTrackMeta? {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val data = root["data"] as? JsonArray ?: return null
+        val cleanTargetTitle = JioSaavnHelper.cleanTrackTitle(targetTitle, targetArtist)
+        val cleanTargetArtist = JioSaavnHelper.cleanTrackArtist(targetArtist)
+
+        var best: DeezerTrackMeta? = null
+        var bestScore = -1.0
+        for (el in data) {
+            val o = el as? JsonObject ?: continue
+            val id = o["id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val candTitle = o["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val artistObj = o["artist"] as? JsonObject
+            val candArtist = artistObj?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val dur = o["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+
+            if (targetDurationSec > 0L && dur > 0L && abs(dur - targetDurationSec) > 12L) continue
+            val tSim = maxOf(
+                TitleMatcher.similarity(targetTitle, candTitle),
+                TitleMatcher.similarity(cleanTargetTitle, candTitle),
+            )
+            if (tSim < 0.62) continue
+            val aSim = if (cleanTargetArtist.isBlank() || candArtist.isBlank()) {
+                0.5
+            } else {
+                TitleMatcher.similarity(cleanTargetArtist, candArtist)
+            }
+            if (cleanTargetArtist.isNotBlank() && aSim < 0.40) continue
+            val durBonus = if (targetDurationSec > 0L && dur > 0L && abs(dur - targetDurationSec) <= 3L) 0.15 else 0.0
+            val score = tSim * 0.65 + aSim * 0.35 + durBonus
+            if (score > bestScore) {
+                bestScore = score
+                val albumObj = o["album"] as? JsonObject
+                val cover = albumObj?.get("cover_xl")?.jsonPrimitive?.contentOrNull
+                    ?: albumObj?.get("cover_big")?.jsonPrimitive?.contentOrNull
+                best = DeezerTrackMeta(
+                    id = id,
+                    title = candTitle,
+                    artist = candArtist,
+                    durationSec = dur,
+                    isrc = o["isrc"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
+                    coverUrl = cover,
+                )
+            }
+        }
+        return best
+    }
+
+    fun parseTrackIsrc(rawJson: String): String? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        return obj["isrc"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.length in 8..20 }
+    }
+}
+
+object JioSaavnHelper {
+    private const val DES_KEY = "38346591"
+    private val BRACKET_NOISE = Regex(
+        """\s*[(\[][^\])]*\b(?:official|video|audio|lyric|lyrics|mv|hd|4k|visualizer|ao\s*vivo|live|clipe)\b[^\])]*[\])]""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val STANDALONE_NOISE = Regex(
+        """\s*\b(?:official\s+music\s+video|official\s+video|official\s+audio|music\s+video|lyric\s+video|clipe\s+oficial|v[íi]deo\s+oficial)\b.*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val FEAT_SUFFIX = Regex("""\s*\b(?:feat\.?|ft\.?|featuring)\b.*$""", RegexOption.IGNORE_CASE)
+    private val SUFFIX_QUALITY_REGEX = Regex("""_(48|96|160|320)\.(mp4|aac|mp3)(?=[?#]|$)""", RegexOption.IGNORE_CASE)
+    private val BLOCKED_VARIANTS = listOf("techno", "nightcore", "slowed", "reverb", "sped up", "8d", "remix", "cover", "instrumental", "karaoke", "ambient")
+
+    fun cleanTrackArtist(artist: String): String {
+        val noTopic = artist.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+        val noFeat = noTopic.replace(FEAT_SUFFIX, "")
+        val primary = noFeat.substringBefore(',').substringBefore('&').trim()
+        return primary.replace(Regex("""\s+"""), " ").ifBlank { artist.trim() }
+    }
+
+    fun cleanTrackTitle(title: String, artist: String): String {
+        var out = title.replace(BRACKET_NOISE, "").replace(STANDALONE_NOISE, "").replace(FEAT_SUFFIX, "")
+        val cleanArt = cleanTrackArtist(artist)
+        if (cleanArt.isNotBlank() && out.contains(" - ")) {
+            val parts = out.split(" - ")
+            if (parts.size >= 2 && (parts.first().trim().equals(cleanArt, true) || parts.first().trim().contains(cleanArt, true))) {
+                out = parts.drop(1).joinToString(" - ")
+            }
+        }
+        return out.replace(Regex("""\s+"""), " ").trim().ifBlank { title.trim() }
+    }
+
+    fun decryptMediaUrl(encryptedUrl: String): String {
+        val cleaned = encryptedUrl.trim()
+        if (cleaned.isEmpty()) return ""
+        return runCatching {
+            val keySpec = SecretKeySpec(DES_KEY.toByteArray(Charsets.UTF_8), "DES")
+            val cipher = Cipher.getInstance("DES/ECB/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, keySpec)
+            val decoded = Base64.getDecoder().decode(cleaned)
+            String(cipher.doFinal(decoded), Charsets.UTF_8).trim()
+        }.getOrDefault("")
+    }
+
+    fun to320KbpsUrl(decryptedUrl: String): String {
+        if (decryptedUrl.isBlank()) return ""
+        return if (SUFFIX_QUALITY_REGEX.containsMatchIn(decryptedUrl)) {
+            decryptedUrl.replace(SUFFIX_QUALITY_REGEX) { m -> "_320.${m.groupValues[2]}" }
+        } else {
+            decryptedUrl.replace("_96.", "_320.").replace("_160.", "_320.")
+        }
+    }
+
+    private fun hasVariantMismatch(targetTitle: String, candidateTitle: String): Boolean {
+        val tLower = targetTitle.lowercase()
+        val cLower = candidateTitle.lowercase()
+        return BLOCKED_VARIANTS.any { variant -> cLower.contains(variant) && !tLower.contains(variant) }
+    }
+
+    fun parseSearchCandidateIds(
+        rawJson: String,
+        targetTitle: String,
+        targetArtist: String,
+        targetDurationSec: Long = 0L,
+    ): List<String> {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        val cleanTitle = cleanTrackTitle(targetTitle, targetArtist)
+        val cleanArtist = cleanTrackArtist(targetArtist)
+
+        return results.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val song = o["song"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val primaryArtists = o["primary_artists"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val more = o["more_info"] as? JsonObject
+            val candDur = more?.get("duration")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            if (song.isEmpty() || hasVariantMismatch(cleanTitle, song)) return@mapNotNull null
+            if (targetDurationSec > 0L && candDur > 0L && abs(candDur - targetDurationSec) > 5L) return@mapNotNull null
+
+            val tSim = TitleMatcher.similarity(cleanTitle, cleanTrackTitle(song, primaryArtists))
+            if (tSim < 0.65) return@mapNotNull null
+            val aSim = if (cleanArtist.isBlank() || primaryArtists.isBlank()) 0.5 else TitleMatcher.similarity(cleanArtist, primaryArtists)
+            if (cleanArtist.isNotBlank() && aSim < 0.45) return@mapNotNull null
+            id to (tSim * 0.68 + aSim * 0.32)
+        }.sortedByDescending { it.second }.map { it.first }.take(3)
+    }
+
+    fun parseSongDetail320(
+        rawJson: String,
+        songId: String,
+        targetTitle: String,
+        targetArtist: String,
+        targetDurationSec: Long = 0L,
+    ): ResolvedAudioStream? {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val o = (root[songId] as? JsonObject)
+            ?: ((root["songs"] as? JsonArray)?.firstOrNull() as? JsonObject)
+            ?: return null
+
+        val has320 = o["320kbps"]?.jsonPrimitive?.contentOrNull?.equals("true", ignoreCase = true) == true ||
+            o["320kbps"]?.jsonPrimitive?.booleanOrNull == true
+        if (!has320) return null
+
+        val songTitle = o["song"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val artists = o["primary_artists"]?.jsonPrimitive?.contentOrNull?.trim()
+            ?: o["singers"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val candDur = o["duration"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+        val cleanTitle = cleanTrackTitle(targetTitle, targetArtist)
+        val cleanArtist = cleanTrackArtist(targetArtist)
+
+        if (songTitle.isEmpty() || hasVariantMismatch(cleanTitle, songTitle)) return null
+        if (targetDurationSec > 0L && candDur > 0L && abs(candDur - targetDurationSec) > 5L) return null
+        if (TitleMatcher.similarity(cleanTitle, cleanTrackTitle(songTitle, artists)) < 0.68) return null
+        if (cleanArtist.isNotBlank() && artists.isNotBlank() && TitleMatcher.similarity(cleanArtist, artists) < 0.48) return null
+
+        val encUrl = o["encrypted_media_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val decrypted = decryptMediaUrl(encUrl)
+        val url320 = to320KbpsUrl(decrypted)
+        if (!url320.startsWith("http")) return null
+
+        return ResolvedAudioStream(
+            url = url320,
+            codec = "AAC",
+            bitrateKbps = 320,
+            mimeType = "audio/mp4",
+            sourceLabel = "KAIRO AUDIO · SAAVN 320K",
+            sampleRateHz = 44_100,
+        )
+    }
+}
 
 sealed class TidalDecodedManifest {
     data class DirectAudioUrl(
@@ -155,6 +371,117 @@ object HifiMusicHelper {
     fun isSubsonicEndpoint(endpoint: String): Boolean {
         val lower = endpoint.trim().lowercase()
         return lower.contains("/rest") || lower.contains("u=")
+    }
+
+    /** Verifies whether the downloaded prefix starts with the binary `fLaC` magic header. */
+    fun isFlacSignature(prefix: ByteArray): Boolean =
+        prefix.size >= 4 &&
+            prefix[0] == 0x66.toByte() &&
+            prefix[1] == 0x4C.toByte() &&
+            prefix[2] == 0x61.toByte() &&
+            prefix[3] == 0x43.toByte()
+
+    /** Parses an Opentune/BitChord add-on `/manifest.json`. */
+    fun parseAddonManifest(rawJson: String): AddonManifestInfo? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { id }
+        val resources = (obj["resources"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.lowercase() }
+            .orEmpty()
+        if (resources.isNotEmpty() && !resources.contains("stream")) return null
+        val checkValidLossless = obj["checkValidLossless"]?.jsonPrimitive?.let { p ->
+            p.booleanOrNull ?: (p.intOrNull == 1)
+        } ?: false
+
+        val defaults = LinkedHashMap<String, String>()
+        (obj["settings"] as? JsonArray)?.forEach { sEl ->
+            val sObj = sEl as? JsonObject ?: return@forEach
+            val key = sObj["key"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
+            if (key == "quality") {
+                val options = (sObj["options"] as? JsonArray)?.mapNotNull {
+                    (it as? JsonObject)?.get("value")?.jsonPrimitive?.contentOrNull
+                }.orEmpty()
+                val preferred = options.firstOrNull { it.contains("hi", true) || it.equals("best", true) }
+                    ?: options.firstOrNull { it.contains("lossless", true) || it.contains("flac", true) }
+                    ?: sObj["default"]?.jsonPrimitive?.contentOrNull
+                if (!preferred.isNullOrBlank()) defaults[key] = preferred
+            } else {
+                sObj["default"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { defaults[key] = it }
+            }
+        }
+        return AddonManifestInfo(
+            id = id,
+            name = name,
+            checkValidLossless = checkValidLossless,
+            hasSearch = resources.isEmpty() || resources.contains("search"),
+            hasStream = resources.isEmpty() || resources.contains("stream"),
+            defaultParams = defaults,
+        )
+    }
+
+    fun buildAddonSearchUrl(
+        base: String,
+        query: String,
+        manifest: AddonManifestInfo,
+        isrc: String? = null,
+    ): String {
+        val cleanBase = base.trim().trimEnd('/').substringBefore('?')
+        val params = LinkedHashMap(manifest.defaultParams)
+        params["q"] = query
+        if (!isrc.isNullOrBlank()) params["isrc"] = isrc
+        val qs = params.entries.joinToString("&") { (k, v) ->
+            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+        }
+        return "$cleanBase/search?$qs"
+    }
+
+    fun buildAddonStreamUrl(base: String, trackId: String, manifest: AddonManifestInfo): String {
+        val cleanBase = base.trim().trimEnd('/').substringBefore('?')
+        val encId = URLEncoder.encode(trackId, "UTF-8").replace("+", "%20")
+        val qs = manifest.defaultParams.entries.joinToString("&") { (k, v) ->
+            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+        }
+        return if (qs.isBlank()) "$cleanBase/stream/$encId" else "$cleanBase/stream/$encId?$qs"
+    }
+
+    fun parseAddonStreamJson(rawJson: String): TidalDecodedManifest.DirectAudioUrl? {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val target = (root["data"] as? JsonObject) ?: root
+        val streamUrl = target["url"]?.jsonPrimitive?.contentOrNull
+            ?: target["streamUrl"]?.jsonPrimitive?.contentOrNull
+            ?: target["OriginalTrackUrl"]?.jsonPrimitive?.contentOrNull
+            ?: return null
+        if (!streamUrl.startsWith("http")) return null
+        val mime = target["mimeType"]?.jsonPrimitive?.contentOrNull
+            ?: target["contentType"]?.jsonPrimitive?.contentOrNull
+            ?: if (streamUrl.contains(".flac", ignoreCase = true)) "audio/flac" else "audio/mp4"
+        val bitDepth = target["bitDepth"]?.jsonPrimitive?.intOrNull ?: 16
+        val sampleRate = target["sampleRate"]?.jsonPrimitive?.intOrNull ?: 44_100
+        val qualityStr = target["audioQuality"]?.jsonPrimitive?.contentOrNull
+            ?: target["format"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+        val isFlac = mime.contains("flac", ignoreCase = true) || qualityStr.contains("flac", ignoreCase = true) ||
+            qualityStr.contains("lossless", ignoreCase = true)
+        val codec = when {
+            isFlac && bitDepth >= 24 -> "FLAC 24B"
+            isFlac -> "FLAC"
+            mime.contains("opus", ignoreCase = true) -> "OPUS"
+            else -> "AAC"
+        }
+        val bitrate = target["bitrateKbps"]?.jsonPrimitive?.intOrNull
+            ?: target["bitRate"]?.jsonPrimitive?.intOrNull
+            ?: when {
+                isFlac && bitDepth >= 24 && sampleRate >= 96_000 -> 2304
+                isFlac -> 1411
+                else -> 320
+            }
+        return TidalDecodedManifest.DirectAudioUrl(
+            url = streamUrl,
+            mimeType = mime,
+            codec = codec,
+            bitrateKbps = bitrate,
+        )
     }
 
     fun buildSearchUrls(endpoint: String, encodedQuery: String): List<String> {
@@ -252,7 +579,8 @@ object HifiMusicHelper {
                 ?: o["suffix"]?.jsonPrimitive?.contentOrNull?.lowercase()
                 ?: "flac"
             val br = o["bitRate"]?.jsonPrimitive?.intOrNull ?: 1411
-            HifiTrackMatch(id = id, title = title, artist = artist, suffix = quality, bitRateKbps = br, directStreamUrl = direct)
+            val dur = o["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+            HifiTrackMatch(id = id, title = title, artist = artist, suffix = quality, bitRateKbps = br, directStreamUrl = direct, durationSec = dur)
         }
     }
 
@@ -342,16 +670,25 @@ object HifiMusicHelper {
         return null
     }
 
-    fun pickBestMatch(targetTitle: String, targetArtist: String, candidates: List<HifiTrackMatch>): HifiTrackMatch? {
+    fun pickBestMatch(
+        targetTitle: String,
+        targetArtist: String,
+        candidates: List<HifiTrackMatch>,
+        targetDurationSec: Long = 0L,
+    ): HifiTrackMatch? {
         if (candidates.isEmpty()) return null
         val scored = candidates.mapNotNull { c ->
+            if (targetDurationSec > 0L && c.durationSec > 0L && abs(c.durationSec - targetDurationSec) > 12L) {
+                return@mapNotNull null
+            }
             val titleSim = TitleMatcher.similarity(targetTitle, c.title)
             val artistSim = if (targetArtist.isBlank() || c.artist.isBlank()) {
                 0.5
             } else {
                 TitleMatcher.similarity(targetArtist, c.artist)
             }
-            val score = titleSim * 0.72 + artistSim * 0.28
+            val durBonus = if (targetDurationSec > 0L && c.durationSec > 0L && abs(c.durationSec - targetDurationSec) <= 3L) 0.1 else 0.0
+            val score = titleSim * 0.72 + artistSim * 0.28 + durBonus
             if (score >= 0.45) c to score else null
         }
         return scored.maxByOrNull { it.second }?.first
@@ -567,6 +904,41 @@ class MusicProvider(
         }
 
         val base = target.trimEnd('/').substringBefore('?')
+        val addonManifest = runCatching {
+            val mRaw = http.getTextDirect("$base/manifest.json", timeoutMs = 3_000L)
+            HifiMusicHelper.parseAddonManifest(mRaw)
+        }.getOrNull()
+        if (addonManifest != null) {
+            val res = runCatching {
+                resolveViaAddonManifest(
+                    base = base,
+                    manifest = addonManifest,
+                    trackTitle = "Blinding Lights",
+                    trackArtist = "The Weeknd",
+                    durationSec = 200L,
+                    isrc = null,
+                    timeoutMs = 5_000L,
+                )
+            }.getOrNull()
+            val totalMs = System.currentTimeMillis() - startMs
+            return if (res != null) {
+                HifiDiagnosticResult(
+                    ok = true,
+                    endpointLabel = addonManifest.name,
+                    codec = res.codecBadge,
+                    latencyMs = totalMs,
+                    message = "Add-on ${addonManifest.name} OK · ${res.codecBadge} (${totalMs} ms)",
+                )
+            } else {
+                HifiDiagnosticResult(
+                    ok = false,
+                    endpointLabel = addonManifest.name,
+                    latencyMs = totalMs,
+                    message = "Add-on ${addonManifest.name} detectado, mas /stream falhou (${totalMs} ms).",
+                )
+            }
+        }
+
         val encQ = URLEncoder.encode("Daft Punk", "UTF-8")
         var searchRaw: String? = null
         for (searchUrl in HifiMusicHelper.buildSearchUrls(base, encQ)) {
@@ -815,22 +1187,35 @@ class MusicProvider(
         trackTitle: String = "",
         trackArtist: String = "",
         preferSingleFileBts: Boolean = false,
+        durationSec: Long = 0L,
+        jiosaavn320Enabled: Boolean = true,
     ): ResolvedAudioStream? {
-        // 1. HiFi automático (instância configurada ou fallback público com proteção de cooldown)
+        val cleanTitle = if (trackTitle.isNotBlank()) JioSaavnHelper.cleanTrackTitle(trackTitle, trackArtist) else ""
+        val cleanArtist = if (trackArtist.isNotBlank()) JioSaavnHelper.cleanTrackArtist(trackArtist) else ""
+        val deezerMeta = if (cleanTitle.isNotBlank() && quality != AudioQuality.DATA_SAVER) {
+            runCatching { fetchDeezerMeta(cleanTitle, cleanArtist, durationSec) }.getOrNull()
+        } else null
+        val matchTitle = deezerMeta?.title?.ifBlank { cleanTitle } ?: cleanTitle
+        val matchArtist = deezerMeta?.artist?.ifBlank { cleanArtist } ?: cleanArtist
+        val matchDuration = deezerMeta?.durationSec?.takeIf { it > 0L } ?: durationSec
+
+        // 1. HiFi automático (Add-on Opentune/BitChord, OpenSubsonic, hifi-api ou fallback público)
         var hifiFallbackNote: String? = null
-        if (quality == AudioQuality.HIFI && trackTitle.isNotBlank()) {
+        if (quality == AudioQuality.HIFI && matchTitle.isNotBlank()) {
             if (isUsableCustomEndpoint(customMusicEndpoint)) {
                 val hifi = runCatching {
                     resolveViaHifiServer(
                         endpoint = customMusicEndpoint,
-                        trackTitle = trackTitle,
-                        trackArtist = trackArtist,
+                        trackTitle = matchTitle,
+                        trackArtist = matchArtist,
                         preferSingleFileBts = preferSingleFileBts,
+                        durationSec = matchDuration,
+                        isrc = deezerMeta?.isrc,
                         timeoutMs = 4_500L,
                     )
                 }.getOrNull()
-                if (hifi != null) return hifi
-                hifiFallbackNote = "Servidor HiFi configurado offline · Fallback YT"
+                if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
+                hifiFallbackNote = "Add-on HiFi sem match/offline · Fallback"
             } else {
                 val now = System.currentTimeMillis()
                 for (publicHost in HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS) {
@@ -839,20 +1224,40 @@ class MusicProvider(
                     val hifi = runCatching {
                         resolveViaHifiServer(
                             endpoint = publicHost,
-                            trackTitle = trackTitle,
-                            trackArtist = trackArtist,
+                            trackTitle = matchTitle,
+                            trackArtist = matchArtist,
                             preferSingleFileBts = preferSingleFileBts,
-                            timeoutMs = 5_500L,
+                            durationSec = matchDuration,
+                            isrc = deezerMeta?.isrc,
+                            timeoutMs = 5_000L,
                         )
                     }.getOrNull()
-                    if (hifi != null) return hifi
+                    if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
                     publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
                 }
-                hifiFallbackNote = "HiFi público indisponível · Configure URL nos Ajustes"
+                hifiFallbackNote = "HiFi público indisponível · Configure Add-on nos Ajustes"
             }
         }
 
-        // 2. Optional self-hosted Metrolist/Vivi/FastAPI track endpoint
+        // 2. Optional 320 kbps AAC upgrade via JioSaavn direto (strict title + artist + duration match)
+        if (jiosaavn320Enabled &&
+            (quality == AudioQuality.HIFI || quality == AudioQuality.HIGH) &&
+            matchTitle.isNotBlank()
+        ) {
+            val saavn = runCatching {
+                resolveViaJioSaavn320(matchTitle, matchArtist, matchDuration)
+            }.getOrNull()
+            if (saavn != null) {
+                return saavn.copy(
+                    isrc = deezerMeta?.isrc,
+                    hifiFallbackNote = if (quality == AudioQuality.HIFI && hifiFallbackNote != null) {
+                        "HiFi indisponível · Usando Saavn 320k"
+                    } else null,
+                )
+            }
+        }
+
+        // 3. Optional self-hosted Metrolist/Vivi/FastAPI track endpoint
         if (isUsableCustomEndpoint(customMusicEndpoint) && !HifiMusicHelper.isSubsonicEndpoint(customMusicEndpoint)) {
             val base = customMusicEndpoint.trim().trimEnd('/').substringBefore('?')
             val customUrl = runCatching {
@@ -868,6 +1273,7 @@ class MusicProvider(
                     codec = "CUSTOM",
                     bitrateKbps = 0,
                     sourceLabel = "KAIRO AUDIO · SERVER",
+                    isrc = deezerMeta?.isrc,
                 )
             }
         }
@@ -878,10 +1284,67 @@ class MusicProvider(
             ytStream.copy(
                 sourceLabel = "KAIRO AUDIO · YT FALLBACK",
                 hifiFallbackNote = hifiFallbackNote,
+                isrc = deezerMeta?.isrc,
             )
         } else {
-            ytStream
+            ytStream.copy(isrc = deezerMeta?.isrc)
         }
+    }
+
+    private suspend fun fetchDeezerMeta(
+        title: String,
+        artist: String,
+        durationSec: Long,
+    ): DeezerTrackMeta? {
+        val cacheKey = "dz:meta:${title.lowercase()}:${artist.lowercase()}:$durationSec"
+        return http.cached(cacheKey, 24 * 60 * 60_000L) {
+            withTimeoutOrNull(1_800L) {
+                val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
+                val raw = http.getTextDirect("https://api.deezer.com/search?q=$q&limit=5", timeoutMs = 1_500L)
+                val best = DeezerMetaHelper.parseSearchBestMatch(raw, title, artist, durationSec)
+                    ?: return@withTimeoutOrNull null
+                if (!best.isrc.isNullOrBlank()) return@withTimeoutOrNull best
+                val trackRaw = runCatching {
+                    http.getTextDirect("https://api.deezer.com/track/${best.id}", timeoutMs = 1_200L)
+                }.getOrNull()
+                val isrc = trackRaw?.let { DeezerMetaHelper.parseTrackIsrc(it) }
+                best.copy(isrc = isrc)
+            }
+        }
+    }
+
+    private suspend fun resolveViaJioSaavn320(
+        title: String,
+        artist: String,
+        durationSec: Long,
+    ): ResolvedAudioStream? {
+        val cacheKey = "saavn:320:${title.lowercase()}:${artist.lowercase()}:$durationSec"
+        http.cache.get<ResolvedAudioStream>(cacheKey)?.let { return it }
+        val resolved = withTimeoutOrNull(2_800L) {
+            val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
+            val searchRaw = http.getTextDirect(
+                "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=$q",
+                timeoutMs = 1_800L,
+            )
+            val candIds = JioSaavnHelper.parseSearchCandidateIds(searchRaw, title, artist, durationSec)
+            for (sid in candIds) {
+                val detailRaw = runCatching {
+                    http.getTextDirect(
+                        "https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&cc=in&pids=$sid",
+                        timeoutMs = 1_500L,
+                    )
+                }.getOrNull() ?: continue
+                val stream = JioSaavnHelper.parseSongDetail320(detailRaw, sid, title, artist, durationSec) ?: continue
+                if (probeHifiStreamReachable(stream.url, 1_800L, requireFlacHeader = false)) {
+                    return@withTimeoutOrNull stream
+                }
+            }
+            null
+        }
+        if (resolved != null) {
+            http.cache.put(cacheKey, resolved, 15 * 60_000L)
+        }
+        return resolved
     }
 
     private suspend fun resolveViaHifiServer(
@@ -889,15 +1352,47 @@ class MusicProvider(
         trackTitle: String,
         trackArtist: String,
         preferSingleFileBts: Boolean,
+        durationSec: Long,
+        isrc: String?,
         timeoutMs: Long,
     ): ResolvedAudioStream? {
-        val cacheKey = "hifi:v1:${endpoint.trim().lowercase()}:${trackTitle.lowercase()}:${trackArtist.lowercase()}:$preferSingleFileBts"
+        val cacheKey = "hifi:v2:${endpoint.trim().lowercase()}:${trackTitle.lowercase()}:${trackArtist.lowercase()}:$preferSingleFileBts"
         http.cache.get<ResolvedAudioStream>(cacheKey)?.let { return it }
-        val resolved = fetchViaHifiServerUncached(endpoint, trackTitle, trackArtist, preferSingleFileBts, timeoutMs)
+        val resolved = fetchViaHifiServerUncached(endpoint, trackTitle, trackArtist, preferSingleFileBts, timeoutMs, durationSec, isrc)
         if (resolved != null) {
             http.cache.put(cacheKey, resolved, 15 * 60_000L)
         }
         return resolved
+    }
+
+    private suspend fun resolveViaAddonManifest(
+        base: String,
+        manifest: AddonManifestInfo,
+        trackTitle: String,
+        trackArtist: String,
+        durationSec: Long,
+        isrc: String?,
+        timeoutMs: Long,
+    ): ResolvedAudioStream? {
+        if (!manifest.hasSearch || !manifest.hasStream) return null
+        val query = "$trackTitle $trackArtist".trim()
+        val searchUrl = HifiMusicHelper.buildAddonSearchUrl(base, query, manifest, isrc)
+        val raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
+        val songs = HifiMusicHelper.parseHifiRestSongs(raw)
+        val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs, durationSec) ?: return null
+        val streamUrl = HifiMusicHelper.buildAddonStreamUrl(base, best.id, manifest)
+        val streamRaw = runCatching { http.getTextDirect(streamUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
+        val decoded = HifiMusicHelper.parseAddonStreamJson(streamRaw) ?: return null
+        val wantFlacCheck = manifest.checkValidLossless || decoded.codec.startsWith("FLAC")
+        if (!probeHifiStreamReachable(decoded.url, timeoutMs, requireFlacHeader = wantFlacCheck)) return null
+        return ResolvedAudioStream(
+            url = decoded.url,
+            codec = decoded.codec,
+            bitrateKbps = decoded.bitrateKbps,
+            mimeType = decoded.mimeType,
+            sourceLabel = "KAIRO AUDIO · ADD-ON",
+            sampleRateHz = if (decoded.bitrateKbps > 1500) 96_000 else 44_100,
+        )
     }
 
     private suspend fun fetchViaHifiServerUncached(
@@ -906,6 +1401,8 @@ class MusicProvider(
         trackArtist: String,
         preferSingleFileBts: Boolean,
         timeoutMs: Long,
+        durationSec: Long = 0L,
+        isrc: String? = null,
     ): ResolvedAudioStream? {
         val query = "$trackTitle $trackArtist".trim()
         if (query.isBlank()) return null
@@ -914,7 +1411,7 @@ class MusicProvider(
             val searchUrl = HifiMusicHelper.buildSubsonicSearchUrl(endpoint, query)
             val raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
             val songs = HifiMusicHelper.parseSubsonicSongs(raw)
-            val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
+            val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs, durationSec) ?: return null
             val streamUrl = HifiMusicHelper.buildSubsonicStreamUrl(endpoint, best.id)
             val codec = if (best.suffix.contains("flac", ignoreCase = true)) "FLAC" else best.suffix.uppercase().take(6)
             return ResolvedAudioStream(
@@ -927,6 +1424,17 @@ class MusicProvider(
         }
 
         val base = endpoint.trim().trimEnd('/').substringBefore('?')
+        val manifest = runCatching {
+            val mKey = "hifi:manifest:$base"
+            http.cached(mKey, 15 * 60_000L) {
+                val mRaw = http.getTextDirect("$base/manifest.json", timeoutMs = 2_500L)
+                HifiMusicHelper.parseAddonManifest(mRaw)
+            }
+        }.getOrNull()
+        if (manifest != null) {
+            return resolveViaAddonManifest(base, manifest, trackTitle, trackArtist, durationSec, isrc, timeoutMs)
+        }
+
         val encQ = URLEncoder.encode(query, "UTF-8")
         var raw: String? = null
         for (searchUrl in HifiMusicHelper.buildSearchUrls(base, encQ)) {
@@ -936,22 +1444,28 @@ class MusicProvider(
         if (raw.isNullOrBlank()) return null
 
         val songs = HifiMusicHelper.parseHifiRestSongs(raw)
-        val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs) ?: return null
+        val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs, durationSec) ?: return null
         return resolveMatchedHifiTrack(base, best, preferSingleFileBts, timeoutMs)
     }
 
-    private suspend fun probeHifiStreamReachable(url: String, timeoutMs: Long): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun probeHifiStreamReachable(
+        url: String,
+        timeoutMs: Long,
+        requireFlacHeader: Boolean = false,
+    ): Boolean = withContext(Dispatchers.IO) {
         val probeClient = http.directOkHttp.newBuilder()
             .connectTimeout(timeoutMs.coerceAtMost(4_500L), java.util.concurrent.TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.coerceAtLeast(5_000L), java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
-        val headOk = runCatching {
-            val headReq = Request.Builder().url(url).head().build()
-            probeClient.newCall(headReq).execute().use { res ->
-                res.isSuccessful || res.code == 206
-            }
-        }.getOrDefault(false)
-        if (headOk) return@withContext true
+        if (!requireFlacHeader) {
+            val headOk = runCatching {
+                val headReq = Request.Builder().url(url).head().build()
+                probeClient.newCall(headReq).execute().use { res ->
+                    res.isSuccessful || res.code == 206
+                }
+            }.getOrDefault(false)
+            if (headOk) return@withContext true
+        }
 
         runCatching {
             val rangeReq = Request.Builder()
@@ -960,7 +1474,14 @@ class MusicProvider(
                 .get()
                 .build()
             probeClient.newCall(rangeReq).execute().use { res ->
-                res.isSuccessful || res.code == 206
+                if (!res.isSuccessful && res.code != 206) return@use false
+                if (!requireFlacHeader) return@use true
+                val bytes = res.body?.byteStream()?.use { inp ->
+                    val buf = ByteArray(16)
+                    val n = inp.read(buf)
+                    if (n > 0) buf.copyOf(n) else ByteArray(0)
+                } ?: ByteArray(0)
+                HifiMusicHelper.isFlacSignature(bytes)
             }
         }.getOrDefault(false)
     }

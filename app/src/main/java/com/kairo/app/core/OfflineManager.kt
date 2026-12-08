@@ -537,6 +537,8 @@ class OfflineManager(
                         trackTitle = track.title,
                         trackArtist = track.artist,
                         preferSingleFileBts = true,
+                        durationSec = track.durationSec,
+                        jiosaavn320Enabled = cfg.jiosaavn320Enabled,
                     )
                 }
                 val url = track.streamUrl ?: resolved?.url ?: return@launch

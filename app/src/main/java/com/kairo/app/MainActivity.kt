@@ -752,6 +752,7 @@ private fun KairoRootScreen(
                 onInstallDownloadedUpdate = { viewModel.appUpdateManager.installDownloadedApk() },
                 onSetAudioQuality = { viewModel.setAudioQuality(it) },
                 onSetHifiWifiOnly = { viewModel.setHifiWifiOnly(it) },
+                onSetJiosaavn320Enabled = { viewModel.setJiosaavn320Enabled(it) },
                 onSetMusicEndpoint = { viewModel.setMusicEndpoint(it) },
                 onTestHifiConnection = { viewModel.testHifiConnection(it) },
                 onSetNormalizeAudio = { viewModel.setNormalizeAudio(it) },

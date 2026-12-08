@@ -93,6 +93,8 @@ data class ResolvedAudioStream(
     val sourceLabel: String = "KAIRO AUDIO · DIRECT",
     val inlineDashMpdXml: String? = null,
     val hifiFallbackNote: String? = null,
+    val isrc: String? = null,
+    val sampleRateHz: Int = 0,
 ) {
     val codecBadge: String
         get() = if (bitrateKbps > 0) "$codec · ${bitrateKbps}KBPS" else codec

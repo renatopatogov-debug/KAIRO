@@ -39,8 +39,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -92,7 +94,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
+import com.kairo.app.core.AudioPipelineInfo
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.PlaybackProgress
@@ -150,27 +154,29 @@ fun FullMusicPlayerOverlay(
     val haptics = LocalHapticFeedback.current
 
     var stageMode by remember { mutableStateOf(MusicStageMode.COVER) }
+    var pipelineOpen by remember { mutableStateOf(false) }
     var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
 
     val isLiked = likedTrackIds.contains(track.id)
     val isDownloaded = downloadedTrackIds.contains(track.id)
     val isDownloading = downloadingTrackIds.contains(track.id)
 
-    var outputDeviceLabel by remember { mutableStateOf(detectAudioOutputLabel(context)) }
+    var outputDetail by remember { mutableStateOf(detectAudioOutputDetail(context)) }
     DisposableEffect(context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                outputDeviceLabel = detectAudioOutputLabel(context)
+                outputDetail = detectAudioOutputDetail(context)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                outputDeviceLabel = detectAudioOutputLabel(context)
+                outputDetail = detectAudioOutputDetail(context)
             }
         }
         am?.registerAudioDeviceCallback(callback, null)
         onDispose { am?.unregisterAudioDeviceCallback(callback) }
     }
+    val outputDeviceLabel = outputDetail.first
 
     val totalDurationMs = remember(audio.durationMs, track.durationSec, track.durationText) {
         when {
@@ -233,12 +239,12 @@ fun FullMusicPlayerOverlay(
                     )
                 }
 
-                // Source & Real Codec Pill (tapping returns to Cover stage)
+                // Source & Real Codec Pill (tapping opens live Audio Pipeline)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { stageMode = MusicStageMode.COVER }
+                        .clickable { pipelineOpen = true }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -269,7 +275,7 @@ fun FullMusicPlayerOverlay(
                     }
                     val accentTag = if (accentChoice == KairoAccent.RED) "RED" else "ORG"
                     Text(
-                        text = "${audio.codecLabel} · $accentTag",
+                        text = "${audio.codecLabel} · $accentTag · PIPELINE",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 11.sp,
                         color = KairoColors.Text,
@@ -642,7 +648,10 @@ fun FullMusicPlayerOverlay(
                     )
 
                     Row(
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { pipelineOpen = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -674,6 +683,197 @@ fun FullMusicPlayerOverlay(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+    }
+
+    if (pipelineOpen) {
+        AudioPipelineDialog(
+            pipeline = audio.pipeline,
+            fallbackNote = audio.hifiFallbackNote,
+            outputShortLabel = outputDetail.first,
+            outputDeviceName = outputDetail.second,
+            outputRoute = outputDetail.third,
+            accent = accent,
+            onDismiss = { pipelineOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun AudioPipelineDialog(
+    pipeline: AudioPipelineInfo,
+    fallbackNote: String?,
+    outputShortLabel: String,
+    outputDeviceName: String,
+    outputRoute: String,
+    accent: Color,
+    onDismiss: () -> Unit,
+) {
+    val srKhz = if (pipeline.sampleRateHz > 0) "${"%.1f".format(pipeline.sampleRateHz / 1000.0)} kHz" else "Auto"
+    val resampleNote = when {
+        pipeline.sampleRateHz in 1..47_999 -> "$srKhz → 48.0 kHz (AudioTrack resampler)"
+        pipeline.sampleRateHz == 48_000 -> "48.0 kHz nativo (sem reamostragem)"
+        pipeline.sampleRateHz > 48_000 -> "$srKhz → Mixer Android"
+        else -> "Padrão do sistema"
+    }
+    val resamplerStatus = if (pipeline.sampleRateHz == 48_000) "Nativo (48 kHz)" else "Ativo (AudioTrack)"
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(KairoColors.Surface)
+                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(16.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Audio Pipeline",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = KairoColors.Text,
+                )
+                Text(
+                    text = "Caminho real do sinal · Media3 ao dispositivo de saída",
+                    fontFamily = InterFamily,
+                    fontSize = 12.sp,
+                    color = KairoColors.Muted,
+                )
+            }
+
+            PipelineStageCard(
+                stage = "TRACK INFO",
+                accent = accent,
+                rows = buildList {
+                    add("Fonte" to pipeline.sourceOrigin)
+                    add("Formato" to "${pipeline.codec} (${pipeline.containerFormat})")
+                    if (pipeline.bitrateKbps > 0) add("Bitrate" to "${pipeline.bitrateKbps} kbps")
+                    add("Sample Rate" to srKhz)
+                    add("Canais" to if (pipeline.channels == 2) "Stereo (2ch)" else "${pipeline.channels}ch")
+                    pipeline.isrc?.takeIf { it.isNotBlank() }?.let { add("ISRC (Deezer)" to it) }
+                },
+            )
+            PipelineStageCard(
+                stage = "DECODER",
+                accent = accent,
+                rows = listOf(
+                    "Decoder" to pipeline.decoderName,
+                    "PCM" to "AudioTrack ($srKhz)",
+                ),
+            )
+            PipelineStageCard(
+                stage = "RESAMPLER / MIXER",
+                accent = accent,
+                rows = listOf(
+                    "Taxa I/O" to resampleNote,
+                    "Estado" to resamplerStatus,
+                ),
+            )
+            PipelineStageCard(
+                stage = "DSP",
+                accent = accent,
+                rows = listOf(
+                    "Cadeia DSP" to if (pipeline.normalizeActive) "LoudnessEnhancer (+3.5 dB)" else "Bypassed (Flat)",
+                ),
+            )
+            PipelineStageCard(
+                stage = "SAÍDA (OUTPUT)",
+                accent = KairoColors.SavedGreen,
+                rows = listOf(
+                    "Dispositivo" to outputDeviceName,
+                    "Rota" to "$outputRoute ($outputShortLabel)",
+                ),
+            )
+
+            if (!fallbackNote.isNullOrBlank()) {
+                Text(
+                    text = fallbackNote,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = accent,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent)
+                    .clickable(onClick = onDismiss)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "FECHAR",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = KairoColors.Text,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PipelineStageCard(
+    stage: String,
+    accent: Color,
+    rows: List<Pair<String, String>>,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(KairoColors.Bg)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+            Text(
+                text = stage,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                color = KairoColors.Muted,
+                letterSpacing = 0.8.sp,
+            )
+        }
+        rows.forEach { (k, v) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = k,
+                    fontFamily = InterFamily,
+                    fontSize = 12.sp,
+                    color = KairoColors.Muted,
+                )
+                Text(
+                    text = v,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = KairoColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -1389,26 +1589,34 @@ private fun ModeDockButton(
     }
 }
 
-private fun detectAudioOutputLabel(context: Context): String {
+private fun detectAudioOutputDetail(context: Context): Triple<String, String, String> {
     return runCatching {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "ALTO-FALANTE"
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return Triple("ALTO-FALANTE", "Alto-falante", "Device Speaker")
         val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        when {
-            outputs.any {
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-            } -> "BT · AUDIO"
-            outputs.any {
-                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE
-            } -> "USB-C DAC"
-            outputs.any {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-            } -> "FONE · P2"
-            else -> "ALTO-FALANTE"
+        val usb = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
         }
-    }.getOrDefault("ALTO-FALANTE")
+        if (usb != null) {
+            val devName = usb.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "USB Audio DAC"
+            return Triple("USB-C DAC", devName, "USB Class Audio")
+        }
+        val bt = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        }
+        if (bt != null) {
+            val devName = bt.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "Dispositivo Bluetooth"
+            return Triple("BT · AUDIO", devName, "Bluetooth A2DP")
+        }
+        val wired = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+        }
+        if (wired != null) {
+            val devName = wired.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "Fone com fio"
+            return Triple("FONE · P2", devName, "Wired Audio")
+        }
+        Triple("ALTO-FALANTE", "Alto-falante interno", "Device Speaker")
+    }.getOrDefault(Triple("ALTO-FALANTE", "Alto-falante interno", "Device Speaker"))
 }
 
 private fun parseDurationTextMs(text: String): Long {

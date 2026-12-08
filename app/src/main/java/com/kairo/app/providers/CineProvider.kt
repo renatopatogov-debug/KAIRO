@@ -707,6 +707,44 @@ object RedeCanaisParser {
         return first.toString()
     }
 
+    /** Parses `v3-cinemeta.strem.io/meta/{movie|series}/{imdbId}.json` payload. */
+    fun parseCinemetaJson(rawJson: String): CineExternalMetadata? {
+        val root = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val meta = root["meta"] as? JsonObject ?: return null
+        val rating = meta["imdbRating"]?.jsonPrimitive?.contentOrNull?.trim()?.toDoubleOrNull()
+        val runtime = meta["runtime"]?.jsonPrimitive?.contentOrNull?.let { raw ->
+            Regex("""(\d{1,3})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+        }?.takeIf { it in 10..400 }
+        val cast = (meta["cast"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.take(4)
+            ?.joinToString(", ")
+            ?.takeIf { it.isNotEmpty() }
+        val director = (meta["director"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.take(2)
+            ?.joinToString(", ")
+            ?.takeIf { it.isNotEmpty() }
+        val genres = (meta["genre"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.take(5)
+            .orEmpty()
+        val desc = meta["description"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.length > 20 }
+        val originalTitle = meta["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        return CineExternalMetadata(
+            originalTitle = originalTitle,
+            synopsis = desc,
+            runtimeMinutes = runtime,
+            castSummary = cast,
+            director = director,
+            rating = rating,
+            genres = genres,
+        )
+    }
+
     private fun unescapeJsonString(raw: String): String {
         val withControls = raw
             .replace("\\\"", "\"")
@@ -923,27 +961,43 @@ class CineProvider(private val http: KairoHttpClient) {
                     val itunesMeta = itunesJob.await()
                     val tvMeta = tvMazeJob.await()
 
-                    val bestSynopsis = item.synopsis?.takeIf { it.length > 25 }
+                    val bestSynopsisPt = item.synopsis?.takeIf { it.length > 25 }
                         ?: itunesMeta?.synopsis
-                    val wikiMeta = if (bestSynopsis.isNullOrBlank()) {
-                        fetchWikipediaPtSummary(
-                            title = item.title,
-                            year = item.year ?: imdbMeta?.year,
-                            isMovie = item.isMovie,
-                            originalTitle = imdbMeta?.originalTitle,
-                        )
-                    } else null
+                    val resolvedImdbId = imdbMeta?.imdbId ?: item.imdbId
+                    val wikiJob = async {
+                        if (bestSynopsisPt.isNullOrBlank()) {
+                            fetchWikipediaPtSummary(
+                                title = item.title,
+                                year = item.year ?: imdbMeta?.year,
+                                isMovie = item.isMovie,
+                                originalTitle = imdbMeta?.originalTitle,
+                            )
+                        } else null
+                    }
+                    val cinemetaJob = async {
+                        val id = resolvedImdbId ?: return@async null
+                        val kind = if (item.isMovie) "movie" else "series"
+                        runCatching {
+                            val raw = http.getText("https://v3-cinemeta.strem.io/meta/$kind/$id.json")
+                            RedeCanaisParser.parseCinemetaJson(raw)
+                        }.getOrNull()
+                    }
+
+                    val wikiMeta = wikiJob.await()
+                    val cmMeta = cinemetaJob.await()
 
                     CineExternalMetadata(
-                        originalTitle = imdbMeta?.originalTitle ?: tvMeta?.originalTitle,
-                        synopsis = bestSynopsis ?: wikiMeta?.synopsis ?: tvMeta?.synopsis,
-                        runtimeMinutes = itunesMeta?.runtimeMinutes ?: tvMeta?.runtimeMinutes,
-                        castSummary = imdbMeta?.castSummary,
-                        director = itunesMeta?.director,
-                        rating = tvMeta?.rating,
-                        genres = (itunesMeta?.genres.orEmpty() + tvMeta?.genres.orEmpty()).distinct(),
+                        originalTitle = imdbMeta?.originalTitle
+                            ?: tvMeta?.originalTitle
+                            ?: cmMeta?.originalTitle?.takeIf { !it.equals(item.title, ignoreCase = true) },
+                        synopsis = bestSynopsisPt ?: wikiMeta?.synopsis ?: cmMeta?.synopsis ?: tvMeta?.synopsis,
+                        runtimeMinutes = itunesMeta?.runtimeMinutes ?: tvMeta?.runtimeMinutes ?: cmMeta?.runtimeMinutes,
+                        castSummary = cmMeta?.castSummary ?: imdbMeta?.castSummary,
+                        director = itunesMeta?.director ?: cmMeta?.director,
+                        rating = cmMeta?.rating ?: tvMeta?.rating,
+                        genres = (itunesMeta?.genres.orEmpty() + tvMeta?.genres.orEmpty() + cmMeta?.genres.orEmpty()).distinct(),
                         year = imdbMeta?.year ?: itunesMeta?.year ?: tvMeta?.year,
-                        imdbId = imdbMeta?.imdbId,
+                        imdbId = resolvedImdbId,
                     )
                 }
             }

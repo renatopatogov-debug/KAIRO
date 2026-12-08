@@ -2,6 +2,17 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.2.7] — 2026-12-08
+
+### Música Hi-Fi, JioSaavn 320 kbps, Deezer ISRC & Audio Pipeline
+- **Suporte a Add-ons Lossless (Opentune / BitChord):** leitura automática de `/manifest.json`, `/search` com ISRC, `/stream/{id}` e validação do cabeçalho binário `fLaC` antes de reproduzir, com failover automático.
+- **Upgrade AAC 320 kbps opcional via JioSaavn direto:** descriptografia nativa (`DES/ECB`) e matching estrito (título limpo, artista, duração e filtro anti-remix/techno), ativável nos Ajustes.
+- **Metadados & ISRC via Deezer (`api.deezer.com`):** limpeza de títulos/artistas de clipes do YouTube e extração de ISRC para precisão no matching.
+- **Painel Audio Pipeline real no Player:** inspeção ao vivo de Fonte, Container/Codec, Bitrate, Sample Rate, ISRC, Decoder Media3, Resampler AudioTrack, DSP (`LoudnessEnhancer`) e Dispositivo/Rota de saída reais.
+
+### Cine
+- **Cinemeta (`v3-cinemeta.strem.io`):** enriquecimento automático via `imdbId` com nota IMDb, duração exata, elenco completo e direção na ficha técnica.
+
 ## [1.2.6] — 2026-12-07
 
 ### Correções & Detalhes no Cine
