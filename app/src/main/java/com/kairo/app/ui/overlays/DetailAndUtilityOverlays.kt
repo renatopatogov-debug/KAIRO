@@ -129,6 +129,7 @@ fun SettingsOverlay(
     onSetNotifyNewReleases: (Boolean) -> Unit,
     onCheckFavoriteReleases: () -> Unit,
     onSetUseDoh: (Boolean) -> Unit,
+    onSetRedeCanaisEndpoint: (String) -> Unit = {},
     onSetAccent: (KairoAccent) -> Unit,
     onSetReadingMode: (MangaReadingMode) -> Unit,
     onClearCache: () -> Unit,
@@ -807,6 +808,37 @@ fun SettingsOverlay(
                             selected = settings.useDoh,
                             onClick = { onSetUseDoh(!settings.useDoh) },
                         )
+                    }
+                    var rcEndpointDraft by remember(settings.redecanaisEndpoint) {
+                        mutableStateOf(settings.redecanaisEndpoint)
+                    }
+                    Text(
+                        text = "Domínio RedeCanais (aba Cine)",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = KairoColors.Text,
+                    )
+                    Text(
+                        text = "Opcional: atualize aqui caso o domínio mude (padrão https://www.redecanais.is)",
+                        fontFamily = InterFamily,
+                        fontSize = 11.sp,
+                        color = KairoColors.Muted,
+                    )
+                    KairoSearchBar(
+                        value = rcEndpointDraft,
+                        onValueChange = { rcEndpointDraft = it },
+                        placeholder = "https://www.redecanais.is",
+                        onSubmit = { onSetRedeCanaisEndpoint(rcEndpointDraft) },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KairoActionChip("SALVAR DOMÍNIO") { onSetRedeCanaisEndpoint(rcEndpointDraft) }
+                        if (rcEndpointDraft.isNotBlank() || settings.redecanaisEndpoint.isNotBlank()) {
+                            KairoActionChip("RESTAURAR PADRÃO") {
+                                rcEndpointDraft = ""
+                                onSetRedeCanaisEndpoint("")
+                            }
+                        }
                     }
                 }
             }

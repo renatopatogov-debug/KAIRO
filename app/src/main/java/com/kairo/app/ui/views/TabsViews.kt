@@ -445,6 +445,7 @@ private fun ContinueResumeCard(
     val label = when (item.mediaType) {
         ContinueMediaType.MANGA -> "MANGÁ"
         ContinueMediaType.ANIME -> "ANIME"
+        ContinueMediaType.CINE -> "CINE"
         ContinueMediaType.YOUTUBE -> "YOUTUBE"
     }
     Column(

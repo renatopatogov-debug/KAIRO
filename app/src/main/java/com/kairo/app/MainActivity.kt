@@ -62,6 +62,8 @@ import com.kairo.app.ui.overlays.SettingsOverlay
 import com.kairo.app.ui.overlays.VideoPlayerOverlay
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.KairoTheme
+import com.kairo.app.ui.views.CineDetailOverlay
+import com.kairo.app.ui.views.CineTabView
 import com.kairo.app.ui.views.HomeTabView
 import com.kairo.app.ui.views.MusicArtistDetailOverlay
 import com.kairo.app.ui.views.MusicHubTabView
@@ -188,6 +190,9 @@ private fun KairoRootScreen(
     val omniResults by viewModel.omniResults.collectAsState()
     val selectedAnime by viewModel.selectedAnime.collectAsState()
     val animeDetailLoading by viewModel.animeDetailLoading.collectAsState()
+    val selectedCine by viewModel.selectedCine.collectAsState()
+    val cineDetailLoading by viewModel.cineDetailLoading.collectAsState()
+    val cineDetailError by viewModel.cineDetailError.collectAsState()
     val selectedManga by viewModel.selectedManga.collectAsState()
     val mangaDetailLoading by viewModel.mangaDetailLoading.collectAsState()
     val videoSession by viewModel.videoSession.collectAsState()
@@ -212,6 +217,12 @@ private fun KairoRootScreen(
     val animeLoading by viewModel.animeLoading.collectAsState()
     val animeError by viewModel.animeError.collectAsState()
     val animeDetailError by viewModel.animeDetailError.collectAsState()
+
+    val cineCatalog by viewModel.cineCatalog.collectAsState()
+    val cineCategories = viewModel.cineCategories
+    val selectedCineCategory by viewModel.selectedCineCategoryId.collectAsState()
+    val cineLoading by viewModel.cineLoading.collectAsState()
+    val cineError by viewModel.cineError.collectAsState()
 
     val mangaCatalog by viewModel.mangaCatalog.collectAsState()
     val mangaFilter by viewModel.mangaFilter.collectAsState()
@@ -244,6 +255,7 @@ private fun KairoRootScreen(
     val homeListState = rememberLazyListState()
     val ytListState = rememberLazyListState()
     val animeGridState = rememberLazyGridState()
+    val cineGridState = rememberLazyGridState()
     val mangaGridState = rememberLazyGridState()
     val musicListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -272,6 +284,7 @@ private fun KairoRootScreen(
         selectedPodcastShow != null ||
         settingsOpen ||
         selectedAnime != null ||
+        selectedCine != null ||
         selectedManga != null
 
     BackHandler(enabled = hasActiveOverlay || activeTab != KairoTab.HOME) {
@@ -289,6 +302,7 @@ private fun KairoRootScreen(
             selectedPodcastShow != null -> viewModel.closePodcastShow()
             settingsOpen -> viewModel.closeSettings()
             selectedAnime != null -> viewModel.closeAnimeDetail()
+            selectedCine != null -> viewModel.closeCineDetail()
             selectedManga != null -> viewModel.closeMangaDetail()
             omniSearchOpen -> viewModel.closeOmniSearch()
             activeTab != KairoTab.HOME -> viewModel.goHome()
@@ -412,6 +426,21 @@ private fun KairoRootScreen(
                         onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
                         onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
                         onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+                        bottomPaddingDp = contentBottomPaddingDp,
+                    )
+
+                    KairoTab.CINE -> CineTabView(
+                        gridState = cineGridState,
+                        offlineMode = offlineMode,
+                        items = cineCatalog,
+                        categories = cineCategories,
+                        selectedCategoryId = selectedCineCategory,
+                        isLoading = cineLoading,
+                        errorMessage = cineError,
+                        onRetry = { viewModel.retryCine() },
+                        onSelectCategory = { viewModel.loadCineCatalog(it) },
+                        onSearch = { viewModel.searchCine(it) },
+                        onOpenItem = { viewModel.openCineDetail(it) },
                         bottomPaddingDp = contentBottomPaddingDp,
                     )
 
@@ -593,6 +622,7 @@ private fun KairoRootScreen(
                 onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
                 onPlayVideo = { viewModel.playYouTubeVideo(it) },
                 onOpenAnime = { viewModel.openAnimeDetail(it) },
+                onOpenCine = { viewModel.openCineDetail(it) },
                 onOpenManga = { viewModel.openMangaDetail(it) },
                 onClose = { viewModel.closeOmniSearch() },
             )
@@ -639,6 +669,20 @@ private fun KairoRootScreen(
                 onDeleteOfflineEpisode = { epId -> viewModel.offlineManager.deleteAnimeEpisode(epId) },
                 onOpenRec = { rec -> viewModel.openAnimeDetail(rec) },
                 onClose = { viewModel.closeAnimeDetail() },
+            )
+        }
+
+        selectedCine?.let { detail ->
+            CineDetailOverlay(
+                detail = detail,
+                isLoading = cineDetailLoading,
+                errorMessage = cineDetailError,
+                isFavorite = library.favorites.any { it.id == detail.item.id },
+                onRetry = { viewModel.retryCineDetail() },
+                onToggleFavorite = { viewModel.toggleFavoriteCine(detail.item) },
+                onPlayEpisode = { ep -> viewModel.playCineEpisode(detail.item, ep, detail.episodes) },
+                onOpenRec = { rec -> viewModel.openCineDetail(rec) },
+                onClose = { viewModel.closeCineDetail() },
             )
         }
 
@@ -717,6 +761,7 @@ private fun KairoRootScreen(
                 },
                 onCheckFavoriteReleases = { viewModel.checkFavoriteReleases(manual = true) },
                 onSetUseDoh = { viewModel.setUseDoh(it) },
+                onSetRedeCanaisEndpoint = { viewModel.setRedeCanaisEndpoint(it) },
                 onSetAccent = { viewModel.setAccent(it) },
                 onSetReadingMode = { viewModel.setMangaReadingMode(it) },
                 onClearCache = { viewModel.offlineManager.clearHttpAndImageCaches() },
@@ -816,7 +861,11 @@ private fun KairoRootScreen(
                 onAcquireAudioFocus = {
                     viewModel.mediaManager.acquireVideoFocus(
                         session.title,
-                        if (session.mediaType == ContinueMediaType.ANIME) "ANIME" else "YOUTUBE",
+                        when (session.mediaType) {
+                            ContinueMediaType.ANIME -> "ANIME"
+                            ContinueMediaType.CINE -> "CINE"
+                            else -> "YOUTUBE"
+                        },
                     )
                 },
                 onEnterPip = onEnterPip,
@@ -827,6 +876,11 @@ private fun KairoRootScreen(
                 onPlayNextEpisode = { nextEp ->
                     session.anime?.let { anime ->
                         viewModel.playAnimeEpisode(anime, nextEp, session.animeEpisodesList)
+                    }
+                },
+                onPlayNextCineEpisode = { nextEp ->
+                    session.cineItem?.let { cineItem ->
+                        viewModel.playCineEpisode(cineItem, nextEp, session.cineEpisodesList)
                     }
                 },
                 onClose = { viewModel.closeVideoPlayer() },

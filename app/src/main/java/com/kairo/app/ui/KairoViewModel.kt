@@ -15,6 +15,10 @@ import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
+import com.kairo.app.model.CineCategory
+import com.kairo.app.model.CineDetailData
+import com.kairo.app.model.CineEpisode
+import com.kairo.app.model.CineItem
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedAnimeEpisode
@@ -44,6 +48,7 @@ import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaFilter
+import com.kairo.app.providers.RedeCanaisParser
 import com.kairo.app.providers.WpMangaHelper
 import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeQualityPolicy
@@ -61,7 +66,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 data class VideoPlayerSession(
-    val mediaType: ContinueMediaType, // ANIME or YOUTUBE
+    val mediaType: ContinueMediaType, // ANIME, YOUTUBE or CINE
     val title: String,
     val sourceBadge: String,
     val streams: List<VideoStreamCandidate>,
@@ -72,6 +77,9 @@ data class VideoPlayerSession(
     val anime: AnimeItem? = null,
     val animeEpisode: AnimeEpisode? = null,
     val animeEpisodesList: List<AnimeEpisode> = emptyList(),
+    val cineItem: CineItem? = null,
+    val cineEpisode: CineEpisode? = null,
+    val cineEpisodesList: List<CineEpisode> = emptyList(),
     val ytVideo: YouTubeVideo? = null,
     val isLoading: Boolean = false,
     val isMinimized: Boolean = false,
@@ -106,6 +114,7 @@ data class OmniSearchState(
     val downloadedChapters: List<DownloadedMangaChapter> = emptyList(),
     val youtube: List<YouTubeVideo> = emptyList(),
     val animes: List<AnimeItem> = emptyList(),
+    val cine: List<CineItem> = emptyList(),
     val mangas: List<MangaItem> = emptyList(),
     val music: List<MusicTrack> = emptyList(),
 )
@@ -144,6 +153,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _animeDetailLoading = MutableStateFlow(false)
     val animeDetailLoading: StateFlow<Boolean> = _animeDetailLoading.asStateFlow()
+
+    private val _selectedCine = MutableStateFlow<CineDetailData?>(null)
+    val selectedCine: StateFlow<CineDetailData?> = _selectedCine.asStateFlow()
+    private val _cineDetailError = MutableStateFlow<String?>(null)
+    val cineDetailError: StateFlow<String?> = _cineDetailError.asStateFlow()
+    private val _cineDetailLoading = MutableStateFlow(false)
+    val cineDetailLoading: StateFlow<Boolean> = _cineDetailLoading.asStateFlow()
 
     private val _selectedManga = MutableStateFlow<MangaDetailData?>(null)
     val selectedManga: StateFlow<MangaDetailData?> = _selectedManga.asStateFlow()
@@ -203,6 +219,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val _animeError = MutableStateFlow<String?>(null)
     val animeError: StateFlow<String?> = _animeError.asStateFlow()
 
+    // Tab Data: Cine (Filmes & Séries via RedeCanais)
+    private val _cineCatalog = MutableStateFlow<List<CineItem>>(emptyList())
+    val cineCatalog: StateFlow<List<CineItem>> = _cineCatalog.asStateFlow()
+    val cineCategories: List<CineCategory> = RedeCanaisParser.CATEGORIES
+    private val _selectedCineCategoryId = MutableStateFlow("all")
+    val selectedCineCategoryId: StateFlow<String> = _selectedCineCategoryId.asStateFlow()
+    private val _cineLoading = MutableStateFlow(false)
+    val cineLoading: StateFlow<Boolean> = _cineLoading.asStateFlow()
+    private val _cineError = MutableStateFlow<String?>(null)
+    val cineError: StateFlow<String?> = _cineError.asStateFlow()
+
     // Tab Data: Mangas
     private val _mangaCatalog = MutableStateFlow<List<MangaItem>>(emptyList())
     val mangaCatalog: StateFlow<List<MangaItem>> = _mangaCatalog.asStateFlow()
@@ -215,8 +242,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastYtSearchQuery: String = ""
     private var lastAnimeSearchQuery: String = ""
+    private var lastCineSearchQuery: String = ""
     private var lastMangaSearchQuery: String = ""
     private var lastAnimeDetailTarget: Pair<AnimeItem, Int?>? = null
+    private var lastCineDetailTarget: CineItem? = null
     private var lastMangaDetailTarget: Triple<MangaItem, String, String?>? = null
 
     // Tab Data: Music
@@ -322,6 +351,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 if (!isOffline) {
                     if (_animeCatalog.value.isEmpty() && !_animeLoading.value) loadAnimeCatalog(resetCategory = false)
                     if (_animeCategories.value.isEmpty()) loadAnimeCategories()
+                    if (_activeTab.value == KairoTab.CINE && _cineCatalog.value.isEmpty() && !_cineLoading.value) {
+                        loadCineCatalog()
+                    }
                     if (_mangaCatalog.value.isEmpty() && !_mangaLoading.value) loadMangaCatalog()
                     if (_ytFeed.value.isEmpty() && !_ytLoading.value &&
                         (googleAuth.state.value.isConnected || store.library.value.followedChannels.isNotEmpty())
@@ -353,6 +385,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tapNav(tab: KairoTab) {
         _activeTab.value = tab
+        if (tab == KairoTab.CINE && _cineCatalog.value.isEmpty() && !_cineLoading.value && !offlineManager.offlineMode.value) {
+            loadCineCatalog()
+        }
     }
 
     fun goHome() {
@@ -481,6 +516,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro Animes '$q'", it) }
                         .getOrDefault(emptyList())
                 }
+                val cineTask = async {
+                    runCatching { app.cineProvider.search(q, cfg.redecanaisEndpoint, 12) }
+                        .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro Cine '$q'", it) }
+                        .getOrDefault(emptyList())
+                }
                 val mangaTask = async {
                     runCatching { app.mangaProvider.searchMangas(q, 0, 12) }
                         .onFailure { hadRemoteFailure = true; KairoDiagnosticLog.record("OMNI", "Erro Mangás '$q'", it) }
@@ -493,12 +533,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val yt = ytTask.await()
                 val an = animeTask.await()
+                val ci = cineTask.await()
                 val mg = mangaTask.await()
                 val mu = musicTask.await()
                 if (yt == null) hadRemoteFailure = true
                 val cur = _omniResults.value
                 if (cur.query == q) {
-                    val allRemoteEmpty = yt?.videos.isNullOrEmpty() && an.isEmpty() && mg.isEmpty() && mu.isEmpty()
+                    val allRemoteEmpty = yt?.videos.isNullOrEmpty() && an.isEmpty() && ci.isEmpty() && mg.isEmpty() && mu.isEmpty()
                     _omniResults.value = cur.copy(
                         isLoading = false,
                         remoteError = if (hadRemoteFailure && allRemoteEmpty) {
@@ -506,6 +547,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         } else null,
                         youtube = yt?.videos ?: emptyList(),
                         animes = an,
+                        cine = ci,
                         mangas = mg,
                         music = mu,
                     )
@@ -974,6 +1016,33 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     animeEpisodeId = ep.id,
                     animeMalId = a.malId,
                     animeAudioPref = ep.audioType ?: a.audioMix,
+                    videoPositionMs = positionMs,
+                    videoDurationMs = durationMs,
+                ),
+            )
+        } else if (cur.mediaType == ContinueMediaType.CINE && cur.cineItem != null && cur.cineEpisode != null) {
+            val c = cur.cineItem
+            val ep = cur.cineEpisode
+            val sub = if (c.isMovie) {
+                listOfNotNull("Filme", c.quality).joinToString(" · ")
+            } else {
+                "T${ep.seasonNumber} · Ep. ${"%02d".format(ep.number)}"
+            }
+            store.upsertContinue(
+                ContinueItem(
+                    id = "cine_${c.id}",
+                    mediaType = ContinueMediaType.CINE,
+                    title = c.title,
+                    subtitle = sub,
+                    coverUrl = c.posterUrl,
+                    progressPercent = pct,
+                    cineId = c.id,
+                    cinePageUrl = c.pageUrl,
+                    cineIsMovie = c.isMovie,
+                    cineEpisodeNumber = ep.number,
+                    cineEpisodeId = ep.id,
+                    cineEpisodeTitle = ep.title,
+                    cineEpisodeUrl = ep.pageUrl,
                     videoPositionMs = positionMs,
                     videoDurationMs = durationMs,
                 ),
@@ -1508,6 +1577,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     posterUrl = fav.coverUrl,
                 ),
             )
+            ContinueMediaType.CINE -> {
+                val url = fav.pageUrl ?: return
+                openCineDetail(
+                    CineItem(
+                        id = fav.id,
+                        title = fav.title,
+                        pageUrl = url,
+                        posterUrl = fav.coverUrl,
+                    ),
+                )
+            }
             ContinueMediaType.YOUTUBE -> Unit
         }
     }
@@ -1579,6 +1659,42 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         if (cur.anime?.id == anime.id) {
                             cur.copy(anime = detail.anime, animeEpisodesList = detail.episodes, animeEpisode = exactEp)
                         } else cur
+                    }
+                }
+            }
+            ContinueMediaType.CINE -> {
+                val url = item.cinePageUrl ?: return
+                val rawCineId = item.cineId ?: item.id.removePrefix("cine_")
+                val cine = CineItem(
+                    id = rawCineId,
+                    title = item.title,
+                    pageUrl = url,
+                    posterUrl = item.coverUrl,
+                    isMovie = item.cineIsMovie,
+                )
+                val epUrl = item.cineEpisodeUrl ?: url
+                val epNum = item.cineEpisodeNumber ?: 1
+                val ep = CineEpisode(
+                    id = item.cineEpisodeId ?: "${rawCineId}_ep_$epNum",
+                    seasonNumber = 1,
+                    number = epNum,
+                    title = item.cineEpisodeTitle,
+                    pageUrl = epUrl,
+                )
+                playCineEpisode(cine, ep, listOf(ep), initialPositionMs = item.videoPositionMs)
+                if (!item.cineIsMovie && !offlineManager.offlineMode.value) {
+                    viewModelScope.launch {
+                        val detail = runCatching {
+                            app.cineProvider.fetchDetail(cine, store.settings.value.redecanaisEndpoint)
+                        }.getOrNull() ?: return@launch
+                        val exactEp = detail.episodes.firstOrNull { it.id == ep.id }
+                            ?: detail.episodes.firstOrNull { it.number == epNum }
+                            ?: ep
+                        _videoSession.value = _videoSession.value?.let { cur ->
+                            if (cur.cineItem?.id == cine.id) {
+                                cur.copy(cineItem = detail.item, cineEpisodesList = detail.episodes, cineEpisode = exactEp)
+                            } else cur
+                        }
                     }
                 }
             }
@@ -1654,6 +1770,170 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
     fun setUseDoh(enabled: Boolean) = store.updateSettings { it.copy(useDoh = enabled) }
+    fun setRedeCanaisEndpoint(endpoint: String) {
+        val cleaned = endpoint.trim()
+        val normalized = if (cleaned.isBlank()) "" else RedeCanaisParser.normalizeBaseUrl(cleaned)
+        store.updateSettings { it.copy(redecanaisEndpoint = normalized) }
+        httpClient.cache.clear()
+        showToast(if (normalized.isBlank()) "Domínio RedeCanais padrão restaurado" else "Domínio RedeCanais salvo: $normalized")
+        if (_activeTab.value == KairoTab.CINE || _cineCatalog.value.isNotEmpty()) {
+            loadCineCatalog()
+        }
+    }
+
+    /* ==================== Cine (Filmes & Séries · RedeCanais) ==================== */
+
+    fun loadCineCatalog(categoryId: String = _selectedCineCategoryId.value) {
+        if (offlineManager.offlineMode.value) return
+        val cat = cineCategories.firstOrNull { it.id == categoryId } ?: cineCategories.first()
+        _selectedCineCategoryId.value = cat.id
+        lastCineSearchQuery = ""
+        viewModelScope.launch {
+            _cineLoading.value = true
+            _cineError.value = null
+            val endpoint = store.settings.value.redecanaisEndpoint
+            val res = runCatching { app.cineProvider.loadCatalog(cat, endpoint) }
+                .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro catálogo '${cat.id}'", t) }
+            val list = res.getOrDefault(emptyList())
+            _cineCatalog.value = list
+            _cineError.value = if (res.isFailure || list.isEmpty()) {
+                "Não foi possível carregar o catálogo do RedeCanais agora."
+            } else null
+            _cineLoading.value = false
+        }
+    }
+
+    fun searchCine(query: String) {
+        lastCineSearchQuery = query.trim()
+        if (query.isBlank()) {
+            loadCineCatalog()
+            return
+        }
+        if (offlineManager.offlineMode.value) return
+        viewModelScope.launch {
+            _cineLoading.value = true
+            _cineError.value = null
+            val endpoint = store.settings.value.redecanaisEndpoint
+            val res = runCatching { app.cineProvider.search(query, endpoint, 24) }
+                .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro busca '$query'", t) }
+            val list = res.getOrDefault(emptyList())
+            _cineCatalog.value = list
+            _cineError.value = if (res.isFailure) "Falha ao buscar títulos no RedeCanais. Tente novamente." else null
+            _cineLoading.value = false
+        }
+    }
+
+    fun retryCine() {
+        if (lastCineSearchQuery.isNotBlank()) searchCine(lastCineSearchQuery)
+        else loadCineCatalog()
+    }
+
+    fun openCineDetail(item: CineItem) {
+        lastCineDetailTarget = item
+        _cineDetailLoading.value = true
+        _cineDetailError.value = null
+        _selectedCine.value = CineDetailData(item)
+        viewModelScope.launch {
+            val endpoint = store.settings.value.redecanaisEndpoint
+            val res = runCatching { app.cineProvider.fetchDetail(item, endpoint) }
+                .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro detalhe '${item.id}'", t) }
+            val detail = res.getOrNull()
+            if (detail != null) {
+                if (detail.isAnimeTagged) {
+                    _selectedCine.value = null
+                    _cineDetailError.value = null
+                    showToast("Este título é um Anime — abrindo em Otaku")
+                    tapNav(KairoTab.OTAKU)
+                    searchAnimes(detail.item.title)
+                } else {
+                    _selectedCine.value = detail
+                    _cineDetailError.value = if (detail.episodes.isEmpty()) {
+                        "Nenhum vídeo ou episódio encontrado nesta página."
+                    } else null
+                }
+            } else {
+                _cineDetailError.value = "Falha ao carregar detalhes do RedeCanais."
+            }
+            _cineDetailLoading.value = false
+        }
+    }
+
+    fun retryCineDetail() {
+        lastCineDetailTarget?.let { openCineDetail(it) }
+    }
+
+    fun closeCineDetail() {
+        _selectedCine.value = null
+    }
+
+    fun playCineEpisode(
+        item: CineItem,
+        episode: CineEpisode,
+        allEpisodes: List<CineEpisode>,
+        initialPositionMs: Long = 0L,
+    ) {
+        if (offlineManager.offlineMode.value) {
+            showToast("Modo offline ativo: conecte-se à internet para assistir")
+            return
+        }
+        val sessionTitle = if (item.isMovie) {
+            item.title
+        } else {
+            "${item.title} — T${episode.seasonNumber}:E${"%02d".format(episode.number)}"
+        }
+        val badge = listOfNotNull(
+            "CINE",
+            episode.audioType ?: item.audioLabel,
+            item.quality,
+        ).joinToString(" · ")
+        mediaManager.acquireVideoFocus(sessionTitle, "CINE")
+        _videoSession.value = VideoPlayerSession(
+            mediaType = ContinueMediaType.CINE,
+            title = sessionTitle,
+            sourceBadge = badge,
+            streams = emptyList(),
+            initialPositionMs = initialPositionMs,
+            cineItem = item,
+            cineEpisode = episode,
+            cineEpisodesList = allEpisodes,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            val cfg = store.settings.value
+            val res = runCatching {
+                app.cineProvider.resolveStreamCandidates(episode.pageUrl, cfg.redecanaisEndpoint, cfg.animeAudioPref)
+            }.onFailure { t ->
+                KairoDiagnosticLog.record("CINE", "Falha stream '${item.title}'", t)
+            }
+            val streams = res.getOrDefault(emptyList())
+            val cur = _videoSession.value ?: return@launch
+            if (cur.mediaType == ContinueMediaType.CINE && cur.cineEpisode?.id == episode.id) {
+                _videoSession.value = if (streams.isEmpty()) {
+                    cur.copy(isLoading = false, error = "Não foi possível extrair o vídeo deste título agora.")
+                } else {
+                    cur.copy(streams = streams, isLoading = false, error = null)
+                }
+            }
+        }
+    }
+
+    fun toggleFavoriteCine(item: CineItem) {
+        store.toggleFavorite(
+            FavoriteItem(
+                id = item.id,
+                mediaType = ContinueMediaType.CINE,
+                title = item.title,
+                subtitle = listOfNotNull(
+                    if (item.isMovie) "Filme" else "Série",
+                    item.audioLabel,
+                    item.year?.toString(),
+                ).joinToString(" · "),
+                coverUrl = item.posterUrl,
+                source = "redecanais",
+                pageUrl = item.pageUrl,
+            ),
+        )
+    }
     fun setNotifyNewReleases(enabled: Boolean) {
         store.updateSettings { it.copy(notifyNewReleases = enabled) }
         KairoReleaseMonitor.syncBackgroundSchedule(app, enabled)

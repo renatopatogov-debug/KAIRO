@@ -21,6 +21,7 @@ import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaManager
 import com.kairo.app.core.OfflineManager
 import com.kairo.app.providers.AnimeProvider
+import com.kairo.app.providers.CineProvider
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.MusicProvider
 import com.kairo.app.providers.YouTubeProvider
@@ -38,6 +39,8 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
     lateinit var store: KairoStore
         private set
     lateinit var animeProvider: AnimeProvider
+        private set
+    lateinit var cineProvider: CineProvider
         private set
     lateinit var mangaProvider: MangaProvider
         private set
@@ -63,6 +66,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         googleAuth = GoogleAuthManager(this, httpClient)
         store = KairoStore(this)
         animeProvider = AnimeProvider(httpClient)
+        cineProvider = CineProvider(httpClient)
         mangaProvider = MangaProvider(httpClient)
         youtubeProvider = YouTubeProvider(httpClient)
         musicProvider = MusicProvider(httpClient, youtubeProvider)

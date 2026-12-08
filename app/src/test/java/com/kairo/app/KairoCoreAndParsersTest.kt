@@ -7,7 +7,9 @@ import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.SapisidAuth
 import com.kairo.app.core.YoutubeChunkRangePlanner
+import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeSeason
+import com.kairo.app.model.CineItem
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.AnimeEpisodeNumbering
@@ -15,6 +17,7 @@ import com.kairo.app.providers.KakaMangaHelper
 import com.kairo.app.providers.LrcParser
 import com.kairo.app.providers.MusicPlaylistParser
 import com.kairo.app.providers.PodcastParser
+import com.kairo.app.providers.RedeCanaisParser
 import com.kairo.app.providers.SfhdParser
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeParser
@@ -366,5 +369,110 @@ class KairoCoreAndParsersTest {
         assertEquals("epVid123456", eps[0].videoId)
         assertEquals("42 min", eps[0].durationText)
         assertEquals("podcast", eps[0].toMusicTrack().source)
+    }
+
+    @Test
+    fun `KairoTab matches requested 5-tab layout with HOME centered`() {
+        assertEquals(
+            listOf(KairoTab.OTAKU, KairoTab.CINE, KairoTab.HOME, KairoTab.YOUTUBE, KairoTab.MUSIC),
+            KairoTab.entries.toList(),
+        )
+        val counts = OfflineTabPolicy.tabCounts(0, 0, 1, 0, offlineCineCount = 0)
+        assertTrue(OfflineTabPolicy.isTabDimmed(true, KairoTab.CINE, counts))
+        assertEquals(KairoTab.HOME, OfflineTabPolicy.redirectTabIfEmpty(true, KairoTab.CINE, counts))
+    }
+
+    @Test
+    fun `RedeCanaisParser excludes animes accurately and parses cards, episodes, and stream JSON`() {
+        assertEquals("https://www.redecanais.is", RedeCanaisParser.normalizeBaseUrl(""))
+        assertEquals("https://redecanais.my", RedeCanaisParser.normalizeBaseUrl("redecanais.my/"))
+        assertEquals(
+            "https://redecanais.my/batman_123.html",
+            RedeCanaisParser.rebaseToActiveHost("https://www.redecanais.is/batman_123.html", "https://redecanais.my"),
+        )
+
+        // Exact token match for anime category (36/76), never substring match on 376
+        assertTrue(RedeCanaisParser.isAnimeCategory("""var x = {category_str: "53,76,107"};"""))
+        assertFalse(RedeCanaisParser.isAnimeCategory("""var x = {category_str: "35,376,369,53"};"""))
+        assertFalse(RedeCanaisParser.isAnimeCategory("""var x = {category_str: "11,73"};"""))
+        assertTrue(RedeCanaisParser.isAnimeCategory("""<dd><a href="/browse-animes-videos-1-date.html">Animes</a></dd>"""))
+
+        val searchHtml = """
+            <ul>
+              <li class="col-xs-6 col-sm-4 col-md-3">
+                <a href="/breaking-bad_c54f5da35.html" title="Breaking Bad (Dublado) - 2008 - 1080p">
+                  <img src="/tmdb/t/p/w342/bb.jpg" />
+                </a>
+              </li>
+              <li class="col-xs-6 col-sm-4 col-md-3">
+                <a href="/batman-o-cavaleiro-das-trevas-1080p_2473c9b74.html" title="Batman: O Cavaleiro das Trevas (Dublado) - 2008 - 1080p">
+                  <img data-src="/tmdb/t/p/w342/dk.jpg" />
+                </a>
+              </li>
+            </ul>
+        """.trimIndent()
+        val cards = RedeCanaisParser.parseCards(searchHtml, RedeCanaisParser.DEFAULT_BASE_URL)
+        assertEquals(2, cards.size)
+        assertEquals("Breaking Bad", cards[0].title)
+        assertEquals("DUB", cards[0].audioLabel)
+        assertEquals(2008, cards[0].year)
+        assertEquals("1080p", cards[0].quality)
+        assertEquals("https://www.redecanais.is/tmdb/t/p/w342/dk.jpg", cards[1].posterUrl)
+
+        val movieHtml = """
+            <html><head><meta property="og:image" content="/tmdb/t/p/w342/dk.jpg"></head>
+            <body>
+              <script>var pm_video_data = {category_str: "11,73"};</script>
+              <script type="application/ld+json">{"description":"Gotham City sem limites."}</script>
+              <iframe id="rcPlayer" src="/x/v/abc123XYZ"></iframe>
+            </body></html>
+        """.trimIndent()
+        val movieDetail = RedeCanaisParser.parseDetail(movieHtml, RedeCanaisParser.DEFAULT_BASE_URL, cards[1])
+        assertTrue(movieDetail.item.isMovie)
+        assertFalse(movieDetail.isAnimeTagged)
+        assertEquals("Gotham City sem limites.", movieDetail.item.synopsis)
+        assertEquals(1, movieDetail.episodes.size)
+        assertEquals("/x/v/abc123XYZ", RedeCanaisParser.extractIframePath(movieHtml))
+
+        val seriesHtml = """
+            <html><body>
+              <script>var pm_video_data = {category_str: "35,53,363"};</script>
+              <strong>1&ordf; Temporada</strong><br>
+              <strong>Epis&oacute;dio 01 - Piloto - </strong><a href="/breaking-bad-1a-temporada-episodio-1-dublado_65088bb77.html">Assistir</a><br>
+              <strong>Epis&oacute;dio 02 - Cat's in the Bag - </strong><a href="/breaking-bad-1a-temporada-episodio-2-legendado_dcf15c589.html">Assistir</a><br>
+              <strong>2&ordf; Temporada</strong><br>
+              <strong>Epis&oacute;dio 01 - Seven Thirty-Seven - </strong><a href="/breaking-bad-2a-temporada-episodio-1-dublado_aaa111bbb.html">Assistir</a>
+            </body></html>
+        """.trimIndent()
+        val seriesDetail = RedeCanaisParser.parseDetail(
+            seriesHtml,
+            RedeCanaisParser.DEFAULT_BASE_URL,
+            CineItem("rc_c54f5da35", "Breaking Bad", "https://www.redecanais.is/breaking-bad_c54f5da35.html"),
+        )
+        assertFalse(seriesDetail.item.isMovie)
+        assertFalse(seriesDetail.isAnimeTagged)
+        assertEquals(2, seriesDetail.seasons.size)
+        assertEquals(3, seriesDetail.episodes.size)
+        assertEquals("Piloto", seriesDetail.episodes[0].title)
+        assertEquals("DUB", seriesDetail.episodes[0].audioType)
+        assertEquals("LEG", seriesDetail.episodes[1].audioType)
+        assertEquals(2, seriesDetail.episodes[2].seasonNumber)
+
+        val tokenP = RedeCanaisParser.extractPlayTokenP("https://www.redecanais.is/x/p/xyz?p=tok123.sig&title=Teste")
+        assertEquals("tok123.sig", tokenP)
+
+        val playJson = """
+            {
+              "src": "https://cnn.radiogaucha.fun/media/dub.mp4?exp=1&sig=2",
+              "sources": [
+                {"audio": "DUB", "label": "PT-BR · DUB", "src": "https://cnn.radiogaucha.fun/media/dub.mp4?exp=1&sig=2"},
+                {"audio": "LEG", "label": "ENG · LEG", "src": "https://cnn.radiogaucha.fun/media/leg.mp4?exp=1&sig=3"}
+              ]
+            }
+        """.trimIndent()
+        val legFirst = RedeCanaisParser.parsePlayApiJson(playJson, AnimeAudioPref.LEG)
+        assertEquals(2, legFirst.size)
+        assertEquals("ENG · LEG", legFirst[0].label)
+        assertFalse(legFirst[0].isHls)
     }
 }

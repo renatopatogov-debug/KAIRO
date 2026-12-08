@@ -331,9 +331,11 @@ object OfflineTabPolicy {
         offlineAnimeCount: Int,
         offlineMangaCount: Int,
         offlineMusicCount: Int,
+        offlineCineCount: Int = 0,
     ): Map<KairoTab, Int> = mapOf(
         KairoTab.YOUTUBE to offlineYoutubeCount,
         KairoTab.OTAKU to (offlineAnimeCount + offlineMangaCount),
+        KairoTab.CINE to offlineCineCount,
         KairoTab.MUSIC to offlineMusicCount,
     )
 

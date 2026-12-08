@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kairo.app.model.AnimeItem
+import com.kairo.app.model.CineItem
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedMangaChapter
@@ -79,19 +80,21 @@ import com.kairo.app.ui.views.TrackRowItem
  * Consultas remotas rodam em paralelo com debounce; o Modo Offline restringe
  * automaticamente a busca à biblioteca local (downloads e histórico).
  */
-private enum class OmniSection { LIBRARY, YOUTUBE, ANIMES, MANGAS, MUSIC }
+private enum class OmniSection { LIBRARY, YOUTUBE, ANIMES, CINE, MANGAS, MUSIC }
 
 private fun omniSectionOrder(activeTab: KairoTab): List<OmniSection> {
     val base = listOf(
         OmniSection.LIBRARY,
         OmniSection.YOUTUBE,
         OmniSection.ANIMES,
+        OmniSection.CINE,
         OmniSection.MANGAS,
         OmniSection.MUSIC,
     )
     val active = when (activeTab) {
         KairoTab.YOUTUBE -> OmniSection.YOUTUBE
         KairoTab.OTAKU -> OmniSection.ANIMES
+        KairoTab.CINE -> OmniSection.CINE
         KairoTab.MUSIC -> OmniSection.MUSIC
         KairoTab.HOME -> null
     } ?: return base
@@ -116,6 +119,7 @@ fun OmniSearchOverlay(
     onPlayTrack: (List<MusicTrack>, Int) -> Unit,
     onPlayVideo: (YouTubeVideo) -> Unit,
     onOpenAnime: (AnimeItem) -> Unit,
+    onOpenCine: (CineItem) -> Unit = {},
     onOpenManga: (MangaItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -150,7 +154,7 @@ fun OmniSearchOverlay(
                     color = KairoColors.Text,
                 )
                 Text(
-                    text = if (offlineMode) "modo offline · apenas biblioteca local" else "4 módulos + biblioteca local · sem algoritmo",
+                    text = if (offlineMode) "modo offline · apenas biblioteca local" else "5 módulos + biblioteca local · sem algoritmo",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 10.sp,
                     color = KairoColors.Muted,
@@ -176,7 +180,7 @@ fun OmniSearchOverlay(
                 query = it
                 onQueryChange(it)
             },
-            placeholder = "Buscar em YouTube, Animes, Mangás, Música...",
+            placeholder = "Buscar em YouTube, Animes, Cine, Mangás, Música...",
             onSubmit = {
                 focus.clearFocus()
                 onRecordHistory(query)
@@ -233,6 +237,7 @@ fun OmniSearchOverlay(
                         listOf(
                             "YOUTUBE · vídeos, canais e fila pessoal",
                             "ANIMES · Otakulogia + AnimesTVS + AnimeFire + animesfhd",
+                            "CINE · filmes, séries, doramas e desenhos (RedeCanais)",
                             "MANGÁS · MangaDex + MangaLivre / MangaLer + KakaManga",
                             "MÚSICA · YT Music + Metrolist / Vivi / FastAPI",
                             "BIBLIOTECA · favoritos, histórico e downloads",
@@ -266,7 +271,7 @@ fun OmniSearchOverlay(
 
             if (state.isLoading) {
                 item(key = "loading") {
-                    LoadingRow("Consultando YouTube, Animes, Mangás e Música...")
+                    LoadingRow("Consultando YouTube, Animes, Cine, Mangás e Música...")
                 }
             }
 
@@ -371,6 +376,35 @@ fun OmniSearchOverlay(
                         }
                     }
 
+                    OmniSection.CINE -> {
+                        if (state.cine.isNotEmpty()) {
+                            item(key = "ci_head") {
+                                KairoSectionHeader("Cine", "${state.cine.size} resultados")
+                            }
+                            item(key = "ci_row") {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(state.cine.take(12), key = { "cip_${it.id}" }, contentType = { "omni_poster_card" }) { cineItem ->
+                                        Box(modifier = Modifier.width(118.dp)) {
+                                            PosterArtCard(
+                                                title = cineItem.title,
+                                                subtitle = listOfNotNull(
+                                                    if (cineItem.isMovie) "Filme" else "Série",
+                                                    cineItem.audioLabel,
+                                                    cineItem.year?.toString(),
+                                                ).joinToString(" · "),
+                                                imageUrl = cineItem.posterUrl,
+                                                topLeftBadge = cineItem.audioLabel,
+                                                topLeftHot = cineItem.audioLabel == "DUB",
+                                                bottomLeftBadge = cineItem.quality,
+                                                onClick = { onOpenCine(cineItem) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OmniSection.MANGAS -> {
                         if (state.mangas.isNotEmpty()) {
                             item(key = "mg_head") {
@@ -414,7 +448,7 @@ fun OmniSearchOverlay(
             }
 
             val nothingRemote = !state.isLoading &&
-                state.youtube.isEmpty() && state.animes.isEmpty() &&
+                state.youtube.isEmpty() && state.animes.isEmpty() && state.cine.isEmpty() &&
                 state.mangas.isEmpty() && state.music.isEmpty()
             val nothingLibrary = state.continueItems.isEmpty() &&
                 state.favorites.isEmpty() && state.savedTracks.isEmpty() &&

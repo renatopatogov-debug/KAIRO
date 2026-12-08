@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -651,9 +652,10 @@ fun KairoBottomNav(
 }
 
 private fun tabIcon(tab: KairoTab): ImageVector = when (tab) {
+    KairoTab.OTAKU -> Icons.Outlined.AutoStories
+    KairoTab.CINE -> Icons.Outlined.Movie
     KairoTab.HOME -> Icons.Outlined.Home
     KairoTab.YOUTUBE -> Icons.Outlined.SmartDisplay
-    KairoTab.OTAKU -> Icons.Outlined.AutoStories
     KairoTab.MUSIC -> Icons.Outlined.MusicNote
 }
 

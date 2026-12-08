@@ -3,9 +3,10 @@ package com.kairo.app.model
 import kotlinx.serialization.Serializable
 
 enum class KairoTab(val label: String) {
+    OTAKU("Otaku"),
+    CINE("Cine"),
     HOME("Início"),
     YOUTUBE("YouTube"),
-    OTAKU("Animes/Mangás"),
     MUSIC("Música"),
 }
 
@@ -57,6 +58,7 @@ enum class ContinueMediaType {
     MANGA,
     ANIME,
     YOUTUBE,
+    CINE,
 }
 
 @Serializable
@@ -89,6 +91,14 @@ data class ContinueItem(
     // YouTube fields
     val ytVideoId: String? = null,
     val ytChannel: String? = null,
+    // Cine (Filmes & Séries) fields
+    val cineId: String? = null,
+    val cinePageUrl: String? = null,
+    val cineIsMovie: Boolean = false,
+    val cineEpisodeNumber: Int? = null,
+    val cineEpisodeId: String? = null,
+    val cineEpisodeTitle: String? = null,
+    val cineEpisodeUrl: String? = null,
 )
 
 @Serializable
@@ -100,6 +110,7 @@ data class FavoriteItem(
     val coverUrl: String? = null,
     val source: String? = null,
     val numericCid: Int? = null,
+    val pageUrl: String? = null,
     val addedAtMs: Long = 0L,
 )
 
@@ -195,6 +206,51 @@ data class SkipInterval(
 data class SkipTimes(
     val op: SkipInterval? = null,
     val ed: SkipInterval? = null,
+)
+
+@Serializable
+data class CineCategory(
+    val id: String,
+    val name: String,
+    val path: String,
+)
+
+@Serializable
+data class CineItem(
+    val id: String,
+    val title: String,
+    val pageUrl: String,
+    val posterUrl: String? = null,
+    val year: Int? = null,
+    val audioLabel: String? = null,
+    val quality: String? = null,
+    val isMovie: Boolean = false,
+    val synopsis: String? = null,
+    val genres: List<String> = emptyList(),
+)
+
+@Serializable
+data class CineSeason(
+    val number: Int,
+    val name: String,
+)
+
+@Serializable
+data class CineEpisode(
+    val id: String,
+    val seasonNumber: Int,
+    val number: Int,
+    val title: String? = null,
+    val pageUrl: String,
+    val audioType: String? = null,
+)
+
+data class CineDetailData(
+    val item: CineItem,
+    val seasons: List<CineSeason> = emptyList(),
+    val episodes: List<CineEpisode> = emptyList(),
+    val recommendations: List<CineItem> = emptyList(),
+    val isAnimeTagged: Boolean = false,
 )
 
 @Serializable
@@ -396,6 +452,7 @@ data class KairoSettings(
     val youtubeEndpoint: String = "",
     val youtubeMode: YouTubeProviderMode = YouTubeProviderMode.AUTO,
     val musicEndpoint: String = "",
+    val redecanaisEndpoint: String = "",
     val useDoh: Boolean = true,
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
