@@ -123,6 +123,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KairoApplication
     val store = app.store
     val googleAuth = app.googleAuth
+    val tomatoAuth = app.tomatoAuth
     val offlineManager = app.offlineManager
     val mediaManager = app.mediaManager
     val appUpdateManager = app.appUpdateManager
@@ -137,6 +138,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _googleLoginOpen = MutableStateFlow(false)
     val googleLoginOpen: StateFlow<Boolean> = _googleLoginOpen.asStateFlow()
+
+    private val _tomatoLoginOpen = MutableStateFlow(false)
+    val tomatoLoginOpen: StateFlow<Boolean> = _tomatoLoginOpen.asStateFlow()
+    private val _tomatoAuthBusy = MutableStateFlow(false)
+    val tomatoAuthBusy: StateFlow<Boolean> = _tomatoAuthBusy.asStateFlow()
+    private val _tomatoAuthMessage = MutableStateFlow<String?>(null)
+    val tomatoAuthMessage: StateFlow<String?> = _tomatoAuthMessage.asStateFlow()
 
     // Omni-Search (Busca Global)
     private val _omniSearchOpen = MutableStateFlow(false)
@@ -429,6 +437,64 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _musicCloudPlaylists.value = emptyList()
         _musicAccountLikedTracks.value = emptyList()
         refreshYouTubeFeeds()
+    }
+
+    fun openTomatoLogin() {
+        _tomatoAuthMessage.value = null
+        _tomatoLoginOpen.value = true
+    }
+
+    fun closeTomatoLogin() {
+        _tomatoLoginOpen.value = false
+    }
+
+    fun submitTomatoV3Login(email: String, password: String, hcaptchaToken: String) {
+        if (_tomatoAuthBusy.value) return
+        viewModelScope.launch {
+            _tomatoAuthBusy.value = true
+            _tomatoAuthMessage.value = null
+            val res = tomatoAuth.loginWithV3(email, password, hcaptchaToken)
+            _tomatoAuthMessage.value = res.message
+            _tomatoAuthBusy.value = false
+            if (res.ok) {
+                _tomatoLoginOpen.value = false
+                showToast(res.message)
+                retryAnimes()
+            }
+        }
+    }
+
+    fun submitTomatoManualToken(token: String) {
+        if (_tomatoAuthBusy.value) return
+        viewModelScope.launch {
+            _tomatoAuthBusy.value = true
+            _tomatoAuthMessage.value = null
+            val res = tomatoAuth.connectManualToken(token)
+            _tomatoAuthMessage.value = res.message
+            _tomatoAuthBusy.value = false
+            if (res.ok) {
+                _tomatoLoginOpen.value = false
+                showToast(res.message)
+                retryAnimes()
+            }
+        }
+    }
+
+    fun testTomatoConnection() {
+        if (_tomatoAuthBusy.value) return
+        viewModelScope.launch {
+            _tomatoAuthBusy.value = true
+            val res = tomatoAuth.testSession()
+            _tomatoAuthMessage.value = res.message
+            _tomatoAuthBusy.value = false
+            showToast(res.message)
+        }
+    }
+
+    fun disconnectTomato() {
+        tomatoAuth.signOut()
+        _tomatoAuthMessage.value = null
+        showToast("Conta Tomato desconectada")
     }
 
     fun syncGoogleAccount() {

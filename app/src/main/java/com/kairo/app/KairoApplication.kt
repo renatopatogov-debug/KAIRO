@@ -20,10 +20,12 @@ import com.kairo.app.core.KairoStore
 import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaManager
 import com.kairo.app.core.OfflineManager
+import com.kairo.app.core.TomatoAuthManager
 import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CineProvider
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.MusicProvider
+import com.kairo.app.providers.TomatoProvider
 import com.kairo.app.providers.YouTubeProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,11 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var googleAuth: GoogleAuthManager
         private set
+    lateinit var tomatoAuth: TomatoAuthManager
+        private set
     lateinit var store: KairoStore
+        private set
+    lateinit var tomatoProvider: TomatoProvider
         private set
     lateinit var animeProvider: AnimeProvider
         private set
@@ -64,10 +70,12 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         KairoCrashReporter.install(this, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         httpClient = KairoHttpClient(this)
         googleAuth = GoogleAuthManager(this, httpClient)
+        tomatoAuth = TomatoAuthManager(this, httpClient)
         store = KairoStore(this)
-        animeProvider = AnimeProvider(httpClient)
+        tomatoProvider = TomatoProvider(httpClient, tomatoAuth)
+        animeProvider = AnimeProvider(httpClient, tomato = tomatoProvider)
         cineProvider = CineProvider(httpClient)
-        mangaProvider = MangaProvider(httpClient)
+        mangaProvider = MangaProvider(httpClient, tomato = tomatoProvider)
         youtubeProvider = YouTubeProvider(httpClient)
         musicProvider = MusicProvider(httpClient, youtubeProvider)
         offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider)

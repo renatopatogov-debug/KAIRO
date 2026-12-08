@@ -63,6 +63,7 @@ import com.kairo.app.core.GoogleAccountState
 import com.kairo.app.core.KairoCrashReporter
 import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.StorageStats
+import com.kairo.app.core.TomatoAccountState
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
@@ -102,6 +103,8 @@ import com.kairo.app.ui.views.LoadingRow
 fun SettingsOverlay(
     settings: KairoSettings,
     googleAccount: GoogleAccountState,
+    tomatoAccount: TomatoAccountState = TomatoAccountState(),
+    tomatoAuthBusy: Boolean = false,
     appUpdate: AppUpdateState,
     releaseCheckStatus: String?,
     hifiTestResult: HifiDiagnosticResult? = null,
@@ -111,6 +114,9 @@ fun SettingsOverlay(
     onConnectGoogle: () -> Unit,
     onSyncGoogle: () -> Unit,
     onDisconnectGoogle: () -> Unit,
+    onConnectTomato: () -> Unit = {},
+    onTestTomato: () -> Unit = {},
+    onDisconnectTomato: () -> Unit = {},
     onCheckAppUpdate: () -> Unit,
     onDownloadAndInstallUpdate: () -> Unit,
     onInstallDownloadedUpdate: () -> Unit,
@@ -273,6 +279,82 @@ fun SettingsOverlay(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 color = KairoColors.Bg,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1b. Conta Tomato (Animes & Mangás · Opcional)
+            item {
+                SettingGroup("CONTA TOMATO · ANIMES & MANGÁS (OPCIONAL)") {
+                    if (tomatoAccount.isConnected) {
+                        val isSuspended = tomatoAccount.isSuspended()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tomatoAccount.displayLabel,
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = KairoColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val modeLabel = if (tomatoAccount.mode == "v3") "Auth v3 · auto-refresh" else "Token Manual"
+                                Text(
+                                    text = if (isSuspended) "Suspenso 24h (status_code 12 · fallback ativo)" else "$modeLabel · sessão criptografada",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.sp,
+                                    color = if (isSuspended) accent else KairoColors.SavedGreen,
+                                )
+                            }
+                            if (isSuspended) {
+                                KairoBadge("BAN 24H", hot = true)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoActionChip(
+                                    label = if (tomatoAuthBusy) "TESTANDO..." else "TESTAR",
+                                    onClick = { if (!tomatoAuthBusy) onTestTomato() },
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoActionChip("TROCAR CONTA", onClick = onConnectTomato)
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                KairoActionChip("SAIR", accentActive = true, onClick = onDisconnectTomato)
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Conecte sua própria conta Tomato (login com hCaptcha ou token manual) para liberar buscas e fontes extras em Animes e Mangás.",
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = KairoColors.Muted,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
+                                .clickable(onClick = onConnectTomato),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "CONECTAR CONTA TOMATO",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = KairoColors.Text,
                             )
                         }
                     }
@@ -1667,6 +1749,7 @@ fun MangaDetailOverlay(
                     }
                     val kakaLabel = "KakaManga" + (detail.kakaAvailableCount?.let { " ($it)" } ?: " (Alt)")
                     listOf(
+                        "tomato" to "Tomato",
                         "mangalivre" to "MangaLivre",
                         "mangaler" to "MangaLer",
                         "kakamanga" to kakaLabel,

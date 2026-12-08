@@ -349,6 +349,7 @@ class MangaProvider(
     private val http: KairoHttpClient,
     private val anilist: AniListClient = AniListClient(http),
     private val kitsu: KitsuClient = KitsuClient(http),
+    private val tomato: TomatoProvider? = null,
 ) {
     companion object {
         private const val MD_API = "https://api.mangadex.org"
@@ -471,9 +472,15 @@ class MangaProvider(
             }.getOrDefault(emptyList())
         } ?: emptyList()
 
-        if (offset == 0 && filter.status == null && filter.demographic == null && mdResults.size < limit) {
-            val wpResults = searchWpMangas(q)
-            if (wpResults.isNotEmpty()) {
+        if (offset == 0 && filter.status == null && filter.demographic == null) {
+            val tomatoTask = if (tomato?.isReady() == true) {
+                coroutineScope {
+                    async { runCatching { tomato.searchMangas(q, 8) }.getOrDefault(emptyList()) }
+                }
+            } else null
+            val wpResults = if (mdResults.size < limit) searchWpMangas(q) else emptyList()
+            val tomResults = tomatoTask?.await().orEmpty()
+            if (wpResults.isNotEmpty() || tomResults.isNotEmpty()) {
                 val seenTitles = HashSet<String>().apply {
                     for (md in mdResults) {
                         listOfNotNull(md.title, md.altTitlePtBr, md.altTitleEn)
@@ -483,7 +490,7 @@ class MangaProvider(
                     }
                 }
                 val merged = ArrayList<MangaItem>(mdResults)
-                for (item in wpResults) {
+                for (item in tomResults + wpResults) {
                     val slugKey = KakaMangaHelper.slugifyTitle(item.title)
                     if (slugKey.isNotEmpty() && seenTitles.add(slugKey)) merged.add(item)
                     if (merged.size >= limit) break
@@ -584,6 +591,40 @@ class MangaProvider(
         preferredLang: String = "pt-br",
         forceSource: String? = null,
     ): MangaDetailData = coroutineScope {
+        if (TomatoParser.isTomatoMangaId(mangaId) && tomato != null) {
+            if (forceSource == null || forceSource == "tomato") {
+                if (tomato.isReady()) {
+                    val tomDetail = runCatching {
+                        tomato.fetchMangaDetail(MangaItem(id = mangaId, title = ""))
+                    }.getOrNull()
+                    if (tomDetail != null) {
+                        val recs = runCatching { mangaRecommendations(mangaId, tomDetail.manga) }.getOrDefault(emptyList())
+                        return@coroutineScope tomDetail.copy(recommendations = recs)
+                    }
+                }
+            } else {
+                val baseItem = runCatching {
+                    tomato.fetchMangaDetail(MangaItem(id = mangaId, title = "")).manga
+                }.getOrNull()
+                if (baseItem != null) {
+                    val forcedWp = WpMangaHelper.siteBySource(forceSource)
+                    val chs = when {
+                        forcedWp != null -> fetchWpChaptersForManga(baseItem, onlySite = forcedWp)
+                        forceSource == "kakamanga" -> fetchKakaChaptersForManga(baseItem)
+                        else -> emptyList()
+                    }
+                    return@coroutineScope MangaDetailData(
+                        manga = baseItem,
+                        author = null,
+                        chapters = chs,
+                        source = forceSource,
+                        loadedLang = if (forceSource == "kakamanga") "en" else "pt-br",
+                        langTotals = emptyMap(),
+                        recommendations = emptyList(),
+                    )
+                }
+            }
+        }
         WpMangaHelper.parseItemId(mangaId)?.let { (site, slug) ->
             return@coroutineScope loadDirectWpMangaDetail(site, slug, preferredLang, forceSource)
         }
@@ -624,6 +665,10 @@ class MangaProvider(
             chapters = fetchKakaChaptersForManga(mangaBase)
             loadedLang = "en"
             source = "kakamanga"
+        } else if (forceSource == "tomato") {
+            chapters = tomato?.fetchMangaChaptersByTitle(mangaBase).orEmpty()
+            loadedLang = "pt-br"
+            source = "tomato"
         } else {
             val (prefChs, prefTotal) = preferredChaptersTask?.await() ?: (emptyList<MangaChapter>() to 0)
             initialTotals[preferredLang] = prefTotal
@@ -631,13 +676,23 @@ class MangaProvider(
                 chapters = prefChs
                 loadedLang = preferredLang
             } else {
-                // Antes de cair para EN/ES no MangaDex, tenta os provedores PT-BR (MangaLivre -> MangaLer)
+                // Antes de cair para EN/ES no MangaDex, tenta os provedores PT-BR (Tomato -> MangaLivre -> MangaLer)
                 if (preferredLang == "pt-br") {
-                    val (wpChs, wpSite) = fetchWpChaptersForMangaWithSite(mangaBase)
-                    if (wpChs.isNotEmpty() && wpSite != null) {
-                        chapters = wpChs
-                        loadedLang = "pt-br"
-                        source = wpSite.sourceId
+                    if (tomato?.isReady() == true) {
+                        val tomChs = runCatching { tomato.fetchMangaChaptersByTitle(mangaBase) }.getOrDefault(emptyList())
+                        if (tomChs.isNotEmpty()) {
+                            chapters = tomChs
+                            loadedLang = "pt-br"
+                            source = "tomato"
+                        }
+                    }
+                    if (chapters.isEmpty()) {
+                        val (wpChs, wpSite) = fetchWpChaptersForMangaWithSite(mangaBase)
+                        if (wpChs.isNotEmpty() && wpSite != null) {
+                            chapters = wpChs
+                            loadedLang = "pt-br"
+                            source = wpSite.sourceId
+                        }
                     }
                 }
                 if (chapters.isEmpty()) {
@@ -703,6 +758,9 @@ class MangaProvider(
     }
 
     suspend fun chapterPages(chapterId: String): List<String> {
+        if (TomatoParser.isTomatoChapterId(chapterId)) {
+            return tomato?.fetchChapterPages(chapterId).orEmpty()
+        }
         WpMangaHelper.parseChapterId(chapterId)?.let { (site, relPath) ->
             return http.cached("wpmg:pages:$chapterId", 60 * 60_000L) {
                 val html = http.getText("${site.baseUrl}/$relPath/", timeoutMs = 8_500L)

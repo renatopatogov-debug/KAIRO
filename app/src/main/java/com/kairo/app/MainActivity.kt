@@ -59,6 +59,7 @@ import com.kairo.app.ui.overlays.ImmersiveMangaReaderOverlay
 import com.kairo.app.ui.overlays.MangaDetailOverlay
 import com.kairo.app.ui.overlays.OmniSearchOverlay
 import com.kairo.app.ui.overlays.SettingsOverlay
+import com.kairo.app.ui.overlays.TomatoLoginOverlay
 import com.kairo.app.ui.overlays.VideoPlayerOverlay
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.KairoTheme
@@ -135,6 +136,7 @@ private fun KairoRootScreen(
     val library by viewModel.store.library.collectAsState()
     val settings by viewModel.store.settings.collectAsState()
     val googleAccount by viewModel.googleAuth.state.collectAsState()
+    val tomatoAccount by viewModel.tomatoAuth.state.collectAsState()
     val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
     val isOnline by viewModel.offlineManager.isOnline.collectAsState()
     val storageStats by viewModel.offlineManager.storageStats.collectAsState()
@@ -186,6 +188,9 @@ private fun KairoRootScreen(
 
     val settingsOpen by viewModel.settingsOpen.collectAsState()
     val googleLoginOpen by viewModel.googleLoginOpen.collectAsState()
+    val tomatoLoginOpen by viewModel.tomatoLoginOpen.collectAsState()
+    val tomatoAuthBusy by viewModel.tomatoAuthBusy.collectAsState()
+    val tomatoAuthMessage by viewModel.tomatoAuthMessage.collectAsState()
     val omniSearchOpen by viewModel.omniSearchOpen.collectAsState()
     val omniResults by viewModel.omniResults.collectAsState()
     val selectedAnime by viewModel.selectedAnime.collectAsState()
@@ -263,7 +268,7 @@ private fun KairoRootScreen(
     val hasMiniPlayer = audioState.hasTrack
     val hasFullscreenVideo = videoSession != null && videoSession?.isMinimized != true
     val contentBottomPaddingDp = if (hasMiniPlayer) 168 else 96
-    val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && !hasFullscreenVideo && readerSession == null && !googleLoginOpen
+    val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && !hasFullscreenVideo && readerSession == null && !googleLoginOpen && !tomatoLoginOpen
 
     DisposableEffect(fullPlayerVisible) {
         viewModel.mediaManager.setExpandedPlayerVisible(fullPlayerVisible)
@@ -277,6 +282,7 @@ private fun KairoRootScreen(
         videoSession != null ||
         omniSearchOpen ||
         googleLoginOpen ||
+        tomatoLoginOpen ||
         musicPlayerOpen ||
         activeMusicCollection != null ||
         selectedMusicArtist != null ||
@@ -295,6 +301,7 @@ private fun KairoRootScreen(
             }
             readerSession != null -> viewModel.closeMangaReader()
             googleLoginOpen -> viewModel.closeGoogleLogin()
+            tomatoLoginOpen -> viewModel.closeTomatoLogin()
             musicPlayerOpen -> viewModel.closeMusicPlayer()
             activeMusicCollection != null -> viewModel.closeMusicCollection()
             selectedMusicArtist != null -> viewModel.closeMusicArtist()
@@ -726,6 +733,8 @@ private fun KairoRootScreen(
             SettingsOverlay(
                 settings = settings,
                 googleAccount = googleAccount,
+                tomatoAccount = tomatoAccount,
+                tomatoAuthBusy = tomatoAuthBusy,
                 appUpdate = appUpdateState,
                 releaseCheckStatus = releaseCheckStatus,
                 hifiTestResult = hifiTestResult,
@@ -735,6 +744,9 @@ private fun KairoRootScreen(
                 onConnectGoogle = { viewModel.openGoogleLogin() },
                 onSyncGoogle = { viewModel.syncGoogleAccount() },
                 onDisconnectGoogle = { viewModel.disconnectGoogle() },
+                onConnectTomato = { viewModel.openTomatoLogin() },
+                onTestTomato = { viewModel.testTomatoConnection() },
+                onDisconnectTomato = { viewModel.disconnectTomato() },
                 onCheckAppUpdate = { viewModel.appUpdateManager.checkForUpdates(silent = false) },
                 onDownloadAndInstallUpdate = { viewModel.appUpdateManager.downloadAndInstall() },
                 onInstallDownloadedUpdate = { viewModel.appUpdateManager.installDownloadedApk() },
@@ -789,6 +801,17 @@ private fun KairoRootScreen(
             GoogleLoginOverlay(
                 onLoginSuccess = { cookie -> viewModel.onGoogleLoginSuccess(cookie) },
                 onClose = { viewModel.closeGoogleLogin() },
+            )
+        }
+
+        // Tomato Account Login Overlay (hCaptcha + Auth v3 or Manual Token)
+        if (tomatoLoginOpen) {
+            TomatoLoginOverlay(
+                isBusy = tomatoAuthBusy,
+                statusMessage = tomatoAuthMessage,
+                onSubmitV3Login = { email, pass, cap -> viewModel.submitTomatoV3Login(email, pass, cap) },
+                onSubmitManualToken = { tok -> viewModel.submitTomatoManualToken(tok) },
+                onClose = { viewModel.closeTomatoLogin() },
             )
         }
 

@@ -160,6 +160,12 @@ class KairoHttpClient(context: Context) {
             }
         }
 
+        if (req.header("Accept") == null &&
+            (host.endsWith("tomatoanimes.com") || host.endsWith("betomato.com"))
+        ) {
+            builder.header("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.8")
+        }
+
         chain.proceed(builder.build())
     }
 

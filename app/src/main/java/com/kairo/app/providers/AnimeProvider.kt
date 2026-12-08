@@ -306,6 +306,7 @@ class AnimeProvider(
     val anilist: AniListClient = AniListClient(http),
     private val aniZip: AniZipClient = AniZipClient(http),
     val aniSkip: AniSkipClient = AniSkipClient(http),
+    private val tomato: TomatoProvider? = null,
 ) {
     companion object {
         private const val OTAKULOGIA_API = "https://api.otakulogia.com/graphql"
@@ -437,6 +438,10 @@ class AnimeProvider(
         limit: Int = 24,
         audioPref: AnimeAudioPref = AnimeAudioPref.ALL,
     ): List<AnimeItem> {
+        if (categoryId.startsWith("tomcat:")) {
+            val tag = categoryId.removePrefix("tomcat:")
+            return tomato?.searchAnimes("", categoryTag = tag, limit = limit).orEmpty()
+        }
         val key = "otk:cat:$categoryId:$offset:$limit:${audioPref.name}"
         return http.cached(key, 10 * 60_000L) {
             runCatching {
@@ -472,26 +477,39 @@ class AnimeProvider(
                 val arr = (data["searchAnimes"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
                 arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
             }.getOrDefault(emptyList())
+        } ?: emptyList()
 
-            if (otk.size >= 4) {
-                return@cached otk
-            }
-            val (sfhd, fire, atvs) = coroutineScope {
+        if (tomato?.isReady() != true) {
+            return otk
+        }
+        val tomTask = coroutineScope {
+            async { runCatching { tomato.searchAnimes(q, limit = 12) }.getOrDefault(emptyList()) }
+        }
+        val tomResults = tomTask.await()
+        if (otk.size >= 4 && tomResults.isEmpty()) {
+            return otk
+        }
+
+        val (sfhd, fire, atvs) = if (otk.size < 4) {
+            coroutineScope {
                 val a = async { runCatching { sfhdSearch(q).take(6) }.getOrDefault(emptyList()) }
                 val b = async { runCatching { animeFireSearch(q).take(6) }.getOrDefault(emptyList()) }
                 val c = async { runCatching { animesTvsSearch(q).take(6) }.getOrDefault(emptyList()) }
                 Triple(a.await(), b.await(), c.await())
             }
-            val merged = ArrayList<AnimeItem>(otk.size + sfhd.size + fire.size + atvs.size)
-            val seenTitles = HashSet<String>()
-            for (item in otk + atvs + fire + sfhd) {
-                val norm = TitleMatcher.normalize(item.title)
-                if (norm.isBlank() || seenTitles.add(norm)) {
-                    merged.add(item)
-                }
+        } else {
+            Triple(emptyList(), emptyList(), emptyList())
+        }
+
+        val merged = ArrayList<AnimeItem>(otk.size + tomResults.size + sfhd.size + fire.size + atvs.size)
+        val seenTitles = HashSet<String>()
+        for (item in otk + tomResults + atvs + fire + sfhd) {
+            val norm = TitleMatcher.normalize(item.title)
+            if (norm.isBlank() || seenTitles.add(norm)) {
+                merged.add(item)
             }
-            merged.take(limit)
-        } ?: emptyList()
+        }
+        return merged.take(limit)
     }
 
     private suspend fun queryOtakuDetail(cid: Int, tid: Int?): JsonObject? {
@@ -539,6 +557,32 @@ class AnimeProvider(
                 "sfhd" -> return@coroutineScope fetchSfhdDetailFull(seriesId, normalizedItem)
                 "animestvs" -> return@coroutineScope fetchAnimesTvsDetail(seriesId, normalizedItem)
                 "animefire" -> return@coroutineScope fetchAnimeFireDetail(seriesId, normalizedItem)
+            }
+        }
+        if (normalizedItem.source == "tomato" || TomatoParser.isTomatoAnimeId(normalizedItem.id)) {
+            if (tomato?.isReady() == true) {
+                val tomRes = runCatching { tomato.fetchAnimeDetail(normalizedItem, upstreamTid) }.getOrNull()
+                if (tomRes != null) {
+                    val alMedia = runCatching {
+                        anilist.enrichAnime(tomRes.anime.title, tomRes.anime.titleEn)
+                    }.getOrNull()
+                    val mergedAnime = tomRes.anime.copy(
+                        synopsis = tomRes.anime.synopsis ?: alMedia?.description,
+                        posterUrl = tomRes.anime.posterUrl ?: alMedia?.coverUrl,
+                        bannerUrl = alMedia?.bannerImage ?: tomRes.anime.bannerUrl,
+                        score = alMedia?.averageScore ?: tomRes.anime.score,
+                        genres = if (alMedia != null && alMedia.genres.isNotEmpty()) alMedia.genres else tomRes.anime.genres,
+                        malId = alMedia?.idMal ?: tomRes.anime.malId,
+                        anilistId = alMedia?.id ?: tomRes.anime.anilistId,
+                    )
+                    return@coroutineScope tomRes.copy(anime = mergedAnime)
+                }
+            }
+            // If Tomato is disconnected/suspended or fails, gracefully bridge by title to open providers
+            val bridge = searchAnimes(item.titleEn ?: item.title, limit = 5)
+                .firstOrNull { it.source != "tomato" && it.source != "anilist" }
+            if (bridge != null) {
+                return@coroutineScope fetchAnimeDetail(bridge, upstreamTid)
             }
         }
         val cid = normalizedItem.upstreamCid
@@ -957,7 +1001,13 @@ class AnimeProvider(
             return out.distinctBy { it.url }
         }
 
-        // 2. Direct SFHD or AnimeFire episode
+        // 2. Direct SFHD, AnimeFire, or Tomato episode
+        if (TomatoParser.isTomatoEpisodeId(episode.id) && tomato?.isReady() == true) {
+            val tomStreams = runCatching {
+                tomato.resolveEpisodeStreams(episode.id, episode.audioType ?: anime.audioMix)
+            }.getOrDefault(emptyList())
+            if (tomStreams.isNotEmpty()) return tomStreams.distinctBy { it.url }
+        }
         if (!episode.sfhdEpisodeId.isNullOrBlank()) {
             out.addAll(sfhdEpisodeStreams(episode.sfhdEpisodeId))
             if (out.isNotEmpty()) return out.distinctBy { it.url }
@@ -1052,6 +1102,30 @@ class AnimeProvider(
             emptyList()
         }
 
-        (atvsJob.await() + afJob.await() + sfhdJob.await()).distinctBy { it.url }
+        val tomatoJob = async {
+            if (anime.source == "tomato" || tomato?.isReady() != true) return@async emptyList()
+            val cands = runCatching { tomato.searchAnimes(anime.title, limit = 4) }.getOrDefault(emptyList())
+            for (cand in cands) {
+                val sim = maxOf(
+                    TitleMatcher.similarity(anime.title, cand.title),
+                    anime.titleEn?.let { TitleMatcher.similarity(it, cand.title) } ?: 0.0,
+                )
+                if (sim < 0.70) continue
+                val detail = runCatching { tomato.fetchAnimeDetail(cand) }.getOrNull() ?: continue
+                val wantSeason = if (!prefAudio.isNullOrBlank()) {
+                    detail.seasons.firstOrNull { it.audioType.equals(prefAudio, ignoreCase = true) }
+                } else null
+                val seasonDetail = if (wantSeason != null && wantSeason.upstreamTid != detail.selectedSeasonTid) {
+                    runCatching { tomato.fetchAnimeDetail(cand, wantSeason.upstreamTid) }.getOrDefault(detail)
+                } else detail
+                val epMatch = seasonDetail.episodes.firstOrNull { it.number == episode.number } ?: continue
+                val streams = runCatching { tomato.resolveEpisodeStreams(epMatch.id, epMatch.audioType) }
+                    .getOrDefault(emptyList())
+                if (streams.isNotEmpty()) return@async streams
+            }
+            emptyList()
+        }
+
+        (atvsJob.await() + afJob.await() + sfhdJob.await() + tomatoJob.await()).distinctBy { it.url }
     }
 }

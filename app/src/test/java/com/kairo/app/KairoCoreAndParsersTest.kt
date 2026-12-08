@@ -6,11 +6,14 @@ import com.kairo.app.core.KairoJson
 import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.SapisidAuth
+import com.kairo.app.core.TomatoAuthHelper
 import com.kairo.app.core.YoutubeChunkRangePlanner
 import com.kairo.app.model.AnimeAudioPref
+import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.CineItem
 import com.kairo.app.model.KairoTab
+import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.AnimeEpisodeNumbering
 import com.kairo.app.providers.KakaMangaHelper
@@ -19,6 +22,7 @@ import com.kairo.app.providers.MusicPlaylistParser
 import com.kairo.app.providers.PodcastParser
 import com.kairo.app.providers.RedeCanaisParser
 import com.kairo.app.providers.SfhdParser
+import com.kairo.app.providers.TomatoParser
 import com.kairo.app.providers.TitleMatcher
 import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeProvider
@@ -474,5 +478,78 @@ class KairoCoreAndParsersTest {
         assertEquals(2, legFirst.size)
         assertEquals("ENG · LEG", legFirst[0].label)
         assertFalse(legFirst[0].isHls)
+    }
+
+    @Test
+    fun `TomatoAuthHelper and TomatoParser parse auth, ban status, anime and manga DTOs`() {
+        val refresh = TomatoAuthHelper.generateRefreshToken()
+        assertEquals(43, refresh.length)
+        assertFalse(refresh.contains("="))
+
+        assertTrue(TomatoAuthHelper.isBannedResponse("""{"status":false,"message":"Banned user.","status_code":12}"""))
+        assertFalse(TomatoAuthHelper.isBannedResponse("""{"status":true,"result":[]}"""))
+        assertEquals("renato", TomatoAuthHelper.parseTokenLoginUser("""{"status_code":4,"user_name":"renato"}"""))
+
+        val v3 = TomatoAuthHelper.parseV3Auth(
+            """{"access_token":"tok123","expires_in":1800,"account":{"user_name":"Pato","user_email":"pato@kairo.app"}}""",
+            nowMs = 1_000_000L,
+        )
+        assertNotNull(v3)
+        assertEquals("tok123", v3!!.first)
+        assertEquals(2_800_000L, v3.second)
+        assertEquals("Pato", v3.third?.first)
+
+        val animeSearchJson = """
+            {"status":true,"result":[
+              {"id":42,"name":"Frieren","image":"https://cdn.tomatoanimes.com/a.jpg","date":"2023-09-29","tags":"Fantasia, DUBLADO","type":"anime"},
+              {"id":99,"name":"Manga Skip","image":"https://cdn.tomatoanimes.com/m.jpg","type":"manga"}
+            ]}
+        """.trimIndent()
+        val animes = TomatoParser.parseSearchAnimes(animeSearchJson)
+        assertEquals(1, animes.size)
+        assertEquals("tom_42", animes[0].id)
+        assertEquals("DUB", animes[0].audioMix)
+
+        val animeDetailJson = """
+            {
+              "anime_details":{"anime_id":42,"anime_name":"Frieren","anime_synopsis":"<p>Jornada</p>","anime_year":2023},
+              "anime_seasons":[
+                {"season_id":101,"season_name":"Temporada 1","season_number":1,"season_dubbed":1},
+                {"season_id":102,"season_name":"Temporada 1","season_number":1,"season_dubbed":0}
+              ]
+            }
+        """.trimIndent()
+        val (detailItem, seasons) = TomatoParser.parseAnimeDetail(animeDetailJson, animes[0])
+        assertEquals("LEG/DUB", detailItem.audioMix)
+        assertEquals(2, seasons.size)
+        assertEquals("LEG", seasons[0].audioType)
+        assertEquals(102, seasons[0].upstreamTid)
+
+        val streamJson = """
+            {"streams":{
+              "fhd":"https://cdn.tomatoanimes.com/fhd.m3u8",
+              "hd":"https://cdn.tomatoanimes.com/fhd.m3u8",
+              "sd":"https://cdn.tomatoanimes.com/sd.mp4"
+            }}
+        """.trimIndent()
+        val streams = TomatoParser.parseEpisodeStreams(streamJson, "LEG")
+        assertEquals(2, streams.size)
+        assertTrue(streams[0].isHls)
+        assertFalse(streams[1].isHls)
+
+        val mangaChaptersJson = """
+            {"data":[
+              {"id":"1","number":"1","name":"Início","source_url":"src_1","scanlator":"Scan A"},
+              {"id":"2","number":"10","name":"Clímax","source_url":"","scanlator":"Scan B"}
+            ]}
+        """.trimIndent()
+        val chs = TomatoParser.parseMangaChapters(mangaChaptersJson)
+        assertEquals(2, chs.size)
+        assertEquals("tom_ch_2", chs[0].id)
+        assertEquals("tom_ch_src_1", chs[1].id)
+        assertEquals("Scan A", chs[1].group)
+
+        val pages = TomatoParser.parseMangaPages("""{"data":[{"page_url":"https://cdn.tomatoanimes.com/p1.webp"}]}""")
+        assertEquals(listOf("https://cdn.tomatoanimes.com/p1.webp"), pages)
     }
 }
