@@ -83,7 +83,10 @@ import com.kairo.app.ui.views.TrackRowItem
  */
 private enum class OmniSection { LIBRARY, YOUTUBE, ANIMES, CINE, MANGAS, MUSIC }
 
-private fun omniSectionOrder(activeTab: KairoTab): List<OmniSection> {
+private fun omniSectionOrder(
+    activeTab: KairoTab,
+    priorityScope: OmniSection? = null,
+): List<OmniSection> {
     val base = listOf(
         OmniSection.LIBRARY,
         OmniSection.YOUTUBE,
@@ -92,6 +95,9 @@ private fun omniSectionOrder(activeTab: KairoTab): List<OmniSection> {
         OmniSection.MANGAS,
         OmniSection.MUSIC,
     )
+    if (priorityScope != null) {
+        return listOf(priorityScope) + base.filter { it != priorityScope }
+    }
     val active = when (activeTab) {
         KairoTab.YOUTUBE -> OmniSection.YOUTUBE
         KairoTab.OTAKU -> OmniSection.ANIMES
@@ -125,6 +131,7 @@ fun OmniSearchOverlay(
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var priorityScope by remember { mutableStateOf<OmniSection?>(null) }
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
     val accent = LocalKairoAccent.current
@@ -194,6 +201,49 @@ fun OmniSearchOverlay(
                 .focusRequester(searchFocus),
         )
 
+        val libraryCount = state.continueItems.size + state.favorites.size +
+            state.savedTracks.size + state.downloadedChapters.size
+        val scopeOptions = listOf(
+            null to "Tudo",
+            OmniSection.MUSIC to "Música",
+            OmniSection.ANIMES to "Animes",
+            OmniSection.MANGAS to "Mangás",
+            OmniSection.CINE to "Cine",
+            OmniSection.YOUTUBE to "YouTube",
+            OmniSection.LIBRARY to "Biblioteca",
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            scopeOptions.forEach { (section, baseLabel) ->
+                val count = if (query.isBlank() || section == null) {
+                    0
+                } else {
+                    when (section) {
+                        OmniSection.MUSIC -> state.music.size
+                        OmniSection.ANIMES -> state.animes.size
+                        OmniSection.MANGAS -> state.mangas.size
+                        OmniSection.CINE -> state.cine.size
+                        OmniSection.YOUTUBE -> state.youtube.size
+                        OmniSection.LIBRARY -> libraryCount
+                    }
+                }
+                val label = if (count > 0) "$baseLabel ($count)" else baseLabel
+                KairoFilterChip(
+                    label = label,
+                    selected = priorityScope == section,
+                    onClick = {
+                        priorityScope = if (section != null && priorityScope == section) null else section
+                    },
+                )
+            }
+        }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -238,31 +288,39 @@ fun OmniSearchOverlay(
                 item(key = "hints") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
-                            "YOUTUBE · vídeos, canais e fila pessoal",
-                            "ANIMES · Otakulogia + AnimesTVS + AnimeFire + animesfhd",
-                            "CINE · filmes, séries, doramas e desenhos (RedeCanais)",
-                            "MANGÁS · MangaDex + MangaLivre / MangaLer + KakaManga",
-                            "MÚSICA · YT Music + Metrolist / Vivi / FastAPI",
-                            "BIBLIOTECA · favoritos, histórico e downloads",
-                        ).forEach { line ->
+                            OmniSection.YOUTUBE to "YOUTUBE · vídeos, canais e fila pessoal",
+                            OmniSection.ANIMES to "ANIMES · Otakulogia + AnimesTVS + AnimeFire + animesfhd",
+                            OmniSection.CINE to "CINE · filmes, séries, doramas e desenhos (RedeCanais)",
+                            OmniSection.MANGAS to "MANGÁS · MangaDex + MangaLivre / MangaLer + KakaManga",
+                            OmniSection.MUSIC to "MÚSICA · YT Music + Metrolist / Vivi / FastAPI",
+                            OmniSection.LIBRARY to "BIBLIOTECA · favoritos, histórico e downloads",
+                        ).forEach { (section, line) ->
+                            val isSelected = priorityScope == section
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(KairoColors.Surface)
-                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) accent else KairoColors.Line,
+                                        shape = RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable {
+                                        priorityScope = if (isSelected) null else section
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                             ) {
                                 Text(
                                     text = line,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 11.sp,
-                                    color = KairoColors.Muted,
+                                    color = if (isSelected) KairoColors.Text else KairoColors.Muted,
                                 )
                             }
                         }
                         Text(
-                            text = "DICA // toque duplo na aba ativa abre esta busca",
+                            text = "DICA // toque em um módulo acima para priorizá-lo no topo",
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 11.sp,
                             color = accentText,
@@ -278,7 +336,7 @@ fun OmniSearchOverlay(
                 }
             }
 
-            omniSectionOrder(activeTab).forEach { section ->
+            omniSectionOrder(activeTab, priorityScope).forEach { section ->
                 when (section) {
                     OmniSection.LIBRARY -> {
                         if (state.continueItems.isNotEmpty()) {
