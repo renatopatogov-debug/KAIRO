@@ -513,7 +513,6 @@ fun MusicHubTabView(
                             }
                         }
                     }
-                    }
                     if (albumResults.isNotEmpty()) {
                         item {
                             KairoSectionHeader("Álbuns", "${albumResults.size}")
@@ -568,7 +567,6 @@ fun MusicHubTabView(
                                 }
                             }
                         }
-                    }
                     }
                     if (searchResults.isNotEmpty()) {
                         item {
@@ -711,7 +709,6 @@ fun MusicHubTabView(
                             }
                         }
                     }
-                    }
                 }
 
                 1 -> {
@@ -803,7 +800,6 @@ fun MusicHubTabView(
                             }
                         }
                     }
-                    }
 
                     if (activeShows.isNotEmpty()) {
                         item {
@@ -819,7 +815,6 @@ fun MusicHubTabView(
                                 }
                             }
                         }
-                    }
                     }
 
                     if (activeEpisodes.isNotEmpty()) {
@@ -2337,7 +2332,6 @@ fun MusicArtistDetailOverlay(
                                 }
                             }
                         }
-                    }
                     }
                 }
             }
