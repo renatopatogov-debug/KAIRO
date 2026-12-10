@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,12 +37,17 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -67,6 +73,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -113,6 +123,7 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoOnAccent
 import com.kairo.app.ui.views.KairoActionChip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -308,19 +319,44 @@ fun ImmersiveMangaReaderOverlay(
                                 chapterDrawerOpen = true
                             }
                         }
-                        val nextMode = when (readingMode) {
-                            MangaReadingMode.WEBTOON -> MangaReadingMode.RTL
-                            MangaReadingMode.RTL -> MangaReadingMode.LTR
-                            MangaReadingMode.LTR -> MangaReadingMode.WEBTOON
+                        var readingModeMenuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            KairoActionChip(
+                                label = when (readingMode) {
+                                    MangaReadingMode.WEBTOON -> "WEBTOON ▾"
+                                    MangaReadingMode.RTL -> "RTL ▾"
+                                    MangaReadingMode.LTR -> "LTR ▾"
+                                },
+                                onClick = { readingModeMenuExpanded = true },
+                            )
+                            DropdownMenu(
+                                expanded = readingModeMenuExpanded,
+                                onDismissRequest = { readingModeMenuExpanded = false },
+                                containerColor = KairoColors.Surface2,
+                            ) {
+                                listOf(
+                                    MangaReadingMode.WEBTOON to "Webtoon (rolagem vertical)",
+                                    MangaReadingMode.RTL to "Mangá (direita → esquerda)",
+                                    MangaReadingMode.LTR to "OCIDENTAL (esquerda → direita)",
+                                ).forEach { (mode, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = label,
+                                                fontFamily = InterFamily,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (readingMode == mode) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (readingMode == mode) LocalKairoAccentText.current else KairoColors.Text,
+                                            )
+                                        },
+                                        onClick = {
+                                            readingModeMenuExpanded = false
+                                            onChangeReadingMode(mode)
+                                        },
+                                    )
+                                }
+                            }
                         }
-                        KairoActionChip(
-                            label = when (readingMode) {
-                                MangaReadingMode.WEBTOON -> "WEBTOON"
-                                MangaReadingMode.RTL -> "RTL"
-                                MangaReadingMode.LTR -> "LTR"
-                            },
-                            onClick = { onChangeReadingMode(nextMode) },
-                        )
                         KairoActionChip("FECHAR", onClick = onClose)
                     }
                 }
@@ -363,39 +399,42 @@ fun ImmersiveMangaReaderOverlay(
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(KairoColors.Text)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = if (audioState.isPlaying) "Pausar música" else "Reproduzir música"
+                                    }
                                     .clickable(enabled = audioState.hasTrack, onClick = onToggleAudio)
-                                    .padding(horizontal = 10.dp),
+                                    .padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = if (audioState.isPlaying) "PAUSE" else "PLAY",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     color = KairoColors.Bg,
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(KairoColors.Surface2)
-                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(6.dp))
+                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
                                     .clickable(enabled = audioState.queue.size > 1, onClick = onNextAudioTrack),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = "»",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = KairoColors.Text,
+                                Icon(
+                                    imageVector = Icons.Outlined.SkipNext,
+                                    contentDescription = "Próxima faixa",
+                                    tint = KairoColors.Text,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -426,9 +465,9 @@ fun ImmersiveMangaReaderOverlay(
                             Spacer(modifier = Modifier.width(64.dp))
                         }
                         Text(
-                            text = if (session.offlineFiles.isNotEmpty()) "OFFLINE LOCAL" else "PREFETCH +3 PÁGS",
+                            text = if (session.offlineFiles.isNotEmpty()) "OFFLINE LOCAL" else "PRÓX. PÁGINAS EM CACHE",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = KairoColors.Muted,
                         )
                         if (nextChapter != null) {
@@ -501,7 +540,7 @@ fun ImmersiveMangaReaderOverlay(
                                     Text(
                                         text = listOfNotNull(ch.group, ch.lang.uppercase()).joinToString(" · "),
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         color = KairoColors.Muted,
                                     )
                                 }
@@ -541,6 +580,7 @@ fun VideoPlayerOverlay(
     val context = LocalContext.current
     val activity = context as? Activity
     val accent = LocalKairoAccent.current
+    val onAccent = LocalKairoOnAccent.current
     val animeCache = remember(context) {
         (context.applicationContext as? KairoApplication)?.offlineManager?.getAnimeSimpleCache()
     }
@@ -590,7 +630,7 @@ fun VideoPlayerOverlay(
         onDispose {
             onSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insets?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
@@ -608,10 +648,10 @@ fun VideoPlayerOverlay(
     }
 
     LaunchedEffect(isLandscape, isMiniInApp) {
-        activity?.requestedOrientation = if (!isMiniInApp && isLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        activity?.requestedOrientation = when {
+            isMiniInApp -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            isLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -859,16 +899,13 @@ fun VideoPlayerOverlay(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(6.dp),
+                        .fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(KairoColors.Bg.copy(alpha = 0.78f))
+                            .size(44.dp)
                             .clickable {
                                 if (exoPlayer.isPlaying) {
                                     exoPlayer.pause()
@@ -876,30 +913,46 @@ fun VideoPlayerOverlay(
                                     if (currentExternalAudioPlaying) currentOnAcquireAudioFocus?.invoke()
                                     exoPlayer.play()
                                 }
-                            },
-                        contentAlignment = Alignment.Center,
+                            }
+                            .padding(6.dp),
+                        contentAlignment = Alignment.TopStart,
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (isPlaying) "Pausar" else "Reproduzir",
-                            tint = KairoColors.Text,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(KairoColors.Bg.copy(alpha = 0.78f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                contentDescription = if (isPlaying) "Pausar" else "Reproduzir",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(KairoColors.Bg.copy(alpha = 0.78f))
-                            .clickable { onClose() },
-                        contentAlignment = Alignment.Center,
+                            .size(44.dp)
+                            .clickable { onClose() }
+                            .padding(6.dp),
+                        contentAlignment = Alignment.TopEnd,
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Fechar mini-player",
-                            tint = KairoColors.Text,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(KairoColors.Bg.copy(alpha = 0.78f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Fechar mini-player",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
 
@@ -936,17 +989,19 @@ fun VideoPlayerOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 18.dp, bottom = 110.dp)
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(accent)
                     .clickable { exoPlayer.seekTo(activeSkip.second) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = activeSkip.first,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    color = KairoColors.Text,
+                    color = onAccent,
                 )
             }
         }
@@ -978,7 +1033,7 @@ fun VideoPlayerOverlay(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (session.mediaType == ContinueMediaType.YOUTUBE && onMoveToBackground != null) {
-                        KairoActionChip("2º PLANO") {
+                        KairoActionChip("ÁUDIO 2º PLANO") {
                             onMoveToBackground(
                                 exoPlayer.currentPosition.coerceAtLeast(0L),
                                 exoPlayer.duration.coerceAtLeast(0L),
@@ -988,7 +1043,7 @@ fun VideoPlayerOverlay(
                     if (onToggleMinimize != null) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(KairoColors.Surface2)
                                 .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
@@ -997,7 +1052,7 @@ fun VideoPlayerOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.KeyboardArrowDown,
-                                contentDescription = "Minimizar vídeo no app",
+                                contentDescription = "Miniplayer no app",
                                 tint = KairoColors.Text,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -1006,7 +1061,7 @@ fun VideoPlayerOverlay(
                     if (onEnterPip != null) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(KairoColors.Surface2)
                                 .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
@@ -1015,7 +1070,7 @@ fun VideoPlayerOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.PictureInPictureAlt,
-                                contentDescription = "Picture-in-Picture",
+                                contentDescription = "Janela flutuante (PiP)",
                                 tint = KairoColors.Text,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -1023,7 +1078,7 @@ fun VideoPlayerOverlay(
                     }
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(KairoColors.Surface2)
                             .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
@@ -1098,16 +1153,105 @@ fun VideoPlayerOverlay(
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Speed cycle
-                        KairoActionChip("${speeds[speedIdx]}x") {
-                            speedIdx = (speedIdx + 1) % speeds.size
-                            exoPlayer.playbackParameters = PlaybackParameters(speeds[speedIdx])
+                        // Explicit -10s / +10s seek buttons for accessible & one-handed HUD control
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Replay10,
+                                contentDescription = "Voltar 10 segundos",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                        // Source/Quality cycle
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val maxPos = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                    exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(maxPos))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Forward10,
+                                contentDescription = "Avançar 10 segundos",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        // Speed menu
+                        var speedMenuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            KairoActionChip("${speeds[speedIdx]}x ▾") {
+                                speedMenuExpanded = true
+                            }
+                            DropdownMenu(
+                                expanded = speedMenuExpanded,
+                                onDismissRequest = { speedMenuExpanded = false },
+                                containerColor = KairoColors.Surface2,
+                            ) {
+                                speeds.forEachIndexed { idx, spd ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${spd}x",
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (speedIdx == idx) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (speedIdx == idx) LocalKairoAccentText.current else KairoColors.Text,
+                                            )
+                                        },
+                                        onClick = {
+                                            speedMenuExpanded = false
+                                            speedIdx = idx
+                                            exoPlayer.playbackParameters = PlaybackParameters(spd)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        // Source/Quality menu
                         if (session.streams.size > 1 && activeCandidate != null) {
-                            KairoActionChip(activeCandidate.label) {
-                                val nextIdx = (session.selectedStreamIdx + 1) % session.streams.size
-                                onSelectStream(nextIdx)
+                            var streamMenuExpanded by remember { mutableStateOf(false) }
+                            Box {
+                                KairoActionChip("${activeCandidate.label} ▾") {
+                                    streamMenuExpanded = true
+                                }
+                                DropdownMenu(
+                                    expanded = streamMenuExpanded,
+                                    onDismissRequest = { streamMenuExpanded = false },
+                                    containerColor = KairoColors.Surface2,
+                                ) {
+                                    session.streams.forEachIndexed { idx, candidate ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = candidate.label,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (idx == session.selectedStreamIdx) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (idx == session.selectedStreamIdx) LocalKairoAccentText.current else KairoColors.Text,
+                                                )
+                                            },
+                                            onClick = {
+                                                streamMenuExpanded = false
+                                                onSelectStream(idx)
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                         // Episode list drawer
@@ -1238,7 +1382,7 @@ private fun PlayerDrawerEpisodeRow(
             Text(
                 text = subtitleText,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
             )
         }

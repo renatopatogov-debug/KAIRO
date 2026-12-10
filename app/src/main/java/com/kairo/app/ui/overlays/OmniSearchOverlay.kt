@@ -67,6 +67,7 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
 import com.kairo.app.ui.theme.SilkscreenFamily
 import com.kairo.app.ui.views.KairoActionChip
 import com.kairo.app.ui.views.KairoSearchBar
@@ -127,6 +128,7 @@ fun OmniSearchOverlay(
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
 
     // Foco automático no teclado ao abrir (toque duplo na aba ativa / ícone do header)
     LaunchedEffect(Unit) { searchFocus.requestFocus() }
@@ -148,15 +150,16 @@ fun OmniSearchOverlay(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "BUSCA GLOBAL",
-                    fontFamily = SilkscreenFamily,
-                    fontSize = 14.sp,
+                    text = "Busca Global",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
                     color = KairoColors.Text,
                 )
                 Text(
                     text = if (offlineMode) "modo offline · apenas biblioteca local" else "5 módulos + biblioteca local · sem algoritmo",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Muted,
                 )
             }
@@ -261,8 +264,8 @@ fun OmniSearchOverlay(
                         Text(
                             text = "DICA // toque duplo na aba ativa abre esta busca",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.sp,
-                            color = accent.copy(alpha = 0.75f),
+                            fontSize = 11.sp,
+                            color = accentText,
                         )
                     }
                 }
@@ -394,7 +397,7 @@ fun OmniSearchOverlay(
                                                 ).joinToString(" · "),
                                                 imageUrl = cineItem.posterUrl,
                                                 topLeftBadge = cineItem.audioLabel,
-                                                topLeftHot = cineItem.audioLabel == "DUB",
+                                                topLeftHot = false,
                                                 bottomLeftBadge = cineItem.quality,
                                                 onClick = { onOpenCine(cineItem) },
                                             )
@@ -542,7 +545,7 @@ private fun OmniVideoRow(video: YouTubeVideo, onPlay: () -> Unit) {
                 Text(
                     text = video.durationText,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 9.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Text,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -567,7 +570,7 @@ private fun OmniVideoRow(video: YouTubeVideo, onPlay: () -> Unit) {
             Text(
                 text = video.channel,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

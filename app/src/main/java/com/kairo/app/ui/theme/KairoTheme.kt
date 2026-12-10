@@ -26,6 +26,11 @@ object KairoColors {
     val Skeleton = Color(0xFF0F0F12)
     val AccentRed = Color(0xFFD71921)
     val AccentOrange = Color(0xFFFF5500)
+    val AccentTextRed = Color(0xFFFF646B)
+    val ErrorText = Color(0xFFFF6B6B)
+    val ErrorBorder = Color(0xFFFF6B6B)
+    val ErrorBg = Color(0x2EFF6B6B)
+    val LyricsPast = Color(0xFFA0A0AC)
     val SavedGreen = Color(0xFF8EE0AD)
     val SavedBorder = Color(0xFF2F5E42)
     val SavedBg = Color(0x2E2F5E42)
@@ -50,17 +55,19 @@ val SilkscreenFamily = FontFamily(
 )
 
 val LocalKairoAccent = staticCompositionLocalOf { KairoColors.AccentRed }
+val LocalKairoOnAccent = staticCompositionLocalOf { Color.White }
+val LocalKairoAccentText = staticCompositionLocalOf { KairoColors.AccentTextRed }
 val LocalKairoLowPower = staticCompositionLocalOf { false }
 
 private val KairoTypography = Typography(
     titleLarge = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp),
     titleMedium = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
     titleSmall = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-    bodyLarge = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp),
-    bodyMedium = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp),
+    bodyLarge = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp),
+    bodyMedium = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp),
     bodySmall = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 12.sp),
-    labelMedium = TextStyle(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp),
-    labelSmall = TextStyle(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
+    labelMedium = TextStyle(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
 )
 
 @Composable
@@ -70,9 +77,17 @@ fun KairoTheme(
     content: @Composable () -> Unit,
 ) {
     val accentColor = Color(accent.hex)
+    val onAccentColor = when (accent) {
+        KairoAccent.RED -> Color.White
+        KairoAccent.ORANGE -> Color.Black
+    }
+    val accentTextColor = when (accent) {
+        KairoAccent.RED -> KairoColors.AccentTextRed
+        KairoAccent.ORANGE -> KairoColors.AccentOrange
+    }
     val scheme = darkColorScheme(
         primary = accentColor,
-        onPrimary = KairoColors.Text,
+        onPrimary = onAccentColor,
         background = KairoColors.Bg,
         onBackground = KairoColors.Text,
         surface = KairoColors.Surface,
@@ -84,6 +99,8 @@ fun KairoTheme(
     )
     CompositionLocalProvider(
         LocalKairoAccent provides accentColor,
+        LocalKairoOnAccent provides onAccentColor,
+        LocalKairoAccentText provides accentTextColor,
         LocalKairoLowPower provides lowPower,
     ) {
         MaterialTheme(

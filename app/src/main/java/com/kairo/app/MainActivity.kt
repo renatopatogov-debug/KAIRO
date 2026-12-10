@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -111,8 +112,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val isLowEndDevice = remember(context) { KairoDevicePerformance.isLowEndDevice(context) }
+            val reduceMotion = remember(context) {
+                runCatching {
+                    Settings.Global.getFloat(
+                        context.contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f,
+                    ) == 0f
+                }.getOrDefault(false)
+            }
             val settings by viewModel.store.settings.collectAsState()
-            val lowPower = settings.lowPowerMode || isLowEndDevice
+            val lowPower = settings.lowPowerMode || isLowEndDevice || reduceMotion
             KairoTheme(accent = settings.accent, lowPower = lowPower) {
                 KairoRootScreen(
                     viewModel = viewModel,
@@ -248,6 +258,7 @@ private fun KairoRootScreen(
     val hifiTestResult by viewModel.hifiTestResult.collectAsState()
     val hifiTesting by viewModel.hifiTesting.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
+    val toastIsError by viewModel.toastIsError.collectAsState()
     val podcastEpisodes by viewModel.podcastEpisodes.collectAsState()
     val podcastShows by viewModel.podcastShows.collectAsState()
     val podcastSearchShows by viewModel.podcastSearchShows.collectAsState()
@@ -300,18 +311,19 @@ private fun KairoRootScreen(
                 else viewModel.setVideoMinimized(true)
             }
             readerSession != null -> viewModel.closeMangaReader()
-            googleLoginOpen -> viewModel.closeGoogleLogin()
+            fullPlayerVisible -> viewModel.closeMusicPlayer()
             tomatoLoginOpen -> viewModel.closeTomatoLogin()
+            googleLoginOpen -> viewModel.closeGoogleLogin()
             musicPlayerOpen -> viewModel.closeMusicPlayer()
-            activeMusicCollection != null -> viewModel.closeMusicCollection()
-            selectedMusicArtist != null -> viewModel.closeMusicArtist()
-            selectedYouTubeChannel != null -> viewModel.closeYouTubeChannel()
-            selectedPodcastShow != null -> viewModel.closePodcastShow()
             settingsOpen -> viewModel.closeSettings()
-            selectedAnime != null -> viewModel.closeAnimeDetail()
-            selectedCine != null -> viewModel.closeCineDetail()
             selectedManga != null -> viewModel.closeMangaDetail()
+            selectedCine != null -> viewModel.closeCineDetail()
+            selectedAnime != null -> viewModel.closeAnimeDetail()
+            selectedPodcastShow != null -> viewModel.closePodcastShow()
             omniSearchOpen -> viewModel.closeOmniSearch()
+            activeMusicCollection != null -> viewModel.closeMusicCollection()
+            selectedYouTubeChannel != null -> viewModel.closeYouTubeChannel()
+            selectedMusicArtist != null -> viewModel.closeMusicArtist()
             activeTab != KairoTab.HOME -> viewModel.goHome()
             videoSession != null -> viewModel.closeVideoPlayer()
         }
@@ -365,6 +377,9 @@ private fun KairoRootScreen(
                         onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
                         onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
                         bottomPaddingDp = contentBottomPaddingDp,
+                        onExploreOtaku = { viewModel.selectTab(KairoTab.OTAKU) },
+                        onExploreMusic = { viewModel.selectTab(KairoTab.MUSIC) },
+                        onDisableOffline = { viewModel.toggleOfflineMode() },
                     )
 
                     KairoTab.YOUTUBE -> YouTubeTabView(
@@ -394,6 +409,7 @@ private fun KairoRootScreen(
                         },
                         onPlayVideo = { viewModel.playYouTubeVideo(it) },
                         onConnectGoogle = { viewModel.openGoogleLogin() },
+                        onDisableOffline = { viewModel.toggleOfflineMode() },
                         bottomPaddingDp = contentBottomPaddingDp,
                     )
 
@@ -433,6 +449,7 @@ private fun KairoRootScreen(
                         onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
                         onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
                         onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+                        onDisableOffline = { viewModel.toggleOfflineMode() },
                         bottomPaddingDp = contentBottomPaddingDp,
                     )
 
@@ -448,6 +465,7 @@ private fun KairoRootScreen(
                         onSelectCategory = { viewModel.loadCineCatalog(it) },
                         onSearch = { viewModel.searchCine(it) },
                         onOpenItem = { viewModel.openCineDetail(it) },
+                        onDisableOffline = { viewModel.toggleOfflineMode() },
                         bottomPaddingDp = contentBottomPaddingDp,
                     )
 
@@ -924,6 +942,7 @@ private fun KairoRootScreen(
             KairoToastPill(
                 message = toastMessage,
                 onDismiss = { viewModel.dismissToast() },
+                isError = toastIsError,
             )
         }
     }

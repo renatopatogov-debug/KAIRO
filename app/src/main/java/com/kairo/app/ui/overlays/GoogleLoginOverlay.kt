@@ -23,13 +23,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kairo.app.core.SapisidAuth
+import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
-import com.kairo.app.ui.theme.SilkscreenFamily
 import com.kairo.app.ui.views.KairoActionChip
 
 /**
@@ -61,15 +62,16 @@ fun GoogleLoginOverlay(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "CONTA GOOGLE",
-                    fontFamily = SilkscreenFamily,
-                    fontSize = 14.sp,
+                    text = "Conta Google",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
                     color = KairoColors.Text,
                 )
                 Text(
                     text = "Login oficial · cookies salvos apenas no aparelho",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Muted,
                 )
             }

@@ -308,19 +308,31 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+    private val _toastIsError = MutableStateFlow(false)
+    val toastIsError: StateFlow<Boolean> = _toastIsError.asStateFlow()
 
     private var releaseCheckJob: Job? = null
     private var toastJob: Job? = null
 
-    fun showToast(message: String) {
+    fun showToast(message: String, persistent: Boolean = false) {
         val clean = message.trim()
         if (clean.isEmpty()) return
         toastJob?.cancel()
+        val looksLikeError = persistent ||
+            clean.contains("erro", ignoreCase = true) ||
+            clean.contains("falha", ignoreCase = true) ||
+            clean.contains("inválido", ignoreCase = true) ||
+            clean.contains("não encontrado", ignoreCase = true) ||
+            clean.contains("conecte-se", ignoreCase = true)
+        _toastIsError.value = looksLikeError
         _toastMessage.value = clean
-        toastJob = viewModelScope.launch {
-            delay(2_400L)
-            if (_toastMessage.value == clean) {
-                _toastMessage.value = null
+        if (!looksLikeError) {
+            toastJob = viewModelScope.launch {
+                delay(2_400L)
+                if (_toastMessage.value == clean) {
+                    _toastMessage.value = null
+                    _toastIsError.value = false
+                }
             }
         }
     }
@@ -328,6 +340,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissToast() {
         toastJob?.cancel()
         _toastMessage.value = null
+        _toastIsError.value = false
     }
 
     fun recordSearchHistory(scope: String, query: String) {
@@ -2017,7 +2030,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Backup restaurado · ${summary.favorites} favs · ${summary.playlists} playlists")
             true
         } else {
-            showToast("Arquivo de backup inválido")
+            showToast("Arquivo de backup inválido", persistent = true)
             false
         }
     }

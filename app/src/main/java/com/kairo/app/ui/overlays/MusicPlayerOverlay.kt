@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,6 +90,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,7 +116,9 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
 import com.kairo.app.ui.theme.LocalKairoLowPower
+import com.kairo.app.ui.theme.LocalKairoOnAccent
 import com.kairo.app.ui.theme.SilkscreenFamily
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.sin
@@ -150,6 +159,8 @@ fun FullMusicPlayerOverlay(
     val track = audio.currentTrack ?: return
     val isBackgroundVideo = track.source.equals("youtube", ignoreCase = true)
     val accent = LocalKairoAccent.current
+    val onAccent = LocalKairoOnAccent.current
+    val accentText = LocalKairoAccentText.current
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
 
@@ -243,11 +254,12 @@ fun FullMusicPlayerOverlay(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { pipelineOpen = true }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -266,7 +278,7 @@ fun FullMusicPlayerOverlay(
                                 audio.sourceLabel
                             },
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             letterSpacing = 0.8.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
@@ -286,8 +298,8 @@ fun FullMusicPlayerOverlay(
                         Text(
                             text = audio.hifiFallbackNote,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 9.sp,
-                            color = accent.copy(alpha = 0.9f),
+                            fontSize = 11.sp,
+                            color = accentText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -304,7 +316,7 @@ fun FullMusicPlayerOverlay(
                             text = "${audio.sleepTimerMinutes}M",
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = KairoColors.Text,
                         )
                     } else {
@@ -386,23 +398,30 @@ fun FullMusicPlayerOverlay(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = audio.error ?: if (onOpenArtist != null && track.artist.isNotBlank()) {
-                            "${track.artist} ›"
-                        } else {
-                            track.artist
-                        },
-                        fontFamily = InterFamily,
-                        fontSize = 14.sp,
-                        color = if (audio.error != null) accent else KairoColors.Muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
                         modifier = if (audio.error == null && onOpenArtist != null && track.artist.isNotBlank()) {
-                            Modifier.clickable { onOpenArtist(track) }
+                            Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onOpenArtist(track) }
                         } else {
                             Modifier
                         },
-                    )
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = audio.error ?: if (onOpenArtist != null && track.artist.isNotBlank()) {
+                                "${track.artist} ›"
+                            } else {
+                                track.artist
+                            },
+                            fontFamily = InterFamily,
+                            fontSize = 14.sp,
+                            color = if (audio.error != null) KairoColors.ErrorText else KairoColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -454,6 +473,7 @@ fun FullMusicPlayerOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(accent.copy(alpha = 0.16f))
                         .border(1.dp, accent, RoundedCornerShape(10.dp))
@@ -490,21 +510,21 @@ fun FullMusicPlayerOverlay(
                     ModeDockButton(
                         label = "-15s",
                         active = false,
-                        heightDp = 34,
+                        heightDp = 44,
                         onClick = { onSeekRelative(-15_000L) },
                         modifier = Modifier.weight(1f),
                     )
                     ModeDockButton(
                         label = "${audio.playbackSpeed}x",
                         active = audio.playbackSpeed > 1.05f,
-                        heightDp = 34,
+                        heightDp = 44,
                         onClick = onCycleSpeed,
                         modifier = Modifier.weight(1f),
                     )
                     ModeDockButton(
                         label = "+30s",
                         active = false,
-                        heightDp = 34,
+                        heightDp = 44,
                         onClick = { onSeekRelative(30_000L) },
                         modifier = Modifier.weight(1f),
                     )
@@ -557,7 +577,7 @@ fun FullMusicPlayerOverlay(
                     label = "play_bg",
                 )
                 val playFg by animateColorAsState(
-                    targetValue = if (audio.isPlaying) KairoColors.Bg else Color.White,
+                    targetValue = if (audio.isPlaying) KairoColors.Bg else onAccent,
                     animationSpec = tween(220),
                     label = "play_fg",
                 )
@@ -649,7 +669,8 @@ fun FullMusicPlayerOverlay(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { pipelineOpen = true }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -664,7 +685,7 @@ fun FullMusicPlayerOverlay(
                         Text(
                             text = outputDeviceLabel,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
                         )
@@ -747,7 +768,7 @@ private fun AudioPipelineDialog(
             }
 
             PipelineStageCard(
-                stage = "TRACK INFO",
+                stage = "Detalhes da faixa",
                 accent = accent,
                 rows = buildList {
                     add("Fonte" to pipeline.sourceOrigin)
@@ -795,17 +816,18 @@ private fun AudioPipelineDialog(
                     text = fallbackNote,
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
-                    color = accent,
+                    color = LocalKairoAccentText.current,
                 )
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(accent)
                     .clickable(onClick = onDismiss)
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -813,7 +835,7 @@ private fun AudioPipelineDialog(
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    color = KairoColors.Text,
+                    color = LocalKairoOnAccent.current,
                 )
             }
         }
@@ -849,7 +871,7 @@ private fun PipelineStageCard(
                 text = stage,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
                 letterSpacing = 0.8.sp,
             )
@@ -1063,32 +1085,26 @@ private fun CoverStage(
                 Text(
                     text = trkLabel,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Text.copy(alpha = 0.82f),
                 )
                 Text(
                     text = if (isOffline) "OFFLINE OK" else "STREAMING",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = if (isOffline) KairoColors.SavedGreen else KairoColors.Text.copy(alpha = 0.82f),
                 )
             }
 
-            // Bottom HUD row (KAIRO dot wordmark + animated 5-bar equalizer)
+            // Bottom HUD row (animated 5-bar equalizer)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "KAIRO",
-                    fontFamily = SilkscreenFamily,
-                    fontSize = 11.sp,
-                    color = KairoColors.Text,
-                )
                 Row(
                     modifier = Modifier.height(14.dp),
                     verticalAlignment = Alignment.Bottom,
@@ -1151,14 +1167,14 @@ private fun LyricsStage(
             Text(
                 text = "LETRA SINCRONIZADA",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 letterSpacing = 0.8.sp,
                 color = KairoColors.Muted,
             )
             Text(
                 text = if ((lyrics.firstOrNull()?.timeMs ?: -1L) >= 0L) "TOQUE PARA PULAR" else "LRCLIB",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
             )
         }
@@ -1196,8 +1212,8 @@ private fun LyricsStage(
                         val isPast = activeIdx >= 0 && idx < activeIdx
                         val textColor = when {
                             isActive -> KairoColors.Text
-                            isPast -> Color(0xFF6B6B76)
-                            else -> Color(0xFF42424B)
+                            isPast -> KairoColors.LyricsPast
+                            else -> KairoColors.Muted
                         }
                         Row(
                             modifier = Modifier
@@ -1245,6 +1261,7 @@ private fun QueueStage(
     onSaveQueueAsPlaylist: () -> Unit = {},
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
     var savedFeedback by remember(queue.size) { mutableStateOf(false) }
     Column(
         modifier = Modifier
@@ -1262,27 +1279,32 @@ private fun QueueStage(
             Text(
                 text = "A SEGUIR NA FILA · ${queue.size}",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 letterSpacing = 0.8.sp,
                 color = KairoColors.Muted,
             )
             if (queue.isNotEmpty()) {
-                Text(
-                    text = if (savedFeedback) "PLAYLIST SALVA ✓" else "+ SALVAR FILA",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    color = if (savedFeedback) KairoColors.SavedGreen else accent,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             if (!savedFeedback) {
                                 savedFeedback = true
                                 onSaveQueueAsPlaylist()
                             }
                         }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (savedFeedback) "PLAYLIST SALVA ✓" else "+ SALVAR FILA",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        color = if (savedFeedback) KairoColors.SavedGreen else accentText,
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -1346,7 +1368,7 @@ private fun QueueStage(
                         if (queue.size > 1) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(44.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onRemoveIndex(idx) },
                                 contentAlignment = Alignment.Center,
@@ -1397,10 +1419,28 @@ private fun TactileRulerScrubber(
     val displayedPosMs = if (isDragging) (dragFraction * safeDuration).toLong() else activePositionMs
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        val posText = YouTubeParser.formatDuration(displayedPosMs / 1000L).ifEmpty { "00:00" }
+        val durText = if (activeDurationMs > 0L) {
+            YouTubeParser.formatDuration(activeDurationMs / 1000L).ifEmpty { "00:00" }
+        } else {
+            "desconhecido"
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
+                .height(44.dp)
+                .semantics {
+                    contentDescription = "Progresso da faixa"
+                    stateDescription = "$posText de $durText"
+                    progressBarRangeInfo = ProgressBarRangeInfo(displayedFraction, 0f..1f)
+                    if (activeDurationMs > 0L) {
+                        setProgress { target ->
+                            val clamped = target.coerceIn(0f, 1f)
+                            onSeek((clamped * safeDuration).toLong())
+                            true
+                        }
+                    }
+                }
                 .pointerInput(activeDurationMs) {
                     detectTapGestures { offset ->
                         val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -1433,8 +1473,8 @@ private fun TactileRulerScrubber(
                 val centerY = size.height / 2f
                 // Ruler ticks (Teenage Engineering style)
                 val tickStep = 9.dp.toPx()
-                val tickTop = 8.dp.toPx()
-                val tickBottom = size.height - 8.dp.toPx()
+                val tickTop = 14.dp.toPx()
+                val tickBottom = size.height - 14.dp.toPx()
                 var x = 0f
                 while (x <= size.width) {
                     drawLine(
@@ -1512,7 +1552,7 @@ private fun PlayerIconButton(
     val accent = LocalKairoAccent.current
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(44.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) accent.copy(alpha = 0.16f) else KairoColors.Surface)
             .border(1.dp, if (active) accent else KairoColors.Line, RoundedCornerShape(10.dp))
@@ -1552,17 +1592,18 @@ private fun ModeDockButton(
     label: String,
     active: Boolean,
     hasIndicatorDot: Boolean = false,
-    heightDp: Int = 38,
+    heightDp: Int = 44,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
-            .height(heightDp.dp)
+            .defaultMinSize(minHeight = heightDp.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(if (active) KairoColors.Text else KairoColors.Surface)
             .border(1.dp, if (active) KairoColors.Text else KairoColors.Line, RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(

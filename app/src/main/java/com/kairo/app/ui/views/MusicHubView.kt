@@ -1,5 +1,6 @@
 package com.kairo.app.ui.views
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,12 +31,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Shuffle
@@ -77,12 +79,14 @@ import com.kairo.app.model.PodcastPlaybackProgress
 import com.kairo.app.model.PodcastShow
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.ui.components.EmptyBox
+import com.kairo.app.ui.components.KairoConfirmDialog
 import com.kairo.app.ui.components.KairoMiniPlayer
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
 import com.kairo.app.ui.theme.SilkscreenFamily
 import kotlinx.coroutines.flow.StateFlow
 
@@ -282,9 +286,10 @@ fun MusicHubTabView(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "MÚSICA",
-                                fontFamily = SilkscreenFamily,
-                                fontSize = 15.sp,
+                                text = "Música",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
                                 color = KairoColors.Text,
                             )
                             Text(
@@ -294,7 +299,7 @@ fun MusicHubTabView(
                                     else -> "LOCAL · DIRECT"
                                 },
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = if (googleConnected && !offlineMode) KairoColors.SavedGreen else KairoColors.Muted,
                             )
                         }
@@ -321,9 +326,9 @@ fun MusicHubTabView(
                                 }
                             },
                             placeholder = if (effectiveTab == 2) {
-                                "Buscar podcasts ou episódios..."
+                                "Buscar em Podcasts (programas e episódios)..."
                             } else {
-                                "Buscar músicas, artistas, álbuns..."
+                                "Buscar em Música (faixas, artistas, álbuns)..."
                             },
                             onSubmit = {
                                 focus.clearFocus()
@@ -336,6 +341,16 @@ fun MusicHubTabView(
                                     onSearch(clean)
                                 }
                             },
+                        )
+                        Text(
+                            text = if (effectiveTab == 2) {
+                                "ESCOPO ATIVO · PODCASTS"
+                            } else {
+                                "ESCOPO ATIVO · MÚSICA, ARTISTAS & ÁLBUNS"
+                            },
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Muted,
                         )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -361,7 +376,7 @@ fun MusicHubTabView(
                                 Text(
                                     text = "RECENTES:",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     color = KairoColors.Muted,
                                 )
                                 recentSearches.forEach { term ->
@@ -375,7 +390,22 @@ fun MusicHubTabView(
                                         },
                                     )
                                 }
-                                KairoActionChip("×", onClick = onClearSearchHistory)
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(KairoColors.Surface2)
+                                        .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onClearSearchHistory),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Limpar histórico de busca",
+                                        tint = KairoColors.Text,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -473,7 +503,7 @@ fun MusicHubTabView(
                                         Text(
                                             text = artist.subtitle,
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 9.sp,
+                                            fontSize = 11.sp,
                                             color = KairoColors.Muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -482,6 +512,7 @@ fun MusicHubTabView(
                                 }
                             }
                         }
+                    }
                     }
                     if (albumResults.isNotEmpty()) {
                         item {
@@ -528,7 +559,7 @@ fun MusicHubTabView(
                                         Text(
                                             text = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, album.yearText.takeIf { it.isNotBlank() }).joinToString(" · "),
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 10.sp,
+                                            fontSize = 11.sp,
                                             color = KairoColors.Muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -537,6 +568,7 @@ fun MusicHubTabView(
                                 }
                             }
                         }
+                    }
                     }
                     if (searchResults.isNotEmpty()) {
                         item {
@@ -595,6 +627,7 @@ fun MusicHubTabView(
                             }
                         }
                     }
+                    }
 
                     // Optional subtle Google Connect prompt if not connected and few playlists
                     if (!googleConnected && cloudPlaylists.isEmpty()) {
@@ -631,12 +664,14 @@ fun MusicHubTabView(
                         }
                     }
 
-                    // 2. PLAYLISTS (Grade 2x2 Cartuchos)
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            KairoSectionHeader("Playlists", "${collections.size} coleções")
-                            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                                collections.chunked(2).forEach { rowItems ->
+                    // 2. PLAYLISTS (Grade 2x2 Cartuchos sem repetir o Acesso Rápido)
+                    val extraCollections = collections.drop(4)
+                    if (extraCollections.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KairoSectionHeader("Playlists", "${extraCollections.size} coleções")
+                                Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                                    extraCollections.chunked(2).forEach { rowItems ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -657,6 +692,7 @@ fun MusicHubTabView(
                             }
                         }
                     }
+                    }
 
                     // 3. RECENTES (Carrossel horizontal de capas)
                     if (library.savedTracks.isNotEmpty()) {
@@ -675,6 +711,7 @@ fun MusicHubTabView(
                                 }
                             }
                         }
+                    }
                     }
                 }
 
@@ -767,6 +804,7 @@ fun MusicHubTabView(
                             }
                         }
                     }
+                    }
 
                     if (activeShows.isNotEmpty()) {
                         item {
@@ -782,6 +820,7 @@ fun MusicHubTabView(
                                 }
                             }
                         }
+                    }
                     }
 
                     if (activeEpisodes.isNotEmpty()) {
@@ -875,6 +914,7 @@ fun MusicHubTabView(
 
         // Inline Add-to-Playlist Picker
         playlistPickerTrack?.let { track ->
+            BackHandler { playlistPickerTrack = null }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -888,15 +928,31 @@ fun MusicHubTabView(
                         .clip(RoundedCornerShape(14.dp))
                         .background(KairoColors.Surface)
                         .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp))
+                        .pointerInput(Unit) { detectTapGestures {} }
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Adicionar à Playlist", fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = KairoColors.Text)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Adicionar à Playlist",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = KairoColors.Text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        KairoActionChip("FECHAR") { playlistPickerTrack = null }
+                    }
                     Text(track.title, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     library.playlists.forEach { pl ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(KairoColors.Surface2)
                                 .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
@@ -905,6 +961,7 @@ fun MusicHubTabView(
                                     playlistPickerTrack = null
                                 }
                                 .padding(12.dp),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
                             Text(pl.name, fontFamily = InterFamily, fontSize = 14.sp, color = KairoColors.Text)
                         }
@@ -943,6 +1000,7 @@ fun MusicPlaylistDetailOverlay(
     progressFlow: StateFlow<PlaybackProgress>? = null,
 ) {
     var filterQuery by rememberSaveable(collection.id) { mutableStateOf("") }
+    var confirmDeletePlaylist by remember(collection.id) { mutableStateOf(false) }
     val accent = LocalKairoAccent.current
 
     val filteredTracks = remember(collection.tracks, filterQuery) {
@@ -979,21 +1037,24 @@ fun MusicPlaylistDetailOverlay(
                 Text(
                     text = collection.sourceLabel,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Muted,
                 )
                 if (onDeleteLocalPlaylist != null && collection.localPlaylistId != null) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Excluir playlist",
-                        tint = KairoColors.Muted,
+                    Box(
                         modifier = Modifier
-                            .size(20.dp)
-                            .clickable {
-                                onDeleteLocalPlaylist(collection.localPlaylistId)
-                                onClose()
-                            },
-                    )
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { confirmDeletePlaylist = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Excluir playlist",
+                            tint = KairoColors.Muted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1020,9 +1081,9 @@ fun MusicPlaylistDetailOverlay(
                         Text(
                             text = collection.tag,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             letterSpacing = 0.8.sp,
-                            color = accent,
+                            color = LocalKairoAccentText.current,
                         )
                         Text(
                             text = collection.title,
@@ -1053,12 +1114,13 @@ fun MusicPlaylistDetailOverlay(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(KairoColors.Text)
                             .clickable(enabled = collection.tracks.isNotEmpty()) {
                                 onPlayTracks(collection.tracks, 0, false)
-                            },
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1070,14 +1132,15 @@ fun MusicPlaylistDetailOverlay(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(KairoColors.Surface)
                             .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                             .clickable(enabled = collection.tracks.isNotEmpty()) {
                                 val pick = (collection.tracks.indices).random()
                                 onPlayTracks(collection.tracks, pick, true)
-                            },
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1164,6 +1227,19 @@ fun MusicPlaylistDetailOverlay(
                 progressFlow = progressFlow,
             )
         }
+
+        if (confirmDeletePlaylist && onDeleteLocalPlaylist != null && collection.localPlaylistId != null) {
+            KairoConfirmDialog(
+                title = "Excluir playlist?",
+                message = "A playlist \"${collection.title}\" será removida permanentemente.",
+                confirmLabel = "Excluir",
+                onConfirm = {
+                    onDeleteLocalPlaylist(collection.localPlaylistId)
+                    onClose()
+                },
+                onDismiss = { confirmDeletePlaylist = false },
+            )
+        }
     }
 }
 
@@ -1179,11 +1255,12 @@ private fun MusicPillTab(
 ) {
     Box(
         modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
             .clip(CircleShape)
             .background(if (selected) KairoColors.Text else KairoColors.Surface)
             .border(1.dp, if (selected) KairoColors.Text else KairoColors.Line, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1243,7 +1320,7 @@ private fun PinnedDeckCard(
                 Text(
                     text = card.subtitleOverride ?: "${card.tracks.size} faixas",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1299,7 +1376,7 @@ private fun PlaylistCartridgeCard(
                 Text(
                     text = if (card.isOfflineReady) "OFFLINE" else card.tag,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 9.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Text,
                 )
             }
@@ -1308,8 +1385,8 @@ private fun PlaylistCartridgeCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .size(34.dp)
+                    .padding(6.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black.copy(alpha = 0.86f))
                     .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
@@ -1320,7 +1397,7 @@ private fun PlaylistCartridgeCard(
                     imageVector = Icons.Outlined.PlayArrow,
                     contentDescription = "Tocar playlist",
                     tint = KairoColors.Text,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -1338,7 +1415,7 @@ private fun PlaylistCartridgeCard(
             Text(
                 text = card.subtitleOverride?.uppercase() ?: "${card.tracks.size} FAIXAS · ${card.sourceLabel}",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1457,7 +1534,7 @@ private fun RecentTrackSquareCard(
             fontFamily = InterFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,
-            color = if (isCurrent) accent else KairoColors.Text,
+            color = if (isCurrent) LocalKairoAccentText.current else KairoColors.Text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1524,12 +1601,19 @@ private fun MusicRichTrackRow(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
+            } else if (isCurrent) {
+                Icon(
+                    imageVector = Icons.Outlined.GraphicEq,
+                    contentDescription = "Reproduzindo agora",
+                    tint = LocalKairoAccentText.current,
+                    modifier = Modifier.size(16.dp),
+                )
             } else {
                 Text(
-                    text = if (isCurrent) "●" else "%02d".format(index),
+                    text = "%02d".format(index),
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
-                    color = if (isCurrent) accent else KairoColors.Muted,
+                    color = KairoColors.Muted,
                 )
             }
         }
@@ -1551,6 +1635,14 @@ private fun MusicRichTrackRow(
                 if (isOffline) {
                     Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(KairoColors.SavedGreen))
                 }
+                if (isLiked) {
+                    Icon(
+                        imageVector = Icons.Outlined.Favorite,
+                        contentDescription = "Curtida",
+                        tint = LocalKairoAccentText.current,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
                 Text(
                     text = "${track.artist} · ${track.durationText}",
                     fontFamily = JetBrainsMonoFamily,
@@ -1558,19 +1650,13 @@ private fun MusicRichTrackRow(
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .let { mod ->
-                            if (onOpenArtist != null && track.artist.isNotBlank()) {
-                                mod.clickable(onClick = onOpenArtist)
-                            } else mod
-                        },
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (!resumeLabel.isNullOrBlank()) {
                     Text(
                         text = "· $resumeLabel",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = KairoColors.SavedGreen,
                         maxLines = 1,
                     )
@@ -1578,51 +1664,62 @@ private fun MusicRichTrackRow(
             }
         }
 
-        Icon(
-            imageVector = if (isLiked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = "Curtir",
-            tint = if (isLiked) accent else KairoColors.Muted,
-            modifier = Modifier
-                .size(21.dp)
-                .clickable(onClick = onToggleLike),
-        )
-        if (onAddToPlaylist != null) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                contentDescription = "Adicionar à playlist",
-                tint = KairoColors.Muted,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
                 modifier = Modifier
-                    .size(21.dp)
-                    .clickable(onClick = onAddToPlaylist),
-            )
-        }
-        if (isDownloading) {
-            CircularProgressIndicator(modifier = Modifier.size(17.dp), color = accent, strokeWidth = 2.dp)
-        } else {
-            Icon(
-                imageVector = if (isOffline) Icons.Outlined.Check else Icons.Outlined.Download,
-                contentDescription = "Offline",
-                tint = if (isOffline) KairoColors.SavedGreen else KairoColors.Muted,
-                modifier = Modifier
-                    .size(21.dp)
-                    .clickable(onClick = onDownloadOrDelete),
-            )
-        }
-        if (onPlayNext != null || onEnqueue != null || onOpenArtist != null) {
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !isDownloading, onClick = onDownloadOrDelete),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isDownloading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = if (isOffline) Icons.Outlined.Check else Icons.Outlined.Download,
+                        contentDescription = if (isOffline) "Remover do offline" else "Baixar offline",
+                        tint = if (isOffline) KairoColors.SavedGreen else KairoColors.Muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             Box {
-                Icon(
-                    imageVector = Icons.Outlined.MoreVert,
-                    contentDescription = "Mais ações",
-                    tint = KairoColors.Muted,
+                Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { menuExpanded = true },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "Mais ações",
+                        tint = KairoColors.Muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                     modifier = Modifier.background(KairoColors.Surface2),
                 ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isLiked) "Remover das curtidas" else "Curtir",
+                                fontFamily = InterFamily,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleLike()
+                        },
+                    )
                     if (onPlayNext != null) {
                         DropdownMenuItem(
                             text = { Text("Tocar a seguir", fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text) },
@@ -1686,8 +1783,33 @@ private fun CreateOrImportPlaylistModal(
     onImportUrl: (name: String, url: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var modeIdx by remember { mutableIntStateOf(0) } // 0 = Criar local, 1 = Importar URL
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(onBack = onDismiss)
+
+    val submitAction: () -> Unit = {
+        if (modeIdx == 0) {
+            val cleanName = name.trim()
+            if (cleanName.isEmpty()) {
+                validationError = "Informe um nome para a playlist."
+            } else {
+                validationError = null
+                onCreateLocal(cleanName)
+            }
+        } else {
+            val cleanUrl = url.trim()
+            val validUrl = cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")
+            if (!validUrl) {
+                validationError = "Cole uma URL válida começando com https://."
+            } else {
+                validationError = null
+                onImportUrl(name.trim(), cleanUrl)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1709,44 +1831,87 @@ private fun CreateOrImportPlaylistModal(
         ) {
             Text(
                 text = "NOVA PLAYLIST",
-                fontFamily = SilkscreenFamily,
-                fontSize = 14.sp,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
                 color = KairoColors.Text,
             )
-            Text(
-                text = "CRIAR LOCAL NO KAIRO",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                color = KairoColors.Muted,
-            )
-            KairoSearchBar(
-                value = name,
-                onValueChange = { name = it },
-                placeholder = "Ex: Madrugada / Mangá Lo-Fi...",
-                onSubmit = {},
-            )
-            Text(
-                text = "OU IMPORTAR DO SPOTIFY / YOUTUBE MUSIC (URL)",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                color = KairoColors.Muted,
-            )
-            KairoSearchBar(
-                value = url,
-                onValueChange = { url = it },
-                placeholder = "https://open.spotify.com/playlist/... ou music.youtube.com/...",
-                onSubmit = {},
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KairoFilterChip(
+                    label = "Criar local",
+                    selected = modeIdx == 0,
+                    onClick = {
+                        modeIdx = 0
+                        validationError = null
+                    },
+                )
+                KairoFilterChip(
+                    label = "Importar por URL",
+                    selected = modeIdx == 1,
+                    onClick = {
+                        modeIdx = 1
+                        validationError = null
+                    },
+                )
+            }
+            if (modeIdx == 0) {
+                Text(
+                    text = "NOME DA PLAYLIST LOCAL",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = KairoColors.Muted,
+                )
+                KairoSearchBar(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        validationError = null
+                    },
+                    placeholder = "Ex: Madrugada / Mangá Lo-Fi...",
+                    onSubmit = submitAction,
+                )
+            } else {
+                Text(
+                    text = "URL DO SPOTIFY OU YOUTUBE MUSIC",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = KairoColors.Muted,
+                )
+                KairoSearchBar(
+                    value = url,
+                    onValueChange = {
+                        url = it
+                        validationError = null
+                    },
+                    placeholder = "https://open.spotify.com/playlist/... ou music.youtube.com/...",
+                    onSubmit = submitAction,
+                )
+                KairoSearchBar(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "Nome opcional (padrão da URL)",
+                    onSubmit = submitAction,
+                )
+            }
+            validationError?.let { err ->
+                Text(
+                    text = err,
+                    fontFamily = InterFamily,
+                    fontSize = 12.sp,
+                    color = KairoColors.ErrorText,
+                )
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface2)
                         .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
-                        .clickable(onClick = onDismiss),
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("CANCELAR", fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = KairoColors.Text)
@@ -1754,17 +1919,15 @@ private fun CreateOrImportPlaylistModal(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Text)
-                        .clickable(enabled = !isImporting && (name.isNotBlank() || url.isNotBlank())) {
-                            if (url.isNotBlank()) onImportUrl(name, url)
-                            else onCreateLocal(name)
-                        },
+                        .clickable(enabled = !isImporting, onClick = submitAction)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (isImporting) "IMPORTANDO..." else "ADICIONAR",
+                        text = if (isImporting) "IMPORTANDO..." else if (modeIdx == 0) "CRIAR" else "IMPORTAR",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
@@ -1820,7 +1983,7 @@ private fun PodcastShowSquareCard(
             Text(
                 text = show.author,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1899,7 +2062,7 @@ fun PodcastShowDetailOverlay(
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("PODCAST", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                        Text("PODCAST", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = LocalKairoAccentText.current)
                         Text(
                             text = show.title,
                             fontFamily = InterFamily,
@@ -2053,7 +2216,7 @@ fun MusicArtistDetailOverlay(
                             }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("ARTISTA", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                            Text("ARTISTA", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = LocalKairoAccentText.current)
                             Text(
                                 text = artist.name,
                                 fontFamily = InterFamily,
@@ -2166,7 +2329,7 @@ fun MusicArtistDetailOverlay(
                                         Text(
                                             text = album.yearText,
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 10.sp,
+                                            fontSize = 11.sp,
                                             color = KairoColors.Muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -2175,6 +2338,7 @@ fun MusicArtistDetailOverlay(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

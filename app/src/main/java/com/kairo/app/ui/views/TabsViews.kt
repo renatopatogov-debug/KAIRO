@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
@@ -43,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -93,6 +96,7 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
 
 /* ============================================================================
    1. HOME TAB (Continuar de onde parou + Áudio Rápido + Offline Agregado)
@@ -112,8 +116,12 @@ fun HomeTabView(
     onPlayTrack: (List<MusicTrack>, Int) -> Unit,
     onOpenFavorite: (FavoriteItem) -> Unit,
     bottomPaddingDp: Int,
+    onExploreOtaku: () -> Unit = {},
+    onExploreMusic: () -> Unit = {},
+    onDisableOffline: (() -> Unit)? = null,
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
     val downloadedMangaMap = remember(library.downloadedChapters) {
         library.downloadedChapters.groupBy { it.mangaId }
     }
@@ -130,14 +138,17 @@ fun HomeTabView(
         }
     }
 
-    val continueVisible = remember(library.continueItems, offlineMode, downloadedMangaMap) {
+    val continueVisible = remember(library.continueItems, offlineMode, library.downloadedChapters, library.downloadedAnimes) {
         if (!offlineMode) {
             library.continueItems
         } else {
             library.continueItems.filter { item ->
-                item.mediaType == ContinueMediaType.MANGA &&
+                (item.mediaType == ContinueMediaType.MANGA &&
                     item.mangaChapterId != null &&
-                    library.downloadedChapters.any { it.chapterId == item.mangaChapterId }
+                    library.downloadedChapters.any { it.chapterId == item.mangaChapterId }) ||
+                    (item.mediaType == ContinueMediaType.ANIME &&
+                        item.animeEpisodeId != null &&
+                        library.downloadedAnimes.any { it.episodeId == item.animeEpisodeId })
             }
         }
     }
@@ -162,8 +173,10 @@ fun HomeTabView(
             if (continueVisible.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(continueVisible, key = { it.id }, contentType = { "continue_card" }) { item ->
-                        val isSavedOffline = item.mangaChapterId != null &&
-                            library.downloadedChapters.any { it.chapterId == item.mangaChapterId }
+                        val isSavedOffline = (item.mangaChapterId != null &&
+                            library.downloadedChapters.any { it.chapterId == item.mangaChapterId }) ||
+                            (item.animeEpisodeId != null &&
+                                library.downloadedAnimes.any { it.episodeId == item.animeEpisodeId })
                         ContinueResumeCard(
                             item = item,
                             isOffline = isSavedOffline,
@@ -221,6 +234,14 @@ fun HomeTabView(
                     } else {
                         "Seu histórico local aparecerá aqui assim que você assistir um vídeo/anime ou ler um capítulo de mangá."
                     },
+                    actionLabel = if (offlineMode && onDisableOffline != null) {
+                        "DESATIVAR MODO OFFLINE"
+                    } else if (!offlineMode) {
+                        "EXPLORAR OTAKU"
+                    } else {
+                        null
+                    },
+                    onAction = if (offlineMode) onDisableOffline else onExploreOtaku,
                 )
             }
         }
@@ -267,14 +288,20 @@ fun HomeTabView(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 KairoBadge("LER", saved = true)
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Remover capítulo offline",
-                                    tint = KairoColors.Muted,
+                                Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { onDeleteOfflineChapter(ch.chapterId) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover capítulo offline",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -324,14 +351,20 @@ fun HomeTabView(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 KairoBadge("ASSISTIR", saved = true)
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Remover episódio offline",
-                                    tint = KairoColors.Muted,
+                                Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { onDeleteOfflineAnime(ep.episodeId) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover episódio offline",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -352,6 +385,14 @@ fun HomeTabView(
                     } else {
                         "Busque e reproduza faixas na aba Música para acesso rápido aqui."
                     },
+                    actionLabel = if (offlineMode && onDisableOffline != null) {
+                        "DESATIVAR MODO OFFLINE"
+                    } else if (!offlineMode) {
+                        "ABRIR MÚSICA"
+                    } else {
+                        null
+                    },
+                    onAction = if (offlineMode) onDisableOffline else onExploreMusic,
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,9 +442,15 @@ fun HomeTabView(
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
+                                    val favBadge = when (fav.mediaType) {
+                                        ContinueMediaType.MANGA -> "MANGÁ"
+                                        ContinueMediaType.ANIME -> "ANIME"
+                                        ContinueMediaType.CINE -> "CINE"
+                                        ContinueMediaType.YOUTUBE -> "YOUTUBE"
+                                    }
                                     KairoBadge(
-                                        text = if (fav.mediaType == ContinueMediaType.MANGA) "MANGÁ" else "ANIME",
-                                        hot = true,
+                                        text = favBadge,
+                                        hot = fav.mediaType != ContinueMediaType.YOUTUBE,
                                         modifier = Modifier.padding(6.dp),
                                     )
                                 }
@@ -426,12 +473,6 @@ fun HomeTabView(
 
         item {
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "KAIRO // LOCAL-FIRST AMOLED",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                color = accent.copy(alpha = 0.75f),
-            )
         }
     }
 }
@@ -524,6 +565,7 @@ fun YouTubeTabView(
     onRefreshFeed: () -> Unit,
     onPlayVideo: (YouTubeVideo) -> Unit,
     onConnectGoogle: () -> Unit,
+    onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
     // 0: Buscar (first & always accessible via top search bar), 1: Inscritos, 2: Histórico, 3: Fila
@@ -533,6 +575,7 @@ fun YouTubeTabView(
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
 
     val combinedHistory = remember(accountHistory, library.youtubeHistory) {
         (accountHistory + library.youtubeHistory).distinctBy { it.videoId }
@@ -563,7 +606,7 @@ fun YouTubeTabView(
                     if (!offlineMode) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(KairoColors.Surface)
                                 .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
@@ -574,7 +617,7 @@ fun YouTubeTabView(
                                 imageVector = Icons.Outlined.Refresh,
                                 contentDescription = "Atualizar",
                                 tint = KairoColors.Text,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -615,7 +658,11 @@ fun YouTubeTabView(
 
         if (offlineMode) {
             item {
-                EmptyBox("Vídeos do YouTube requerem conexão. Desative o interruptor offline no topo para assistir ou buscar.")
+                EmptyBox(
+                    message = "Vídeos do YouTube requerem conexão. Desative o modo offline para assistir ou buscar.",
+                    actionLabel = if (onDisableOffline != null) "DESATIVAR MODO OFFLINE" else null,
+                    onAction = onDisableOffline,
+                )
             }
             return@LazyColumn
         }
@@ -632,7 +679,7 @@ fun YouTubeTabView(
                             Text(
                                 text = "RECENTES:",
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = KairoColors.Muted,
                             )
                             recentSearches.forEach { term ->
@@ -645,7 +692,22 @@ fun YouTubeTabView(
                                     },
                                 )
                             }
-                            KairoActionChip("×", onClick = onClearSearchHistory)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(KairoColors.Surface2)
+                                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onClearSearchHistory),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Limpar histórico de busca",
+                                    tint = KairoColors.Text,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -810,30 +872,42 @@ fun YouTubeTabView(
                                 library.followedChannels.forEach { ch ->
                                     Row(
                                         modifier = Modifier
+                                            .defaultMinSize(minHeight = 44.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(KairoColors.Surface)
                                             .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                            .padding(start = 10.dp, end = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
-                                        Text(
-                                            text = "${ch.name} ›",
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 11.sp,
-                                            color = KairoColors.Text,
-                                            modifier = Modifier.clickable { onOpenChannel(ch) },
-                                        )
-                                        Text(
-                                            text = "×",
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 13.sp,
-                                            color = accent,
+                                        Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .clickable { onToggleFollow(ch) }
+                                                .defaultMinSize(minHeight = 44.dp)
+                                                .clickable { onOpenChannel(ch) }
                                                 .padding(horizontal = 4.dp),
-                                        )
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            Text(
+                                                text = "${ch.name} ›",
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontSize = 11.sp,
+                                                color = KairoColors.Text,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onToggleFollow(ch) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "Deixar de seguir ${ch.name}",
+                                                tint = accentText,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -935,29 +1009,36 @@ private fun YouTubeVideoCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = listOfNotNull(
-                        video.channel.takeIf { it.isNotBlank() }?.let { if (onOpenChannel != null) "$it ›" else it },
-                        video.publishedText.takeIf { it.isNotBlank() },
-                    ).joinToString(" · "),
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
-                    color = KairoColors.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(
                     modifier = if (onOpenChannel != null) {
-                        Modifier.clickable(onClick = onOpenChannel)
+                        Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenChannel)
                     } else {
                         Modifier
                     },
-                )
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = listOfNotNull(
+                            video.channel.takeIf { it.isNotBlank() }?.let { if (onOpenChannel != null) "$it ›" else it },
+                            video.publishedText.takeIf { it.isNotBlank() },
+                        ).joinToString(" · "),
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.sp,
+                        color = KairoColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(KairoColors.Surface2)
                         .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
@@ -974,7 +1055,7 @@ private fun YouTubeVideoCard(
                 Box {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { menuExpanded = true },
                         contentAlignment = Alignment.Center,
@@ -1061,6 +1142,7 @@ fun OtakuHubTabView(
     onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
     onDeleteDownloadedChapter: (String) -> Unit = {},
     onDeleteDownloadedAnime: (String) -> Unit = {},
+    onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
     // 0: Animes, 1: Mangás
@@ -1097,7 +1179,7 @@ fun OtakuHubTabView(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(if (active) accent.copy(alpha = 0.18f) else Color.Transparent)
                         .border(
@@ -1138,6 +1220,7 @@ fun OtakuHubTabView(
                 onOpenAnime = onOpenAnime,
                 onOpenDownloadedAnime = onOpenDownloadedAnime,
                 onDeleteDownloadedAnime = onDeleteDownloadedAnime,
+                onDisableOffline = onDisableOffline,
                 bottomPaddingDp = bottomPaddingDp,
             )
         } else {
@@ -1155,6 +1238,7 @@ fun OtakuHubTabView(
                 onOpenManga = onOpenManga,
                 onOpenDownloadedChapter = onOpenDownloadedChapter,
                 onDeleteDownloadedChapter = onDeleteDownloadedChapter,
+                onDisableOffline = onDisableOffline,
                 bottomPaddingDp = bottomPaddingDp,
             )
         }
@@ -1179,6 +1263,7 @@ fun AnimesTabView(
     onOpenAnime: (AnimeItem) -> Unit,
     onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
     onDeleteDownloadedAnime: (String) -> Unit = {},
+    onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -1186,13 +1271,13 @@ fun AnimesTabView(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(156.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPaddingDp.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(span = { GridItemSpan(2) }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 KairoSectionHeader(
                     title = "Animes",
@@ -1244,8 +1329,12 @@ fun AnimesTabView(
 
         if (offlineMode) {
             if (downloadedAnimes.isEmpty()) {
-                item(span = { GridItemSpan(2) }) {
-                    EmptyBox("Nenhum episódio de anime salvo em cache offline. Desative o Modo Offline no topo para baixar episódios.")
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyBox(
+                        message = "Nenhum episódio de anime salvo em cache offline.",
+                        actionLabel = if (onDisableOffline != null) "DESATIVAR MODO OFFLINE" else null,
+                        onAction = onDisableOffline,
+                    )
                 }
             } else {
                 items(downloadedAnimes, key = { it.episodeId }, contentType = { "poster_card" }) { ep ->
@@ -1262,19 +1351,25 @@ fun AnimesTabView(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.72f))
+                                .size(44.dp)
                                 .clickable { onDeleteDownloadedAnime(ep.episodeId) },
-                            contentAlignment = Alignment.Center,
+                            contentAlignment = Alignment.TopEnd,
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Remover episódio offline",
-                                tint = KairoColors.Text,
-                                modifier = Modifier.size(15.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover episódio offline",
+                                    tint = KairoColors.Text,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1283,11 +1378,11 @@ fun AnimesTabView(
         }
 
         if (isLoading && animes.isEmpty()) {
-            item(span = { GridItemSpan(2) }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 LoadingRow("Carregando catálogo de animes...")
             }
         } else if (animes.isEmpty()) {
-            item(span = { GridItemSpan(2) }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyBox(
                     message = errorMessage ?: "Nenhum anime encontrado.",
                     actionLabel = "TENTAR NOVAMENTE",
@@ -1331,6 +1426,7 @@ fun MangasTabView(
     onOpenManga: (MangaItem) -> Unit,
     onOpenDownloadedChapter: (DownloadedMangaChapter) -> Unit,
     onDeleteDownloadedChapter: (String) -> Unit = {},
+    onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Catálogo, 1: Lendo / Offline
@@ -1363,13 +1459,13 @@ fun MangasTabView(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(156.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPaddingDp.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(span = { GridItemSpan(2) }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 KairoSectionHeader(
                     title = "Mangás",
@@ -1429,8 +1525,12 @@ fun MangasTabView(
 
         if (offlineMode) {
             if (library.downloadedChapters.isEmpty()) {
-                item(span = { GridItemSpan(2) }) {
-                    EmptyBox("Nenhum capítulo baixado para leitura offline.")
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyBox(
+                        message = "Nenhum capítulo baixado para leitura offline.",
+                        actionLabel = if (onDisableOffline != null) "DESATIVAR MODO OFFLINE" else null,
+                        onAction = onDisableOffline,
+                    )
                 }
             } else {
                 items(library.downloadedChapters, key = { it.chapterId }, contentType = { "poster_card" }) { dl ->
@@ -1447,19 +1547,25 @@ fun MangasTabView(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.72f))
+                                .size(44.dp)
                                 .clickable { onDeleteDownloadedChapter(dl.chapterId) },
-                            contentAlignment = Alignment.Center,
+                            contentAlignment = Alignment.TopEnd,
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Remover capítulo offline",
-                                tint = KairoColors.Text,
-                                modifier = Modifier.size(15.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover capítulo offline",
+                                    tint = KairoColors.Text,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1469,9 +1575,9 @@ fun MangasTabView(
 
         val displayed = if (subTab == 1) readingMangas else catalog
         if (isLoading && displayed.isEmpty()) {
-            item(span = { GridItemSpan(2) }) { LoadingRow("Carregando mangás...") }
+            item(span = { GridItemSpan(maxLineSpan) }) { LoadingRow("Carregando mangás...") }
         } else if (displayed.isEmpty()) {
-            item(span = { GridItemSpan(2) }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyBox(
                     message = if (subTab == 1) {
                         "Você ainda não começou nenhum mangá."
@@ -1512,6 +1618,7 @@ fun TrackRowItem(
     onClick: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1528,7 +1635,7 @@ fun TrackRowItem(
             fontFamily = JetBrainsMonoFamily,
             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
             fontSize = 12.sp,
-            color = if (isCurrent) accent else KairoColors.Muted,
+            color = if (isCurrent) accentText else KairoColors.Muted,
             modifier = Modifier.width(24.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -1579,6 +1686,18 @@ fun KairoSearchBar(
                 color = KairoColors.Muted,
             )
         },
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Limpar texto",
+                        tint = KairoColors.Muted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else null,
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
@@ -1605,12 +1724,12 @@ fun KairoFilterChip(
     val accent = LocalKairoAccent.current
     Box(
         modifier = Modifier
-            .height(36.dp)
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) accent.copy(alpha = 0.16f) else KairoColors.Surface)
             .border(1.dp, if (selected) accent else KairoColors.Line, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1632,12 +1751,12 @@ fun KairoActionChip(
     val accent = LocalKairoAccent.current
     Box(
         modifier = Modifier
-            .height(36.dp)
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (accentActive) accent.copy(alpha = 0.16f) else KairoColors.Surface2)
             .border(1.dp, if (accentActive) accent else KairoColors.LineStrong, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1653,16 +1772,47 @@ fun KairoActionChip(
 @Composable
 fun LoadingRow(text: String) {
     val accent = LocalKairoAccent.current
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 20.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(text, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(text, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            repeat(2) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(KairoColors.Skeleton),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.75f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(KairoColors.Skeleton),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1678,6 +1828,7 @@ fun YouTubeChannelDetailOverlay(
     onClose: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1751,7 +1902,7 @@ fun YouTubeChannelDetailOverlay(
                             }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("CANAL YOUTUBE", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                            Text("CANAL YOUTUBE", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = accentText)
                             Text(
                                 text = detail.channel.name,
                                 fontFamily = InterFamily,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,15 +103,16 @@ fun TomatoLoginOverlay(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "CONTA TOMATO",
-                    fontFamily = SilkscreenFamily,
-                    fontSize = 14.sp,
+                    text = "Conta Tomato",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
                     color = KairoColors.Text,
                 )
                 Text(
                     text = "Opcional · Animes & Mangás · criptografado no aparelho",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Muted,
                 )
             }
@@ -173,6 +178,10 @@ fun TomatoLoginOverlay(
                     onValueChange = { email = it },
                     label = { Text("E-mail da conta Tomato", fontSize = 12.sp) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next,
+                    ),
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -183,6 +192,10 @@ fun TomatoLoginOverlay(
                     label = { Text("Senha", fontSize = 12.sp) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -256,12 +269,13 @@ fun TomatoLoginOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .defaultMinSize(minHeight = 46.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (canSubmit) KairoColors.Text else KairoColors.Surface2)
                         .clickable(enabled = canSubmit) {
                             onSubmitV3Login(email, password, captchaToken)
-                        },
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isBusy) {
@@ -299,12 +313,13 @@ fun TomatoLoginOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .defaultMinSize(minHeight = 46.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (canValidate) KairoColors.Text else KairoColors.Surface2)
                         .clickable(enabled = canValidate) {
                             onSubmitManualToken(manualToken)
-                        },
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isBusy) {

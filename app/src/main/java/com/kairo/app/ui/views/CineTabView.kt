@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +69,8 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
+import com.kairo.app.ui.theme.LocalKairoOnAccent
 import kotlinx.coroutines.launch
 
 @Composable
@@ -82,6 +86,7 @@ fun CineTabView(
     onSelectCategory: (String) -> Unit,
     onSearch: (String) -> Unit,
     onOpenItem: (CineItem) -> Unit,
+    onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -89,13 +94,13 @@ fun CineTabView(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(156.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPaddingDp.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(span = { GridItemSpan(2) }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 KairoSectionHeader(
                     title = "Cine",
@@ -133,18 +138,22 @@ fun CineTabView(
         }
 
         if (offlineMode) {
-            item(span = { GridItemSpan(2) }) {
-                EmptyBox("Modo offline ativo. Conecte-se à internet para navegar em Cine.")
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyBox(
+                    message = "Modo offline ativo. Conecte-se à internet para navegar em Cine.",
+                    actionLabel = if (onDisableOffline != null) "DESATIVAR MODO OFFLINE" else null,
+                    onAction = onDisableOffline,
+                )
             }
             return@LazyVerticalGrid
         }
 
         if (isLoading && items.isEmpty()) {
-            item(span = { GridItemSpan(2) }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 LoadingRow("Carregando catálogo de Cine...")
             }
         } else if (items.isEmpty()) {
-            item(span = { GridItemSpan(2) }) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyBox(
                     message = errorMessage ?: "Nenhum título encontrado em Cine para esta busca/categoria.",
                     actionLabel = "TENTAR NOVAMENTE",
@@ -163,7 +172,7 @@ fun CineTabView(
                     subtitle = sub,
                     imageUrl = item.posterUrl,
                     topLeftBadge = item.audioLabel,
-                    topLeftHot = item.audioLabel == "DUB",
+                    topLeftHot = false,
                     bottomLeftBadge = item.quality,
                     onClick = { onOpenItem(item) },
                 )
@@ -185,6 +194,8 @@ fun CineDetailOverlay(
     onClose: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
+    val onAccent = LocalKairoOnAccent.current
     val item = detail.item
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -249,7 +260,7 @@ fun CineDetailOverlay(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(KairoColors.Surface)
                         .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
@@ -348,25 +359,26 @@ fun CineDetailOverlay(
                             Text(
                                 text = item.genres.take(4).joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                color = accent,
+                                fontSize = 11.sp,
+                                color = accentText,
                             )
                         }
                         if (item.isMovie && detail.episodes.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(accent)
                                     .clickable { onPlayEpisode(detail.episodes.first()) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.PlayArrow,
                                     contentDescription = "Assistir",
-                                    tint = KairoColors.Text,
+                                    tint = onAccent,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
@@ -374,7 +386,7 @@ fun CineDetailOverlay(
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
-                                    color = KairoColors.Text,
+                                    color = onAccent,
                                 )
                             }
                         }
@@ -397,14 +409,22 @@ fun CineDetailOverlay(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (synopsisText.length > 200) {
-                            Text(
-                                text = if (synopsisExpanded) "VER MENOS" else "VER MAIS",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = accent,
-                                modifier = Modifier.clickable { synopsisExpanded = !synopsisExpanded },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { synopsisExpanded = !synopsisExpanded }
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = if (synopsisExpanded) "VER MENOS" else "VER MAIS",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = accentText,
+                                )
+                            }
                         }
                     } else if (!isLoading) {
                         Text(
@@ -429,6 +449,7 @@ fun CineDetailOverlay(
                         item.director?.takeIf { it.isNotBlank() }?.let { add("Direção" to it) }
                         item.castSummary?.takeIf { it.isNotBlank() }?.let { add("Elenco" to it) }
                     }
+                    val largeFontScale = LocalDensity.current.fontScale >= 1.3f
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -436,28 +457,48 @@ fun CineDetailOverlay(
                             .background(KairoColors.Surface)
                             .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                             .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (largeFontScale) 10.dp else 6.dp),
                     ) {
                         detailsRows.forEach { (label, value) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Text(
-                                    text = label.uppercase(),
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 10.sp,
-                                    color = KairoColors.Muted,
-                                    modifier = Modifier.width(92.dp),
-                                )
-                                Text(
-                                    text = value,
-                                    fontFamily = InterFamily,
-                                    fontSize = 12.sp,
-                                    color = KairoColors.Text,
-                                    modifier = Modifier.weight(1f),
-                                )
+                            if (largeFontScale) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = label.uppercase(),
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        color = KairoColors.Muted,
+                                    )
+                                    Text(
+                                        text = value,
+                                        fontFamily = InterFamily,
+                                        fontSize = 13.sp,
+                                        color = KairoColors.Text,
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Text(
+                                        text = label.uppercase(),
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        color = KairoColors.Muted,
+                                        modifier = Modifier.width(92.dp),
+                                    )
+                                    Text(
+                                        text = value,
+                                        fontFamily = InterFamily,
+                                        fontSize = 12.sp,
+                                        color = KairoColors.Text,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -580,7 +621,7 @@ fun CineDetailOverlay(
                                 color = KairoColors.Muted,
                             )
                         }
-                        KairoBadge("PLAY", hot = ep.audioType == "DUB")
+                        KairoBadge("PLAY", hot = false)
                     }
                 }
             }

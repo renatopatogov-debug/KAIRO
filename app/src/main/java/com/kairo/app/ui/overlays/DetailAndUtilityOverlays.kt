@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -82,6 +83,7 @@ import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
+import com.kairo.app.ui.components.KairoConfirmDialog
 import com.kairo.app.ui.components.KairoProgressBar
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.formatBytes
@@ -89,6 +91,7 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
 import com.kairo.app.ui.theme.SilkscreenFamily
 import com.kairo.app.ui.views.KairoActionChip
 import com.kairo.app.ui.views.KairoFilterChip
@@ -159,6 +162,7 @@ fun SettingsOverlay(
     var showLogPreview by remember { mutableStateOf(false) }
     val diagLines = remember(diagTick) { KairoDiagnosticLog.snapshotLines() }
     val hasSavedCrash = remember(diagTick) { KairoCrashReporter.hasSavedCrash(context) }
+    var pendingConfirm by remember { mutableStateOf<PendingConfirmAction?>(null) }
 
     Column(
         modifier = Modifier
@@ -175,9 +179,10 @@ fun SettingsOverlay(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "AJUSTES",
-                fontFamily = SilkscreenFamily,
-                fontSize = 15.sp,
+                text = "Ajustes",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
                 color = KairoColors.Text,
             )
             KairoActionChip("FECHAR", onClick = onClose)
@@ -254,7 +259,14 @@ fun SettingsOverlay(
                                 KairoActionChip("SINCRONIZAR", onClick = onSyncGoogle)
                             }
                             Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("DESCONECTAR", accentActive = true, onClick = onDisconnectGoogle)
+                                KairoActionChip("DESCONECTAR", accentActive = true) {
+                                    pendingConfirm = PendingConfirmAction(
+                                        title = "Desconectar conta Google?",
+                                        message = "Isso remove a sincronização de histórico, inscrições e playlists da nuvem neste aparelho.",
+                                        confirmLabel = "Desconectar",
+                                        onConfirm = onDisconnectGoogle,
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -268,10 +280,11 @@ fun SettingsOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .defaultMinSize(minHeight = 44.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Text)
-                                .clickable(onClick = onConnectGoogle),
+                                .clickable(onClick = onConnectGoogle)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -311,11 +324,11 @@ fun SettingsOverlay(
                                     text = if (isSuspended) "Suspenso 24h (status_code 12 · fallback ativo)" else "$modeLabel · sessão criptografada",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 11.sp,
-                                    color = if (isSuspended) accent else KairoColors.SavedGreen,
+                                    color = if (isSuspended) KairoColors.ErrorText else KairoColors.SavedGreen,
                                 )
                             }
                             if (isSuspended) {
-                                KairoBadge("BAN 24H", hot = true)
+                                KairoBadge("SUSPENSÃO 24H", error = true)
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -329,7 +342,14 @@ fun SettingsOverlay(
                                 KairoActionChip("TROCAR CONTA", onClick = onConnectTomato)
                             }
                             Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("SAIR", accentActive = true, onClick = onDisconnectTomato)
+                                KairoActionChip("SAIR", accentActive = true) {
+                                    pendingConfirm = PendingConfirmAction(
+                                        title = "Desconectar conta Tomato?",
+                                        message = "As credenciais salvas neste aparelho serão removidas.",
+                                        confirmLabel = "Sair da conta",
+                                        onConfirm = onDisconnectTomato,
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -343,7 +363,7 @@ fun SettingsOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp)
+                                .defaultMinSize(minHeight = 44.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface2)
                                 .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
@@ -389,7 +409,7 @@ fun SettingsOverlay(
                                 KairoBadge(text = "ATUALIZADO", saved = true)
                             }
                             AppUpdateStatus.ERROR -> {
-                                KairoBadge(text = "ERRO", hot = true)
+                                KairoBadge(text = "ERRO", error = true)
                             }
                             else -> Unit
                         }
@@ -431,10 +451,11 @@ fun SettingsOverlay(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(44.dp)
+                                        .defaultMinSize(minHeight = 44.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(KairoColors.Text)
-                                        .clickable(onClick = onDownloadAndInstallUpdate),
+                                        .clickable(onClick = onDownloadAndInstallUpdate)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -504,7 +525,7 @@ fun SettingsOverlay(
                                 text = appUpdate.errorMessage ?: "Erro ao verificar atualizações.",
                                 fontFamily = InterFamily,
                                 fontSize = 12.sp,
-                                color = accent,
+                                color = KairoColors.ErrorText,
                             )
                             KairoActionChip("TENTAR NOVAMENTE", onClick = onCheckAppUpdate)
                         }
@@ -586,7 +607,7 @@ fun SettingsOverlay(
                                 text = hifiTestResult.message,
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 11.sp,
-                                color = if (hifiTestResult.ok) KairoColors.SavedGreen else accent,
+                                color = if (hifiTestResult.ok) KairoColors.SavedGreen else KairoColors.ErrorText,
                             )
                         } else {
                             Text(
@@ -980,7 +1001,7 @@ fun SettingsOverlay(
                     Text(
                         text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Animes ${formatBytes(storageStats.animeBytes)} · Áudio ${formatBytes(storageStats.audioBytes)}",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = KairoColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -988,7 +1009,7 @@ fun SettingsOverlay(
                     Text(
                         text = "Cache detalhado · Imagens ${formatBytes(storageStats.imageCacheBytes)} · HTTP ${formatBytes(storageStats.httpCacheBytes)} · Updates ${formatBytes(storageStats.updatesCacheBytes)}",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = KairoColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1047,16 +1068,44 @@ fun SettingsOverlay(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR MANGÁS", onClick = onClearMangaDownloads)
+                            KairoActionChip("APAGAR MANGÁS") {
+                                pendingConfirm = PendingConfirmAction(
+                                    title = "Apagar mangás offline?",
+                                    message = "Todos os capítulos baixados (${formatBytes(storageStats.mangaBytes)}) serão removidos do aparelho.",
+                                    confirmLabel = "Apagar mangás",
+                                    onConfirm = onClearMangaDownloads,
+                                )
+                            }
                         }
                         Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR ANIMES", onClick = onClearAnimeDownloads)
+                            KairoActionChip("APAGAR ANIMES") {
+                                pendingConfirm = PendingConfirmAction(
+                                    title = "Apagar animes offline?",
+                                    message = "Todos os episódios salvos em cache (${formatBytes(storageStats.animeBytes)}) serão removidos do aparelho.",
+                                    confirmLabel = "Apagar animes",
+                                    onConfirm = onClearAnimeDownloads,
+                                )
+                            }
                         }
                         Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR MÚSICAS", onClick = onClearAudioDownloads)
+                            KairoActionChip("APAGAR MÚSICAS") {
+                                pendingConfirm = PendingConfirmAction(
+                                    title = "Apagar músicas offline?",
+                                    message = "Todas as faixas e podcasts baixados (${formatBytes(storageStats.audioBytes)}) serão removidos do aparelho.",
+                                    confirmLabel = "Apagar músicas",
+                                    onConfirm = onClearAudioDownloads,
+                                )
+                            }
                         }
                     }
-                    KairoActionChip("APAGAR TODOS OS DOWNLOADS", accentActive = true, onClick = onClearDownloads)
+                    KairoActionChip("APAGAR TODOS OS DOWNLOADS", accentActive = true) {
+                        pendingConfirm = PendingConfirmAction(
+                            title = "Apagar todos os downloads?",
+                            message = "Todos os mangás, animes e músicas salvos offline (${formatBytes(storageStats.usedBytes)}) serão removidos permanentemente.",
+                            confirmLabel = "Apagar tudo",
+                            onConfirm = onClearDownloads,
+                        )
+                    }
                 }
             }
 
@@ -1071,16 +1120,22 @@ fun SettingsOverlay(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(ep.animeTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = KairoColors.Muted)
+                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
                                 }
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Remover episódio",
-                                    tint = KairoColors.Muted,
+                                Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { onDeleteAnimeEpisode(ep.episodeId) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover episódio",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1098,16 +1153,22 @@ fun SettingsOverlay(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(ch.mangaTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${ch.label} · ${formatBytes(ch.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = KairoColors.Muted)
+                                    Text("${ch.label} · ${formatBytes(ch.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
                                 }
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Apagar",
-                                    tint = KairoColors.Muted,
+                                Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { onDeleteChapter(ch.chapterId) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Apagar",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1120,7 +1181,7 @@ fun SettingsOverlay(
                     Text(
                         text = "${library.favorites.size} favoritos · ${library.followedChannels.size} canais · ${library.playlists.size} playlists · ${library.savedTracks.size} faixas",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = KairoColors.Muted,
                     )
                     Text(
@@ -1163,8 +1224,8 @@ fun SettingsOverlay(
                                     "Nenhum crash salvo · segredos filtrados automaticamente"
                                 },
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                color = if (hasSavedCrash) accent else KairoColors.Muted,
+                                fontSize = 11.sp,
+                                color = if (hasSavedCrash) KairoColors.ErrorText else KairoColors.Muted,
                             )
                         }
                         KairoFilterChip(
@@ -1234,8 +1295,8 @@ fun SettingsOverlay(
                             Text(
                                 text = previewText.takeLast(2000),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -1244,7 +1305,24 @@ fun SettingsOverlay(
             }
         }
     }
+
+    pendingConfirm?.let { action ->
+        KairoConfirmDialog(
+            title = action.title,
+            message = action.message,
+            confirmLabel = action.confirmLabel,
+            onConfirm = action.onConfirm,
+            onDismiss = { pendingConfirm = null },
+        )
+    }
 }
+
+private data class PendingConfirmAction(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val onConfirm: () -> Unit,
+)
 
 @Composable
 private fun SettingGroup(title: String, content: @Composable () -> Unit) {
@@ -1314,6 +1392,7 @@ fun AnimeDetailOverlay(
     onClose: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
     val anime = detail.anime
     var audioFilter by remember(anime.id, detail.selectedSeasonTid) { mutableStateOf<String?>(null) }
     var ascending by remember(anime.id) { mutableStateOf(true) }
@@ -1356,7 +1435,7 @@ fun AnimeDetailOverlay(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(KairoColors.Surface)
                         .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
@@ -1409,7 +1488,7 @@ fun AnimeDetailOverlay(
                             Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
                         }
                         if (anime.genres.isNotEmpty()) {
-                            Text(anime.genres.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                            Text(anime.genres.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = accentText)
                         }
                     }
                 }
@@ -1545,8 +1624,8 @@ fun AnimeDetailOverlay(
                                     Text(
                                         text = if (epProg > 0) "${epProg}%" else "...",
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 10.sp,
-                                        color = accent,
+                                        fontSize = 11.sp,
+                                        color = accentText,
                                     )
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
                                 }
@@ -1557,24 +1636,36 @@ fun AnimeDetailOverlay(
                                         tint = KairoColors.SavedGreen,
                                         modifier = Modifier.size(18.dp),
                                     )
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Remover cache offline",
-                                        tint = KairoColors.Muted,
+                                    Box(
                                         modifier = Modifier
-                                            .size(20.dp)
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .clickable { onDeleteOfflineEpisode(ep.id) },
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Remover cache offline",
+                                            tint = KairoColors.Muted,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                                 else -> {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Download,
-                                        contentDescription = "Salvar episódio offline",
-                                        tint = KairoColors.Muted,
+                                    Box(
                                         modifier = Modifier
-                                            .size(20.dp)
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .clickable { onDownloadEpisode(ep) },
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Download,
+                                            contentDescription = "Salvar episódio offline",
+                                            tint = KairoColors.Muted,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                             KairoBadge("PLAY", hot = true)
@@ -1644,12 +1735,14 @@ fun MangaDetailOverlay(
     onClose: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val accentText = LocalKairoAccentText.current
     val focus = LocalFocusManager.current
     val manga = detail.manga
     val chaptersAsc = remember(detail.chapters) { detail.chapters.reversed() }
     var sortAsc by remember(manga.id, detail.source, detail.loadedLang) { mutableStateOf(false) }
     var chapterQuery by remember(manga.id, detail.source, detail.loadedLang) { mutableStateOf("") }
     var selectedBucket by remember(manga.id, detail.source, detail.loadedLang, sortAsc) { mutableIntStateOf(0) }
+    var confirmClearChapters by remember(manga.id) { mutableStateOf<List<String>?>(null) }
 
     val orderedChapters = remember(detail.chapters, chaptersAsc, sortAsc, chapterQuery) {
         val base = if (sortAsc) chaptersAsc else detail.chapters
@@ -1691,7 +1784,7 @@ fun MangaDetailOverlay(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(KairoColors.Surface)
                         .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
@@ -1740,7 +1833,7 @@ fun MangaDetailOverlay(
                             Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
                         }
                         if (manga.tags.isNotEmpty()) {
-                            Text(manga.tags.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = accent)
+                            Text(manga.tags.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = accentText)
                         }
                     }
                 }
@@ -1821,7 +1914,7 @@ fun MangaDetailOverlay(
                             if (offlineChapterIdsHere.isNotEmpty()) {
                                 KairoActionChip(
                                     label = "LIMPAR (${offlineChapterIdsHere.size})",
-                                    onClick = { onDeleteMangaOfflineChapters(offlineChapterIdsHere) },
+                                    onClick = { confirmClearChapters = offlineChapterIdsHere },
                                 )
                             }
                         }
@@ -1885,7 +1978,7 @@ fun MangaDetailOverlay(
                                 text = listOfNotNull(ch.group, ch.lang.uppercase(), if (isOff) "OFFLINE" else null)
                                     .joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = if (isOff) KairoColors.SavedGreen else KairoColors.Muted,
                                 maxLines = 1,
                             )
@@ -1896,15 +1989,15 @@ fun MangaDetailOverlay(
                                 Text(
                                     text = if (prog.indeterminate) "..." else "${prog.done}/${prog.total}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 10.sp,
-                                    color = accent,
+                                    fontSize = 11.sp,
+                                    color = accentText,
                                 )
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
                             }
                         } else if (isOff) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Check,
@@ -1912,24 +2005,36 @@ fun MangaDetailOverlay(
                                     tint = KairoColors.SavedGreen,
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Remover download",
-                                    tint = KairoColors.Muted,
+                                Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { onDeleteChapter(ch.id) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover download",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = "Baixar capítulo",
-                                tint = KairoColors.Muted,
+                            Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable { onDownloadChapter(ch) },
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Download,
+                                    contentDescription = "Baixar capítulo",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1968,5 +2073,15 @@ fun MangaDetailOverlay(
                 }
             }
         }
+    }
+
+    confirmClearChapters?.let { ids ->
+        KairoConfirmDialog(
+            title = "Remover ${ids.size} capítulo(s) offline?",
+            message = "Os capítulos baixados de ${manga.title} serão apagados deste aparelho.",
+            confirmLabel = "Remover",
+            onConfirm = { onDeleteMangaOfflineChapters(ids) },
+            onDismiss = { confirmClearChapters = null },
+        )
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,15 +30,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,6 +67,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,6 +147,7 @@ fun KairoHeader(
         ) {
             Row(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onBrandClick)
                     .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -148,35 +168,56 @@ fun KairoHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Minimal hardware pill switch (NO text):
-                // Dark/Black knob (left) = Online | Accent Red knob (right) = Offline
+                // Hardware pill switch with state icon + TalkBack semantics:
+                // Dark knob (left) = Online | Accent knob (right) = Offline
                 Box(
                     modifier = Modifier
-                        .width(50.dp)
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(if (offlineMode) accent.copy(alpha = 0.20f) else KairoColors.Surface)
-                        .border(
-                            width = 1.dp,
-                            color = if (offlineMode) accent else KairoColors.LineStrong,
-                            shape = CircleShape,
-                        )
-                        .clickable(onClick = onOfflineToggle)
-                        .padding(3.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .defaultMinSize(minWidth = 52.dp, minHeight = 44.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Switch
+                            contentDescription = "Modo offline"
+                            stateDescription = if (offlineMode) "Ativado" else "Desativado"
+                        }
+                        .clickable(onClick = onOfflineToggle),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier = Modifier
-                            .offset(x = knobOffset)
-                            .size(20.dp)
+                            .width(50.dp)
+                            .height(28.dp)
                             .clip(CircleShape)
-                            .background(if (offlineMode) accent else Color(0xFF0A0A0D))
+                            .background(if (offlineMode) accent.copy(alpha = 0.20f) else KairoColors.Surface)
                             .border(
                                 width = 1.dp,
-                                color = if (offlineMode) accent else Color(0xFF4A4A56),
+                                color = if (offlineMode) accent else KairoColors.LineStrong,
                                 shape = CircleShape,
-                            ),
-                    )
+                            )
+                            .padding(3.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Icon(
+                            imageVector = if (offlineMode) Icons.Outlined.CloudOff else Icons.Outlined.Wifi,
+                            contentDescription = null,
+                            tint = if (offlineMode) KairoColors.Text else KairoColors.Muted,
+                            modifier = Modifier
+                                .align(if (offlineMode) Alignment.CenterStart else Alignment.CenterEnd)
+                                .padding(horizontal = 4.dp)
+                                .size(12.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .offset(x = knobOffset)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(if (offlineMode) accent else Color(0xFF0A0A0D))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (offlineMode) accent else Color(0xFF4A4A56),
+                                    shape = CircleShape,
+                                ),
+                        )
+                    }
                 }
 
                 // Busca Global (Omni-Search) — SPEC §3
@@ -193,7 +234,7 @@ fun KairoHeader(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Ajustes",
+                            contentDescription = if (hasAppUpdate) "Ajustes, atualização disponível" else "Ajustes",
                             tint = KairoColors.Text,
                             modifier = Modifier.size(18.dp),
                         )
@@ -279,20 +320,24 @@ fun KairoBadge(
     text: String,
     hot: Boolean = false,
     saved: Boolean = false,
+    error: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalKairoAccent.current
     val bg = when {
+        error -> KairoColors.ErrorBg
         hot -> accent.copy(alpha = 0.16f)
         saved -> KairoColors.SavedBg
         else -> KairoColors.Surface2
     }
     val border = when {
+        error -> KairoColors.ErrorBorder
         hot -> accent
         saved -> KairoColors.SavedBorder
         else -> KairoColors.Line
     }
     val fg = when {
+        error -> KairoColors.ErrorText
         saved -> KairoColors.SavedGreen
         hot -> KairoColors.Text
         else -> KairoColors.Muted
@@ -300,7 +345,7 @@ fun KairoBadge(
     Text(
         text = text.uppercase(),
         fontFamily = JetBrainsMonoFamily,
-        fontSize = 10.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         color = fg,
         maxLines = 1,
@@ -326,6 +371,7 @@ fun KairoSectionHeader(title: String, meta: String, modifier: Modifier = Modifie
             fontWeight = FontWeight.SemiBold,
             fontSize = 15.sp,
             color = KairoColors.Text,
+            modifier = Modifier.semantics { heading() },
         )
         Text(
             text = meta,
@@ -386,8 +432,8 @@ fun KairoMiniPlayer(
         0f
     }
 
-    val shortCodec = audio.codecLabel.substringBefore(" · ").ifBlank { "AUDIO" }
-    val codecPill = if (audio.hifiFallbackNote != null) "${shortCodec}·YT" else shortCodec
+    val shortCodec = audio.codecLabel.substringBefore(" · ").ifBlank { "ÁUDIO" }
+    val codecPill = if (audio.hifiFallbackNote != null) "$shortCodec · Padrão" else shortCodec
 
     Column(
         modifier = modifier
@@ -445,7 +491,7 @@ fun KairoMiniPlayer(
                 Text(
                     text = "${track.artist} · $status · $codecPill",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -456,7 +502,7 @@ fun KairoMiniPlayer(
                 if (isBackgroundVideo && onReturnToVideo != null) {
                     Box(
                         modifier = Modifier
-                            .height(36.dp)
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(accent.copy(alpha = 0.18f))
                             .border(1.dp, accent, RoundedCornerShape(8.dp))
@@ -468,16 +514,20 @@ fun KairoMiniPlayer(
                             text = "VÍDEO",
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = KairoColors.Text,
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .height(36.dp)
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(KairoColors.Text)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (audio.isPlaying) "Pausar áudio" else "Reproduzir áudio"
+                        }
                         .clickable(onClick = onTogglePlay)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center,
@@ -492,19 +542,18 @@ fun KairoMiniPlayer(
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(KairoColors.Surface2)
                         .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
                         .clickable(onClick = onNext),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "»",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = KairoColors.Text,
+                    Icon(
+                        imageVector = Icons.Outlined.SkipNext,
+                        contentDescription = "Próxima faixa",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -581,26 +630,34 @@ fun KairoBottomNav(
                 val isActive = tab == activeTab
                 val dimmed = OfflineTabPolicy.isTabDimmed(offlineMode, tab, offlineCounts)
                 val count = offlineCounts[tab] ?: 0
-                val icon = tabIcon(tab)
+                val icon = tabIcon(tab, isActive)
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .defaultMinSize(minHeight = 56.dp)
                         .alpha(if (dimmed) 0.35f else 1f)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Tab
+                            selected = isActive
+                            if (offlineMode && tab != KairoTab.HOME) {
+                                stateDescription = if (count > 0) "$count itens offline" else "Sem itens offline"
+                            }
+                        }
                         .clickable {
                             val now = System.currentTimeMillis()
-                            if (tab == lastTapTab && now - lastTapTimeMs < 400L) {
-                                // Toque duplo na aba ativa abre a Busca Global (SPEC §3)
+                            if (isActive && tab == lastTapTab && now - lastTapTimeMs < 400L) {
+                                // Toque duplo apenas na aba já ativa abre a Busca Global (SPEC §3)
                                 lastTapTab = null
                                 lastTapTimeMs = 0L
                                 onOpenOmniSearch()
                             } else {
-                                lastTapTab = tab
-                                lastTapTimeMs = now
+                                lastTapTab = if (isActive) tab else null
+                                lastTapTimeMs = if (isActive) now else 0L
                                 onTapTab(tab)
                             }
-                        },
+                        }
+                        .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isActive) {
@@ -618,7 +675,7 @@ fun KairoBottomNav(
                     ) {
                         Icon(
                             imageVector = icon,
-                            contentDescription = tab.label,
+                            contentDescription = null,
                             tint = if (isActive) KairoColors.Text else KairoColors.Muted,
                             modifier = Modifier.size(19.dp),
                         )
@@ -626,7 +683,9 @@ fun KairoBottomNav(
                             text = tab.label,
                             fontFamily = InterFamily,
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (isActive) KairoColors.Text else KairoColors.Muted,
                         )
                     }
@@ -634,7 +693,7 @@ fun KairoBottomNav(
                         Text(
                             text = count.toString(),
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 9.sp,
+                            fontSize = 11.sp,
                             color = KairoColors.Text,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -651,12 +710,12 @@ fun KairoBottomNav(
     }
 }
 
-private fun tabIcon(tab: KairoTab): ImageVector = when (tab) {
-    KairoTab.OTAKU -> Icons.Outlined.AutoStories
-    KairoTab.CINE -> Icons.Outlined.Movie
-    KairoTab.HOME -> Icons.Outlined.Home
-    KairoTab.YOUTUBE -> Icons.Outlined.SmartDisplay
-    KairoTab.MUSIC -> Icons.Outlined.MusicNote
+private fun tabIcon(tab: KairoTab, isActive: Boolean): ImageVector = when (tab) {
+    KairoTab.OTAKU -> if (isActive) Icons.Filled.AutoStories else Icons.Outlined.AutoStories
+    KairoTab.CINE -> if (isActive) Icons.Filled.Movie else Icons.Outlined.Movie
+    KairoTab.HOME -> if (isActive) Icons.Filled.Home else Icons.Outlined.Home
+    KairoTab.YOUTUBE -> if (isActive) Icons.Filled.SmartDisplay else Icons.Outlined.SmartDisplay
+    KairoTab.MUSIC -> if (isActive) Icons.Filled.MusicNote else Icons.Outlined.MusicNote
 }
 
 @Composable
@@ -719,14 +778,6 @@ fun PosterArtCard(
                         .padding(8.dp),
                 )
             }
-            if (!bottomLeftBadge.isNullOrBlank()) {
-                KairoBadge(
-                    text = bottomLeftBadge,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp),
-                )
-            }
         }
         Column(modifier = Modifier.padding(10.dp)) {
             Text(
@@ -743,11 +794,15 @@ fun PosterArtCard(
             Text(
                 text = subtitle,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!bottomLeftBadge.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                KairoBadge(text = bottomLeftBadge)
+            }
         }
     }
 }
@@ -779,11 +834,12 @@ fun EmptyBox(
         if (!actionLabel.isNullOrBlank() && onAction != null) {
             Box(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(accent.copy(alpha = 0.16f))
                     .border(1.dp, accent, RoundedCornerShape(8.dp))
                     .clickable(onClick = onAction)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -813,9 +869,10 @@ fun KairoToastPill(
     message: String?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isError: Boolean = false,
 ) {
     if (message.isNullOrBlank()) return
-    val accent = LocalKairoAccent.current
+    val accent = if (isError) KairoColors.ErrorText else LocalKairoAccent.current
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
@@ -839,6 +896,87 @@ fun KairoToastPill(
             color = KairoColors.Text,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
+        if (isError) {
+            Text(
+                text = "FECHAR",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = KairoColors.ErrorText,
+            )
+        }
     }
+}
+
+@Composable
+fun KairoConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KairoColors.Surface,
+        titleContentColor = KairoColors.Text,
+        textContentColor = KairoColors.Muted,
+        shape = RoundedCornerShape(14.dp),
+        title = {
+            Text(
+                text = title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+                color = KairoColors.Text,
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                fontFamily = InterFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = KairoColors.Muted,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onConfirm()
+                },
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = KairoColors.ErrorBg,
+                    contentColor = KairoColors.ErrorText,
+                ),
+                modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
+            ) {
+                Text(
+                    text = confirmLabel,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = KairoColors.Text,
+                ),
+                modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
+            ) {
+                Text(
+                    text = "Cancelar",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                )
+            }
+        },
+    )
 }
