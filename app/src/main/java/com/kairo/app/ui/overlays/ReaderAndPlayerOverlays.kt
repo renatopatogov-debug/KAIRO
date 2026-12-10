@@ -123,6 +123,7 @@ import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
+import com.kairo.app.ui.theme.LocalKairoAccentText
 import com.kairo.app.ui.theme.LocalKairoOnAccent
 import com.kairo.app.ui.views.KairoActionChip
 import kotlinx.coroutines.delay

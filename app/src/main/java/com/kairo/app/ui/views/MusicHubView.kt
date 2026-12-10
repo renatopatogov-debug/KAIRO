@@ -627,7 +627,6 @@ fun MusicHubTabView(
                             }
                         }
                     }
-                    }
 
                     // Optional subtle Google Connect prompt if not connected and few playlists
                     if (!googleConnected && cloudPlaylists.isEmpty()) {

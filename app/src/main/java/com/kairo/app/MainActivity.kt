@@ -377,8 +377,8 @@ private fun KairoRootScreen(
                         onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
                         onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
                         bottomPaddingDp = contentBottomPaddingDp,
-                        onExploreOtaku = { viewModel.selectTab(KairoTab.OTAKU) },
-                        onExploreMusic = { viewModel.selectTab(KairoTab.MUSIC) },
+                        onExploreOtaku = { viewModel.tapNav(KairoTab.OTAKU) },
+                        onExploreMusic = { viewModel.tapNav(KairoTab.MUSIC) },
                         onDisableOffline = { viewModel.toggleOfflineMode() },
                     )
 
