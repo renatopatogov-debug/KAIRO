@@ -15,6 +15,7 @@ import com.kairo.app.model.CineItem
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
+import com.kairo.app.providers.AnimeCoverHelper
 import com.kairo.app.providers.AnimeEpisodeNumbering
 import com.kairo.app.providers.DeezerMetaHelper
 import com.kairo.app.providers.HifiMusicHelper
@@ -663,5 +664,19 @@ class KairoCoreAndParsersTest {
         )
         assertEquals("FLAC 24B", parsedAddonStream?.codec)
         assertEquals(2304, parsedAddonStream?.bitrateKbps)
+
+        assertEquals(null, AnimeCoverHelper.sanitizePosterUrl("https://stg.gigaclass.top/images/"))
+        assertEquals(null, AnimeCoverHelper.sanitizePosterUrl("https://stg.gigaclass.top/images"))
+        assertEquals(
+            "https://stg.gigaclass.top/images/0028_TheKingOfFightersDestiny.jpg",
+            AnimeCoverHelper.sanitizePosterUrl("https://stg.gigaclass.top/images/0028_TheKingOfFightersDestiny.jpg"),
+        )
+        assertEquals(
+            "https://static.tvmaze.com/uploads/images/medium_portrait/489/1224495.jpg",
+            AnimeCoverHelper.parseTvMazeCoverJson(
+                """{"name":"Os Under-Undergrounds","image":{"medium":"http://static.tvmaze.com/uploads/images/medium_portrait/489/1224495.jpg"}}""",
+                "Os Under-Undergrounds",
+            ),
+        )
     }
 }

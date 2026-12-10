@@ -2,6 +2,15 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.3.1] — 2026-12-10
+
+### Correções de API & Busca Global
+- **Capas ausentes em Otaku (`AnimeProvider`):** sanitização de URLs inválidas terminadas em `/images/` ou `/` retornadas pela Otakulogia (HTTP 403) e preenchimento automático via **AniList** / **TVMaze** no catálogo, categorias, busca e detalhes.
+- **OmniSearch (`OmniSearchOverlay`):** seletor horizontal de prioridade (`Tudo`, `Música`, `Animes`, `Mangás`, `Cine`, `YouTube`, `Biblioteca`), contadores ao vivo por módulo, reordenação instantânea sem refazer rede e cards iniciais clicáveis.
+
+## [1.3.0] — 2026-12-10
+- Melhorias de UX/UI, acessibilidade (TalkBack e alvos mínimos de toque), polimento de layout, player e diálogos de confirmação.
+
 ## [1.2.7] — 2026-12-08
 
 ### Música Hi-Fi, JioSaavn 320 kbps, Deezer ISRC & Audio Pipeline

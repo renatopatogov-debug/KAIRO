@@ -7,9 +7,14 @@ import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.VideoStreamCandidate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +42,37 @@ data class AnimeDetailData(
     val recommendations: List<AnimeItem> = emptyList(),
     val selectedSeasonTid: Int? = null,
 )
+
+object AnimeCoverHelper {
+    /**
+     * Otakulogia occasionally returns bare directory URLs like `https://stg.gigaclass.top/images/`
+     * (HTTP 403). Rejecting non-file directory paths restores AniList/TVMaze cover fallbacks.
+     */
+    fun sanitizePosterUrl(raw: String?): String? {
+        val clean = raw?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return null
+        val withoutQuery = clean.substringBefore('?').substringBefore('#')
+        if (withoutQuery.endsWith("/")) return null
+        val lastSegment = withoutQuery.substringAfterLast('/')
+        if (lastSegment.isBlank() || lastSegment.equals("images", ignoreCase = true) || !lastSegment.contains('.')) {
+            val lower = withoutQuery.lowercase()
+            if (!lower.contains("googleusercontent") && !lower.contains("anilist") && !lower.contains("tmdb")) {
+                return null
+            }
+        }
+        return clean
+    }
+
+    fun parseTvMazeCoverJson(rawJson: String, targetTitle: String): String? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (name.isEmpty() || TitleMatcher.similarity(targetTitle, name) < 0.50) return null
+        val img = obj["image"] as? JsonObject ?: return null
+        val url = img["medium"]?.jsonPrimitive?.contentOrNull
+            ?: img["original"]?.jsonPrimitive?.contentOrNull
+            ?: return null
+        return url.replace("^http://".toRegex(RegexOption.IGNORE_CASE), "https://")
+    }
+}
 
 object AnimeEpisodeNumbering {
     private val EP_REGEX = Regex("(?:EP\\.?|EPIS[ÓO]DIO)\\s*0*(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
@@ -376,7 +412,7 @@ class AnimeProvider(
             year = obj["year"]?.jsonPrimitive?.intOrNull,
             status = obj["status"]?.jsonPrimitive?.contentOrNull,
             synopsis = obj["synopsis"]?.jsonPrimitive?.contentOrNull,
-            posterUrl = obj["posterUrl"]?.jsonPrimitive?.contentOrNull,
+            posterUrl = AnimeCoverHelper.sanitizePosterUrl(obj["posterUrl"]?.jsonPrimitive?.contentOrNull),
             audioMix = obj["audioMix"]?.jsonPrimitive?.contentOrNull,
             hasNewEpisode = obj["hasNewEpisode"]?.jsonPrimitive?.booleanOrNull ?: false,
         )
@@ -400,7 +436,7 @@ class AnimeProvider(
                     buildJsonObject { put("input", input) },
                 ) ?: return@runCatching emptyList()
                 val arr = (data["latestReleases"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
-                arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
+                fillMissingCovers(arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) })
             }.getOrElse {
                 if (offset == 0) anilist.fetchTrendingAnime(limit) else emptyList()
             }
@@ -456,7 +492,7 @@ class AnimeProvider(
                     buildJsonObject { put("input", input) },
                 ) ?: return@runCatching emptyList()
                 val arr = (data["animesByCategory"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
-                arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
+                fillMissingCovers(arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) })
             }.getOrDefault(emptyList())
         } ?: emptyList()
     }
@@ -475,7 +511,7 @@ class AnimeProvider(
                     buildJsonObject { put("query", q); put("offset", 0); put("limit", limit) },
                 ) ?: return@runCatching emptyList()
                 val arr = (data["searchAnimes"] as? JsonObject)?.get("items") as? JsonArray ?: return@runCatching emptyList()
-                arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) }
+                fillMissingCovers(arr.mapNotNull { (it as? JsonObject)?.let(::parseOtakulogiaItem) })
             }.getOrDefault(emptyList())
         } ?: emptyList()
 
@@ -614,9 +650,12 @@ class AnimeProvider(
             }
 
             val baseAnime = (detailObj?.get("anime") as? JsonObject)?.let(::parseOtakulogiaItem) ?: item
+            val safePoster = AnimeCoverHelper.sanitizePosterUrl(baseAnime.posterUrl)
+                ?: alMedia?.coverUrl
+                ?: resolveCoverFallback(baseAnime.title, baseAnime.titleEn)
             val enrichedAnime = baseAnime.copy(
                 synopsis = baseAnime.synopsis ?: alMedia?.description,
-                posterUrl = baseAnime.posterUrl ?: alMedia?.coverUrl,
+                posterUrl = safePoster,
                 bannerUrl = alMedia?.bannerImage ?: baseAnime.bannerUrl,
                 score = alMedia?.averageScore ?: baseAnime.score,
                 genres = alMedia?.genres ?: baseAnime.genres,
@@ -1019,6 +1058,38 @@ class AnimeProvider(
 
         // 3. Multi-provider PT-BR failover: AnimesTVS MP4 -> AnimeFire HLS -> animesfhd.net
         return resolveFailoverStreams(anime, episode)
+    }
+
+    private suspend fun fillMissingCovers(items: List<AnimeItem>): List<AnimeItem> {
+        if (items.none { it.posterUrl.isNullOrBlank() }) return items
+        val sem = Semaphore(6)
+        return withTimeoutOrNull(2_800L) {
+            coroutineScope {
+                items.map { item ->
+                    if (!item.posterUrl.isNullOrBlank()) {
+                        async { item }
+                    } else {
+                        async {
+                            val cover = sem.withPermit { resolveCoverFallback(item.title, item.titleEn) }
+                            if (!cover.isNullOrBlank()) item.copy(posterUrl = cover) else item
+                        }
+                    }
+                }.awaitAll()
+            }
+        } ?: items
+    }
+
+    private suspend fun resolveCoverFallback(title: String, titleEn: String?): String? {
+        val key = "otk:cover:${title.lowercase()}"
+        return http.cached(key, 24 * 60 * 60_000L) {
+            val anilistCover = runCatching { anilist.enrichAnime(title, titleEn)?.coverUrl }.getOrNull()
+            if (!anilistCover.isNullOrBlank()) return@cached anilistCover
+            val enc = withContext(Dispatchers.IO) { URLEncoder.encode(title.trim(), "UTF-8") }
+            val tvRaw = runCatching {
+                http.getTextDirect("https://api.tvmaze.com/singlesearch/shows?q=$enc", timeoutMs = 1_600L)
+            }.getOrNull() ?: return@cached null
+            AnimeCoverHelper.parseTvMazeCoverJson(tvRaw, title)
+        }
     }
 
     suspend fun resolveFailoverStreams(
