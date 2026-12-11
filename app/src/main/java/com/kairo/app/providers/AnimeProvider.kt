@@ -156,7 +156,7 @@ object AnimeFallbackParsers {
     fun parseBloggerRpcStreams(rpcBody: String, provider: String, labelPrefix: String): List<VideoStreamCandidate> {
         val out = mutableListOf<VideoStreamCandidate>()
         val seen = HashSet<String>()
-        val parts = rpcBody.replace("\\/", "/").split("https://")
+        val parts = Regex("""\\+/""").replace(rpcBody, "/").split("https://")
         for (i in 1 until parts.size) {
             val endIdx = parts[i].indexOf('"')
             val rawSlice = if (endIdx > 0) parts[i].substring(0, endIdx) else continue
