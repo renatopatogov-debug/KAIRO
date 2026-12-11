@@ -17,6 +17,7 @@ import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.providers.AnimeCoverHelper
 import com.kairo.app.providers.AnimeEpisodeNumbering
+import com.kairo.app.providers.AnimeFallbackParsers
 import com.kairo.app.providers.DeezerMetaHelper
 import com.kairo.app.providers.HifiMusicHelper
 import com.kairo.app.providers.JioSaavnHelper
@@ -678,5 +679,70 @@ class KairoCoreAndParsersTest {
                 "Os Under-Undergrounds",
             ),
         )
+
+        val adSearch = AnimeFallbackParsers.parseAnimesDigitalSearch(
+            """<div class="itemA"><a href="https://animesdigital.org/anime/a/frieren-dublado" title="Assistir Frieren Dublado Online em HD"><div class="thumb"><img src="x.jpg"/></div></a></div>""",
+        )
+        assertEquals(1, adSearch.size)
+        assertEquals("Frieren", adSearch[0].second)
+        assertTrue(adSearch[0].third)
+
+        val adEps = AnimeFallbackParsers.parseAnimesDigitalEpisodes(
+            """<div class="item_ep"><a class="b_flex" href="https://animesdigital.org/video/frieren-ep-3/"><div class="title_anime">Episódio 3</div></a></div>""",
+        )
+        assertEquals("https://animesdigital.org/video/frieren-ep-3/", adEps[3])
+
+        val aoccSearch = AnimeFallbackParsers.parseAnimesOnlineCcSearch(
+            """<article class="item"><a href="https://animesonlinecc.to/anime/frieren/"><img alt="Frieren"/></a></article>""",
+        )
+        assertEquals("Frieren", aoccSearch[0].second)
+        val aoccEps = AnimeFallbackParsers.parseAnimesOnlineCcEpisodes(
+            """<ul class="episodios"><li><div class="numerando">1 - 4</div><a href="/episodio/frieren-4/">Ep 4</a></li></ul>""",
+        )
+        assertEquals("/episodio/frieren-4/", aoccEps[4])
+
+        val bloggerStreams = AnimeFallbackParsers.parseBloggerRpcStreams(
+            """[[["w","[\"https:\\/\\/rr1.googlevideo.com\\/videoplayback?itag\\u003d22\\u0026id\\u003d1\"]"]]]""",
+            provider = "animesonlinecc",
+            labelPrefix = "AnimesOnlineCC",
+        )
+        assertEquals(1, bloggerStreams.size)
+        assertTrue(bloggerStreams[0].label.contains("720p"))
+
+        val nineSearch = AnimeFallbackParsers.parseNineAnimeSearchJson(
+            """{"results":[{"id":125,"title":"Naruto","slug":"cfbttnb","type":"TV"}]}""",
+        )
+        assertEquals("cfbttnb" to "Naruto", nineSearch[0])
+        assertEquals(
+            "/watch/naruto-episode-12",
+            AnimeFallbackParsers.parseNineAnimeEpisodePath("""<a href="/watch/naruto-episode-12">12</a>""", 12),
+        )
+        assertEquals(
+            "https://cdn.9animez.to/v/yaNFdZjouDSZSHQ",
+            AnimeFallbackParsers.parseNineAnimeEmbedUrl("""<iframe src="https://cdn.9animez.to/v/yaNFdZjouDSZSHQ" id="videoFrame"></iframe>"""),
+        )
+        val nineQ = AnimeFallbackParsers.parseNineAnimeQualities(
+            """<script>var qualities = [{"name":"720p","url":"/stream/720/abc/__005","type":"auto"}];</script>""",
+        )
+        assertEquals(Triple("720p", "/stream/720/abc/__005", "auto"), nineQ[0])
+
+        val pleno = RedeCanaisParser.parsePlenofluTokenAndIds(
+            """<script>var player_token = "1797.abc";</script><li data-id="dyn:movie:1:vidsrc"></li><li data-id="dyn:movie:1:vaiquecol"></li>""",
+        )
+        assertNotNull(pleno)
+        assertEquals("1797.abc", pleno!!.first)
+        assertEquals("dyn:movie:1:vaiquecol", pleno.second[0])
+        assertEquals(
+            "a7308ceb6bfe23ec59af4c75cd8885ce",
+            RedeCanaisParser.extractFirePlayerHash(
+                """eval(function(p,a,c,k,e,d){return p}('0("1",{})',2,2,'FirePlayer|a7308ceb6bfe23ec59af4c75cd8885ce'.split('|'),0,{}))""",
+            ),
+        )
+        val fpCandidate = RedeCanaisParser.parseFirePlayerGetVideoJson(
+            """{"hls":true,"securedLink":"https://vaiquecol.com/cdn/hls/abc/master.m3u8?md5=1&expires=2"}""",
+        )
+        assertNotNull(fpCandidate)
+        assertTrue(fpCandidate!!.isHls)
+        assertEquals("plenoflu", fpCandidate.provider)
     }
 }

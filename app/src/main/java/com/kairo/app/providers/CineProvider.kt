@@ -27,12 +27,14 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.Request
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.Normalizer
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -804,6 +806,65 @@ object RedeCanaisParser {
             AnimeAudioPref.ALL -> out
         }
     }
+
+    fun parsePlenofluTokenAndIds(html: String): Pair<String, List<String>>? {
+        val token = Regex("""player_token["']?\s*[:=]\s*["']([^"']+)["']""")
+            .find(html)?.groupValues?.get(1)
+            ?: Regex("""name=["']player_token["']\s+value=["']([^"']+)["']""")
+                .find(html)?.groupValues?.get(1)
+            ?: return null
+        val ids = Regex("""data-id=["'](dyn:[^"']+)["']""")
+            .findAll(html)
+            .map { it.groupValues[1] }
+            .distinct()
+            .sortedByDescending { it.endsWith(":vaiquecol", ignoreCase = true) }
+            .toList()
+        if (ids.isEmpty()) return null
+        return token to ids
+    }
+
+    fun decodeBase64Text(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return ""
+        return runCatching {
+            String(Base64.getDecoder().decode(clean), Charsets.UTF_8)
+        }.getOrElse {
+            runCatching { String(Base64.getUrlDecoder().decode(clean), Charsets.UTF_8) }.getOrDefault("")
+        }
+    }
+
+    fun extractFirePlayerHash(html: String): String? {
+        Regex("""FirePlayer\(\s*["']([0-9a-f]{32})["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)?.let { return it }
+
+        // Look inside Dean Edwards p,a,c,k,e,d packer tokens if FirePlayer("...") was packed
+        val packerMatch = Regex(
+            """eval\(function\(p,a,c,k,e,d\)\{.*?\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)""",
+            setOf(RegexOption.DOT_MATCHES_ALL),
+        ).find(html) ?: return null
+        val tokens = packerMatch.groupValues[4].split('|')
+        tokens.firstOrNull { it.matches(Regex("^[0-9a-f]{32}$", RegexOption.IGNORE_CASE)) }?.let { return it }
+        return null
+    }
+
+    fun parseFirePlayerGetVideoJson(rawJson: String): VideoStreamCandidate? {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val url = obj["securedLink"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.startsWith("http") }
+            ?: obj["videoSource"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.startsWith("http") }
+            ?: return null
+        val isHls = obj["hls"]?.jsonPrimitive?.contentOrNull?.equals("true", ignoreCase = true) == true ||
+            url.contains(".m3u8", ignoreCase = true)
+        return VideoStreamCandidate(
+            label = if (isHls) "Plenoflu · HLS Multi" else "Plenoflu · MP4",
+            provider = "plenoflu",
+            url = url,
+            headers = mapOf(
+                "Referer" to "https://vaiquecol.com/",
+                "User-Agent" to KairoHttpClient.BROWSER_UA,
+            ),
+            isHls = isHls,
+        )
+    }
 }
 
 class CineProvider(private val http: KairoHttpClient) {
@@ -1089,7 +1150,33 @@ class CineProvider(private val http: KairoHttpClient) {
         pageUrl: String,
         endpointOverride: String,
         audioPref: AnimeAudioPref = AnimeAudioPref.ALL,
+        imdbId: String? = null,
+        isMovie: Boolean = true,
+        seasonNumber: Int = 1,
+        episodeNumber: Int = 1,
     ): List<VideoStreamCandidate> = withContext(Dispatchers.IO) {
+        val primaryAttempt = runCatching {
+            resolveRedeCanaisStreams(pageUrl, endpointOverride, audioPref)
+        }
+        val primary = primaryAttempt.getOrNull().orEmpty()
+        if (primary.isNotEmpty()) return@withContext primary
+
+        if (!imdbId.isNullOrBlank()) {
+            val fallback = runCatching {
+                resolveViaPlenoflu(imdbId, isMovie, seasonNumber, episodeNumber)
+            }.getOrDefault(emptyList())
+            if (fallback.isNotEmpty()) return@withContext fallback
+        }
+
+        primaryAttempt.exceptionOrNull()?.let { throw it }
+        emptyList()
+    }
+
+    private fun resolveRedeCanaisStreams(
+        pageUrl: String,
+        endpointOverride: String,
+        audioPref: AnimeAudioPref,
+    ): List<VideoStreamCandidate> {
         val base = RedeCanaisParser.normalizeBaseUrl(endpointOverride)
         val normalizedPage = RedeCanaisParser.rebaseToActiveHost(pageUrl, base)
 
@@ -1144,6 +1231,89 @@ class CineProvider(private val http: KairoHttpClient) {
             body
         }
 
-        RedeCanaisParser.parsePlayApiJson(jsonBody, audioPref)
+        return RedeCanaisParser.parsePlayApiJson(jsonBody, audioPref)
+    }
+
+    private fun resolveViaPlenoflu(
+        imdbId: String,
+        isMovie: Boolean,
+        seasonNumber: Int,
+        episodeNumber: Int,
+    ): List<VideoStreamCandidate> {
+        val cleanId = imdbId.trim()
+        if (!cleanId.startsWith("tt")) return emptyList()
+        val plenoUrl = if (isMovie) {
+            "https://plenoflu.com/movie/$cleanId"
+        } else {
+            "https://plenoflu.com/tv/$cleanId/$seasonNumber/$episodeNumber"
+        }
+        val plenoReq = Request.Builder()
+            .url(plenoUrl)
+            .get()
+            .header("User-Agent", KairoHttpClient.BROWSER_UA)
+            .header("Referer", "https://boraassistir.com/")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+            .build()
+        val plenoHtml = http.directOkHttp.newCall(plenoReq).execute().use { res ->
+            if (!res.isSuccessful) return emptyList()
+            res.body?.string().orEmpty()
+        }
+        val (token, ids) = RedeCanaisParser.parsePlenofluTokenAndIds(plenoHtml) ?: return emptyList()
+
+        for (vid in ids) {
+            if (!vid.endsWith(":vaiquecol", ignoreCase = true)) continue
+            val apiReq = Request.Builder()
+                .url("https://plenoflu.com/api")
+                .post(
+                    FormBody.Builder()
+                        .add("action", "getPlayer")
+                        .add("video_id", vid)
+                        .add("player_token", token)
+                        .build(),
+                )
+                .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                .header("Referer", plenoUrl)
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+            val apiJson = http.directOkHttp.newCall(apiReq).execute().use { res ->
+                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+            }
+            val apiObj = runCatching { KairoJson.parseToJsonElement(apiJson) as? JsonObject }.getOrNull() ?: continue
+            val encUrl = (apiObj["data"] as? JsonObject)?.get("video_url")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val embedUrl = RedeCanaisParser.decodeBase64Text(encUrl)
+            if (!embedUrl.startsWith("http")) continue
+
+            val embedReq = Request.Builder()
+                .url(embedUrl)
+                .get()
+                .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                .header("Referer", "https://plenoflu.com/")
+                .build()
+            val embedHtml = http.directOkHttp.newCall(embedReq).execute().use { res ->
+                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+            }
+            val fpHash = RedeCanaisParser.extractFirePlayerHash(embedHtml) ?: continue
+            val embedHost = embedUrl.substringBefore("/embed").ifBlank { "https://vaiquecol.com" }
+            val getVideoReq = Request.Builder()
+                .url("$embedHost/player/index.php?data=$fpHash&do=getVideo")
+                .post(
+                    FormBody.Builder()
+                        .add("hash", fpHash)
+                        .add("r", "https://plenoflu.com/")
+                        .build(),
+                )
+                .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Referer", embedUrl)
+                .header("Origin", embedHost)
+                .build()
+            val videoJson = http.directOkHttp.newCall(getVideoReq).execute().use { res ->
+                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+            }
+            val candidate = RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson)
+            if (candidate != null) return listOf(candidate)
+        }
+        return emptyList()
     }
 }

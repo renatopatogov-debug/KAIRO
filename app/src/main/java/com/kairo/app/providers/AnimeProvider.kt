@@ -25,6 +25,9 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.FormBody
+import okhttp3.Request
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.Normalizer
 
@@ -71,6 +74,225 @@ object AnimeCoverHelper {
             ?: img["original"]?.jsonPrimitive?.contentOrNull
             ?: return null
         return url.replace("^http://".toRegex(RegexOption.IGNORE_CASE), "https://")
+    }
+}
+
+object AnimeFallbackParsers {
+    private val VIDEO_CONFIG_REGEX = Regex("""var\s+VIDEO_CONFIG\s*=\s*(\{.*?\});""", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val FdrFJe_REGEX = Regex("\"FdrFJe\"\\s*:\\s*\"([^\"]+)\"")
+    private val Cfb2h_REGEX = Regex("\"cfb2h\"\\s*:\\s*\"([^\"]+)\"")
+    private val BLOGGER_TOKEN_REGEX = Regex("""[?&]token=([^&]+)""")
+
+    private val AD_CARD_REGEX = Regex(
+        """<div\b[^>]*class=["'][^"']*\bitemA\b[^"']*["'][^>]*>.*?<a\b[^>]*href=["']([^"']*/anime/a/[^"']+)["'][^>]*?(?:title|alt)=["']([^"']+)["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val AD_EP_REGEX = Regex(
+        """<div\b[^>]*class=["'][^"']*\bitem_ep\b[^"']*["'][^>]*>.*?<a\b[^>]*class=["'][^"']*b_flex[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val AD_TAB_REGEX = Regex(
+        """<li\b[^>]*data-tab=["']([^"']+)["'][^>]*>(.*?)</li>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val IFRAME_SRC_REGEX = Regex("""<iframe\b[^>]*src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    private val AOCC_ITEM_REGEX = Regex(
+        """<article\b[^>]*class=["'][^"']*(?:\bitem\b|\bw_item_b\b)[^"']*["'][^>]*>(.*?)</article>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val AOCC_EP_REGEX = Regex(
+        """<li>\s*<div\b[^>]*class=["'][^"']*numerando[^"']*["'][^>]*>(.*?)</div>.*?<a\b[^>]*href=["']([^"']+)["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    private val NINE_QUALITIES_REGEX = Regex("""var\s+qualities\s*=\s*(\[.*?\]);""", RegexOption.DOT_MATCHES_ALL)
+    private val NINE_IFRAME_REGEX = Regex("""https?://[^"'\s<>]+/v/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+
+    private fun itagQualityLabel(url: String): String {
+        val itag = Regex("""itag=(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: return "MP4"
+        return when (itag) {
+            37 -> "1080p"
+            22 -> "720p"
+            18 -> "360p"
+            7 -> "240p"
+            else -> "MP4"
+        }
+    }
+
+    private fun bloggerHeaders(): Map<String, String> = mapOf(
+        "Referer" to "https://www.blogger.com/",
+        "User-Agent" to KairoHttpClient.BROWSER_UA,
+    )
+
+    fun parseBloggerVideoConfig(html: String, provider: String, labelPrefix: String): List<VideoStreamCandidate> {
+        val rawJson = VIDEO_CONFIG_REGEX.find(html)?.groupValues?.get(1) ?: return emptyList()
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+        val streams = obj["streams"] as? JsonArray ?: return emptyList()
+        val out = mutableListOf<VideoStreamCandidate>()
+        for (el in streams) {
+            val url = (el as? JsonObject)?.get("play_url")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (url.startsWith("http")) {
+                val q = itagQualityLabel(url)
+                out += VideoStreamCandidate(
+                    label = "$labelPrefix · $q MP4",
+                    provider = provider,
+                    url = url,
+                    headers = bloggerHeaders(),
+                    isHls = false,
+                )
+            }
+        }
+        return out.sortedByDescending { if (it.label.contains("1080")) 1080 else if (it.label.contains("720")) 720 else 360 }
+    }
+
+    fun parseBloggerBatchexecuteParams(html: String, bloggerUrl: String): Triple<String, String, String>? {
+        val token = BLOGGER_TOKEN_REGEX.find(bloggerUrl)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: return null
+        val sid = FdrFJe_REGEX.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: return null
+        val bl = Cfb2h_REGEX.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: return null
+        return Triple(token, sid, bl)
+    }
+
+    fun parseBloggerRpcStreams(rpcBody: String, provider: String, labelPrefix: String): List<VideoStreamCandidate> {
+        val out = mutableListOf<VideoStreamCandidate>()
+        val seen = HashSet<String>()
+        val parts = rpcBody.split("https://")
+        for (i in 1 until parts.size) {
+            val endIdx = parts[i].indexOfFirst { it == '"' || it == '\\' && parts[i].getOrNull(parts[i].indexOf('\\') + 1) == '"' }
+            val rawSlice = if (endIdx > 0) parts[i].substring(0, endIdx) else continue
+            val clean = ("https://$rawSlice")
+                .replace("\\u0026", "&")
+                .replace("\\u003d", "=")
+                .replace("u0026", "&")
+                .replace("u003d", "=")
+                .replace("\\", "")
+            if (clean.contains("googlevideo.com") && clean.contains("itag=") && seen.add(clean)) {
+                val q = itagQualityLabel(clean)
+                if (q == "1080p" || q == "720p" || q == "360p") {
+                    out += VideoStreamCandidate(
+                        label = "$labelPrefix · $q MP4",
+                        provider = provider,
+                        url = clean,
+                        headers = bloggerHeaders(),
+                        isHls = false,
+                    )
+                }
+            }
+        }
+        return out.sortedByDescending { if (it.label.contains("1080")) 1080 else if (it.label.contains("720")) 720 else 360 }
+    }
+
+    fun parseAnimesDigitalSearch(html: String): List<Triple<String, String, Boolean>> {
+        val cleanNoise = Regex("""(Assistir | Dublado Online em HD| Legendado Online em HD| Online em HD)""", RegexOption.IGNORE_CASE)
+        return AD_CARD_REGEX.findAll(html).mapNotNull { m ->
+            val url = m.groupValues[1].trim()
+            val rawTitle = m.groupValues[2].trim()
+            if (url.isEmpty() || rawTitle.isEmpty()) return@mapNotNull null
+            val isDub = rawTitle.contains("dublado", ignoreCase = true)
+            Triple(url, rawTitle.replace(cleanNoise, "").trim(), isDub)
+        }.toList()
+    }
+
+    fun parseAnimesDigitalEpisodes(html: String): Map<Int, String> {
+        val out = LinkedHashMap<Int, String>()
+        AD_EP_REGEX.findAll(html).forEach { m ->
+            val url = m.groupValues[1].trim()
+            val inner = m.groupValues[2].replace(Regex("""<[^>]+>"""), " ").trim()
+            val epNum = Regex("""Epis[óo]dio\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+                .find(inner)?.groupValues?.get(1)?.toIntOrNull()
+            if (epNum != null && !out.containsKey(epNum)) out[epNum] = url
+        }
+        return out
+    }
+
+    fun parseAnimesDigitalIframes(html: String): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val tabs = AD_TAB_REGEX.findAll(html).toList()
+        if (tabs.isNotEmpty()) {
+            for (t in tabs) {
+                val tabId = t.groupValues[1].trim().removePrefix("#")
+                val label = t.groupValues[2].replace(Regex("""<[^>]+>"""), "").trim().ifBlank { "HD" }
+                val block = html.substringAfter("id=\"$tabId\"", missingDelimiterValue = "")
+                    .ifBlank { html.substringAfter("id='$tabId'", missingDelimiterValue = "") }
+                val src = IFRAME_SRC_REGEX.find(block.take(1500))?.groupValues?.get(1)
+                if (!src.isNullOrBlank()) out += label to src
+            }
+        }
+        if (out.isEmpty()) {
+            IFRAME_SRC_REGEX.findAll(html).forEach { m ->
+                val src = m.groupValues[1]
+                if (!src.contains("ads.", ignoreCase = true)) out += "HD" to src
+            }
+        }
+        return out
+    }
+
+    fun parseAnimesOnlineCcSearch(html: String): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        for (m in AOCC_ITEM_REGEX.findAll(html)) {
+            val block = m.groupValues[1]
+            val href = Regex("""<a\b[^>]*href=["']([^"']*/anime/[^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(block)?.groupValues?.get(1)?.trim() ?: continue
+            val alt = Regex("""<img\b[^>]*alt=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(block)?.groupValues?.get(1)?.trim()
+            val h3 = Regex("""<h3[^>]*>(.*?)</h3>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(block)?.groupValues?.get(1)?.replace(Regex("""<[^>]+>"""), "")?.trim()
+            val title = (alt?.takeIf { it.isNotBlank() } ?: h3).orEmpty()
+            if (title.isNotEmpty()) out += href to title
+        }
+        return out
+    }
+
+    fun parseAnimesOnlineCcEpisodes(html: String): Map<Int, String> {
+        val listHtml = html.substringAfter("episodios", missingDelimiterValue = html)
+        val out = LinkedHashMap<Int, String>()
+        AOCC_EP_REGEX.findAll(listHtml).forEach { m ->
+            val numText = m.groupValues[1].replace(Regex("""<[^>]+>"""), "").trim()
+            val epNum = Regex("""(\d+)\s*$""").find(numText)?.groupValues?.get(1)?.toIntOrNull()
+            val href = m.groupValues[2].trim()
+            if (epNum != null && href.isNotEmpty() && !out.containsKey(epNum)) out[epNum] = href
+        }
+        return out
+    }
+
+    fun parseNineAnimeSearchJson(rawJson: String): List<Pair<String, String>> {
+        val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+        val arr = obj["results"] as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val slug = o["slug"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            slug to title
+        }
+    }
+
+    fun parseNineAnimeEpisodePath(html: String, epNumber: Int): String? {
+        val exact = Regex("""href=["'](/watch/[^"']*-episode-0*$epNumber(?:[/?#][^"']*)?)["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        if (exact != null) return exact
+        return Regex("""href=["'](/watch/[^"']*-0*$epNumber)["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+    }
+
+    fun parseNineAnimeEmbedUrl(watchHtml: String): String? {
+        val iframeSrc = IFRAME_SRC_REGEX.find(watchHtml)?.groupValues?.get(1)
+        if (!iframeSrc.isNullOrBlank() && iframeSrc.contains("/v/")) return iframeSrc
+        val vidMatch = NINE_IFRAME_REGEX.find(watchHtml)
+        if (vidMatch != null) return vidMatch.value
+        return Regex("""data-url=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+            .find(watchHtml)?.groupValues?.get(1)
+    }
+
+    fun parseNineAnimeQualities(embedHtml: String): List<Triple<String, String, String>> {
+        val arrRaw = NINE_QUALITIES_REGEX.find(embedHtml)?.groupValues?.get(1) ?: return emptyList()
+        val arr = runCatching { KairoJson.parseToJsonElement(arrRaw) as? JsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "HD" }
+            val url = o["url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val type = o["type"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase() ?: "auto"
+            Triple(name, url, type)
+        }
     }
 }
 
@@ -1199,6 +1421,202 @@ class AnimeProvider(
             emptyList()
         }
 
-        (atvsJob.await() + afJob.await() + sfhdJob.await() + tomatoJob.await()).distinctBy { it.url }
+        val adJob = async {
+            runCatching { resolveAnimesDigitalStreams(anime, episode, prefAudio) }.getOrDefault(emptyList())
+        }
+
+        val aoccJob = async {
+            runCatching { resolveAnimesOnlineCcStreams(anime, episode) }.getOrDefault(emptyList())
+        }
+
+        val ptBrStreams = (
+            atvsJob.await() + afJob.await() + adJob.await() + aoccJob.await() + sfhdJob.await() + tomatoJob.await()
+            ).distinctBy { it.url }
+        if (ptBrStreams.isNotEmpty()) return@coroutineScope ptBrStreams
+
+        runCatching { resolveNineAnimeStreams(anime, episode) }.getOrDefault(emptyList())
+    }
+
+    private suspend fun extractBloggerStreams(
+        bloggerUrl: String,
+        referer: String,
+        provider: String,
+        labelPrefix: String,
+    ): List<VideoStreamCandidate> = withContext(Dispatchers.IO) {
+        val html = runCatching {
+            http.getTextDirect(bloggerUrl, headers = mapOf("Referer" to referer, "User-Agent" to KairoHttpClient.BROWSER_UA), timeoutMs = 4_500L)
+        }.getOrNull() ?: return@withContext emptyList()
+
+        val direct = AnimeFallbackParsers.parseBloggerVideoConfig(html, provider, labelPrefix)
+        if (direct.isNotEmpty()) return@withContext direct
+
+        val (token, sid, bl) = AnimeFallbackParsers.parseBloggerBatchexecuteParams(html, bloggerUrl)
+            ?: return@withContext emptyList()
+        val reqId = ((System.currentTimeMillis() / 1000L) % 86_400L).toString()
+        val rpcUrl = "https://www.blogger.com/_/BloggerVideoPlayerUi/data/batchexecute?rpcids=WcwnYd&source-path=/video.g&f.sid=$sid&bl=$bl&hl=en-US&_reqid=$reqId&rt=c"
+        val fReq = """[[["WcwnYd","[\"$token\",\"\",0]",null,"generic"]]]"""
+        val req = Request.Builder()
+            .url(rpcUrl)
+            .post(FormBody.Builder().add("f.req", fReq).build())
+            .header("Referer", "https://www.blogger.com/")
+            .header("User-Agent", KairoHttpClient.BROWSER_UA)
+            .build()
+        val rpcText = runCatching {
+            http.directOkHttp.newCall(req).execute().use { res ->
+                if (res.isSuccessful) res.body?.string().orEmpty() else ""
+            }
+        }.getOrDefault("")
+        AnimeFallbackParsers.parseBloggerRpcStreams(rpcText, provider, labelPrefix)
+    }
+
+    private suspend fun resolveAnimesDigitalStreams(
+        anime: AnimeItem,
+        episode: AnimeEpisode,
+        prefAudio: String?,
+    ): List<VideoStreamCandidate> {
+        val base = "https://animesdigital.org"
+        val q = withContext(Dispatchers.IO) { URLEncoder.encode(anime.title, "UTF-8") }
+        val hdrs = mapOf("Referer" to "$base/", "User-Agent" to KairoHttpClient.BROWSER_UA)
+        val searchHtml = http.getTextDirect("$base/?s=$q", headers = hdrs, timeoutMs = 4_500L)
+        val wantDub = prefAudio.equals("DUB", ignoreCase = true)
+        val cands = AnimeFallbackParsers.parseAnimesDigitalSearch(searchHtml)
+            .sortedByDescending { it.third == wantDub }
+        val bestUrl = cands.firstOrNull { (_, t, _) ->
+            maxOf(
+                TitleMatcher.similarity(anime.title, t),
+                anime.titleEn?.let { TitleMatcher.similarity(it, t) } ?: 0.0,
+            ) >= 0.70
+        }?.first ?: return emptyList()
+
+        val epHtml = http.getTextDirect(bestUrl, headers = hdrs, timeoutMs = 4_500L)
+        var epUrl = AnimeFallbackParsers.parseAnimesDigitalEpisodes(epHtml)[episode.number]
+        if (epUrl == null && episode.number > 20) {
+            val page2Html = runCatching { http.getTextDirect("$bestUrl/page/2", headers = hdrs, timeoutMs = 3_500L) }.getOrNull()
+            if (page2Html != null) epUrl = AnimeFallbackParsers.parseAnimesDigitalEpisodes(page2Html)[episode.number]
+        }
+        val targetEpUrl = epUrl ?: return emptyList()
+        val watchHtml = http.getTextDirect(targetEpUrl, headers = hdrs, timeoutMs = 4_500L)
+        val out = mutableListOf<VideoStreamCandidate>()
+        for ((tabLabel, src) in AnimeFallbackParsers.parseAnimesDigitalIframes(watchHtml)) {
+            val dMatch = Regex("""d=([^"']+\.(?:m3u8|mp4))""", RegexOption.IGNORE_CASE).find(src)
+            if (dMatch != null) {
+                val decoded = withContext(Dispatchers.IO) { URLDecoder.decode(dMatch.groupValues[1], "UTF-8") }
+                if (decoded.startsWith("http")) {
+                    out += VideoStreamCandidate(
+                        label = "AnimesDigital · $tabLabel",
+                        provider = "animesdigital",
+                        url = decoded,
+                        headers = mapOf("Referer" to targetEpUrl, "User-Agent" to KairoHttpClient.BROWSER_UA),
+                        isHls = decoded.contains(".m3u8", ignoreCase = true),
+                    )
+                }
+                continue
+            }
+            if (src.contains("blogger.com", ignoreCase = true)) {
+                out += extractBloggerStreams(src, base, "animesdigital", "AnimesDigital")
+            } else if (src.contains(".mp4", ignoreCase = true) && !src.contains("bg.mp4", ignoreCase = true)) {
+                out += VideoStreamCandidate(
+                    label = "AnimesDigital · $tabLabel MP4",
+                    provider = "animesdigital",
+                    url = src,
+                    headers = mapOf("Referer" to targetEpUrl, "User-Agent" to KairoHttpClient.BROWSER_UA),
+                    isHls = false,
+                )
+            }
+            if (out.isNotEmpty()) break
+        }
+        return out.distinctBy { it.url }
+    }
+
+    private suspend fun resolveAnimesOnlineCcStreams(
+        anime: AnimeItem,
+        episode: AnimeEpisode,
+    ): List<VideoStreamCandidate> {
+        val base = "https://animesonlinecc.to"
+        val q = withContext(Dispatchers.IO) { URLEncoder.encode(anime.title, "UTF-8") }
+        val hdrs = mapOf("Referer" to "$base/", "Origin" to base, "User-Agent" to KairoHttpClient.BROWSER_UA)
+        val searchHtml = http.getTextDirect("$base/?s=$q", headers = hdrs, timeoutMs = 4_500L)
+        val bestUrl = AnimeFallbackParsers.parseAnimesOnlineCcSearch(searchHtml).firstOrNull { (_, t) ->
+            maxOf(
+                TitleMatcher.similarity(anime.title, t),
+                anime.titleEn?.let { TitleMatcher.similarity(it, t) } ?: 0.0,
+            ) >= 0.70
+        }?.first ?: return emptyList()
+
+        val fullAnimeUrl = if (bestUrl.startsWith("http")) bestUrl else "$base$bestUrl"
+        val epListHtml = http.getTextDirect(fullAnimeUrl, headers = hdrs, timeoutMs = 4_500L)
+        val rawEpUrl = AnimeFallbackParsers.parseAnimesOnlineCcEpisodes(epListHtml)[episode.number] ?: return emptyList()
+        val fullEpUrl = if (rawEpUrl.startsWith("http")) rawEpUrl else "$base$rawEpUrl"
+        val watchHtml = http.getTextDirect(fullEpUrl, headers = hdrs, timeoutMs = 4_500L)
+        val playexSlice = watchHtml.substringAfter("id=\"playex\"", missingDelimiterValue = watchHtml)
+        val out = mutableListOf<VideoStreamCandidate>()
+        for ((_, src) in AnimeFallbackParsers.parseAnimesDigitalIframes(playexSlice)) {
+            if (src.contains("blogger.com", ignoreCase = true)) {
+                out += extractBloggerStreams(src, fullEpUrl, "animesonlinecc", "AnimesOnlineCC")
+                if (out.isNotEmpty()) break
+            }
+        }
+        return out.distinctBy { it.url }
+    }
+
+    private suspend fun resolveNineAnimeStreams(
+        anime: AnimeItem,
+        episode: AnimeEpisode,
+    ): List<VideoStreamCandidate> {
+        val cacheKey = "9anime:ep:${anime.id}:${episode.number}"
+        http.cache.get<List<VideoStreamCandidate>>(cacheKey)?.let { return it }
+
+        val base = "https://9anime.mov"
+        val queryTitle = anime.titleEn?.takeIf { it.isNotBlank() } ?: anime.title
+        val q = withContext(Dispatchers.IO) { URLEncoder.encode(queryTitle, "UTF-8") }
+        val hdrs = mapOf("Referer" to "$base/", "Accept" to "application/json", "User-Agent" to KairoHttpClient.BROWSER_UA)
+        val searchJson = http.getTextDirect("$base/api/search?q=$q", headers = hdrs, timeoutMs = 4_500L)
+        val bestSlug = AnimeFallbackParsers.parseNineAnimeSearchJson(searchJson).firstOrNull { (_, t) ->
+            maxOf(
+                TitleMatcher.similarity(queryTitle, t),
+                TitleMatcher.similarity(anime.title, t),
+            ) >= 0.68
+        }?.first ?: return emptyList()
+
+        val animeHtml = http.getTextDirect("$base/anime/$bestSlug", headers = mapOf("Referer" to "$base/", "User-Agent" to KairoHttpClient.BROWSER_UA), timeoutMs = 4_500L)
+        val epPath = AnimeFallbackParsers.parseNineAnimeEpisodePath(animeHtml, episode.number) ?: return emptyList()
+        val watchHtml = http.getTextDirect("$base$epPath", headers = mapOf("Referer" to "$base/anime/$bestSlug", "User-Agent" to KairoHttpClient.BROWSER_UA), timeoutMs = 4_500L)
+        val embedUrl = AnimeFallbackParsers.parseNineAnimeEmbedUrl(watchHtml) ?: return emptyList()
+        val embedBase = embedUrl.substringBefore("/v/").ifBlank { "https://cdn.9animez.to" }
+        val embedHtml = http.getTextDirect(embedUrl, headers = mapOf("Referer" to "$base/", "User-Agent" to KairoHttpClient.BROWSER_UA), timeoutMs = 4_500L)
+        val qualities = AnimeFallbackParsers.parseNineAnimeQualities(embedHtml)
+        if (qualities.isEmpty()) return emptyList()
+
+        val noRedirectClient = http.directOkHttp.newBuilder().followRedirects(false).build()
+        val out = mutableListOf<VideoStreamCandidate>()
+        for ((qName, path, type) in qualities.sortedByDescending { it.first.filter(Char::isDigit).toIntOrNull() ?: 0 }) {
+            val streamReqUrl = if (path.startsWith("http")) path else "$embedBase$path"
+            val workerUrl = withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url(streamReqUrl)
+                        .get()
+                        .header("Referer", embedUrl)
+                        .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                        .build()
+                    noRedirectClient.newCall(req).execute().use { res ->
+                        res.header("Location")?.takeIf { it.startsWith("http") }
+                    }
+                }.getOrNull()
+            } ?: continue
+            out += VideoStreamCandidate(
+                label = "9anime · $qName (SUB)",
+                provider = "9anime",
+                url = workerUrl,
+                headers = emptyMap(),
+                isHls = type == "hls" || workerUrl.contains(".m3u8", ignoreCase = true),
+            )
+            if (out.size >= 2) break
+        }
+        if (out.isNotEmpty()) {
+            // 9anime worker URLs expire in ~25 min; keep cache <= 15 min
+            http.cache.put(cacheKey, out, 15 * 60_000L)
+        }
+        return out
     }
 }

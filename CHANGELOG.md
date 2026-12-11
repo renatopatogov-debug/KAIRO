@@ -2,6 +2,13 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.3.2] — 2026-12-11
+
+### Reforço de API (Otaku & Cine)
+- **Otaku — Novos fallbacks PT-BR e Global (`AnimeProvider`):** adicionados **AnimesDigital** (`animesdigital.org`) e **AnimesOnlineCC** (`animesonlinecc.to`) com extração unificada de vídeo via **Blogger** (`1080p`/`720p`/`360p` MP4), além de **`9anime.mov`** (MP4 direto com cache curto de 15 min) como último recurso quando nenhuma fonte PT-BR retornar stream.
+- **Cine — Fallback por `imdbId` (`CineProvider`):** integração da cadeia **Plenoflu → Vaiquecol (`FirePlayer`)** entregando streams **HLS multi-áudio** quando o RedeCanais falhar ou retornar vazio.
+- **Testes:** novos testes unitários cobrindo `AnimeFallbackParsers`, `Plenoflu` e `FirePlayer` em `KairoCoreAndParsersTest`.
+
 ## [1.3.1] — 2026-12-10
 
 ### Correções de API & Busca Global

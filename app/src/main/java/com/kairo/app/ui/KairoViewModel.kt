@@ -1984,7 +1984,15 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val cfg = store.settings.value
             val res = runCatching {
-                app.cineProvider.resolveStreamCandidates(episode.pageUrl, cfg.redecanaisEndpoint, cfg.animeAudioPref)
+                app.cineProvider.resolveStreamCandidates(
+                    pageUrl = episode.pageUrl,
+                    endpointOverride = cfg.redecanaisEndpoint,
+                    audioPref = cfg.animeAudioPref,
+                    imdbId = item.imdbId,
+                    isMovie = item.isMovie,
+                    seasonNumber = episode.seasonNumber,
+                    episodeNumber = episode.number,
+                )
             }.onFailure { t ->
                 KairoDiagnosticLog.record("CINE", "Falha stream '${item.title}'", t)
             }
