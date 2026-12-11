@@ -1172,7 +1172,7 @@ class CineProvider(private val http: KairoHttpClient) {
         emptyList()
     }
 
-    private fun resolveRedeCanaisStreams(
+    private suspend fun resolveRedeCanaisStreams(
         pageUrl: String,
         endpointOverride: String,
         audioPref: AnimeAudioPref,
