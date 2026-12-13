@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalLayoutApi::class)
+@file:kotlin.OptIn(ExperimentalLayoutApi::class)
 
 package com.kairo.app.ui.overlays
 
@@ -563,7 +563,7 @@ fun ImmersiveMangaReaderOverlay(
    2. PLAYER DE VÍDEO NATIVO (Media3 ExoPlayer · HLS/DASH/MP4 · AniSkip)
    ============================================================================ */
 
-@OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
+@OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerOverlay(
     session: VideoPlayerSession,

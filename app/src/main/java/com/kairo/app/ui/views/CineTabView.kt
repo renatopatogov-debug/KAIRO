@@ -351,7 +351,7 @@ fun CineDetailOverlay(
                             item.audioLabel,
                             item.quality,
                             item.runtimeMinutes?.let { if (item.isMovie) "${it}m" else "${it}m/ep" },
-                            item.rating?.let { "★ ${"%.1f".format(it)}" },
+                            item.rating?.let { "★ ${String.format(Locale.ROOT, "%.1f", it)}" },
                         ).joinToString(" · ")
                         if (meta.isNotEmpty()) {
                             Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
