@@ -561,7 +561,7 @@ fun ImmersiveMangaReaderOverlay(
    2. PLAYER DE VÍDEO NATIVO (Media3 ExoPlayer · HLS/DASH/MP4 · AniSkip)
    ============================================================================ */
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun VideoPlayerOverlay(
     session: VideoPlayerSession,
@@ -982,7 +982,6 @@ fun VideoPlayerOverlay(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 EmptyBox(err)
-                @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1172,7 +1171,6 @@ fun VideoPlayerOverlay(
                         color = KairoColors.Muted,
                     )
 
-                    @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

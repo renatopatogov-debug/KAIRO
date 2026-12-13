@@ -1320,7 +1320,6 @@ fun AnimesTabView(
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
-    val effectiveSubTab = if (subTab == 4 && !googleConnected && accountLikedVideos.isEmpty()) 1 else subTab
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
 
@@ -1485,7 +1484,6 @@ fun MangasTabView(
     bottomPaddingDp: Int,
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Catálogo, 1: Lendo / Offline
-    val effectiveSubTab = if (subTab == 4 && !googleConnected && accountLikedVideos.isEmpty()) 1 else subTab
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
 

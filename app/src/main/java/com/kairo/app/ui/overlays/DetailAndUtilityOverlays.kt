@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.kairo.app.ui.overlays
 
 import android.content.ClipData
@@ -609,7 +611,6 @@ fun SettingsOverlay(
                                 color = KairoColors.ErrorText,
                             )
                         }
-                        @OptIn(ExperimentalLayoutApi::class)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1016,7 +1017,6 @@ fun SettingsOverlay(
                             color = KairoColors.ErrorText,
                         )
                     }
-                    @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1124,7 +1124,6 @@ fun SettingsOverlay(
                             KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
                         }
                     }
-                    @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1943,32 +1942,9 @@ fun MangaDetailOverlay(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val largeFontScale = LocalDensity.current.fontScale >= 1.3f
                     val offlineChapterIdsHere = detail.chapters
                         .map { it.id }
                         .filter { downloadedChapterIds.contains(it) }
-                    @OptIn(ExperimentalLayoutApi::class)
-                    val chapterActions: @Composable () -> Unit = {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (detail.chapters.size > 1) {
-                                KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
-                                    sortAsc = !sortAsc
-                                }
-                            }
-                            if (chaptersAsc.isNotEmpty()) {
-                                KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
-                            }
-                            if (offlineChapterIdsHere.isNotEmpty()) {
-                                KairoActionChip(
-                                    label = "LIMPAR (${offlineChapterIdsHere.size})",
-                                    onClick = { confirmClearChapters = offlineChapterIdsHere },
-                                )
-                            }
-                        }
-                    }
                     if (largeFontScale) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -1981,7 +1957,25 @@ fun MangaDetailOverlay(
                                 fontSize = 15.sp,
                                 color = KairoColors.Text,
                             )
-                            chapterActions()
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (detail.chapters.size > 1) {
+                                    KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
+                                        sortAsc = !sortAsc
+                                    }
+                                }
+                                if (chaptersAsc.isNotEmpty()) {
+                                    KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
+                                }
+                                if (offlineChapterIdsHere.isNotEmpty()) {
+                                    KairoActionChip(
+                                        label = "LIMPAR (${offlineChapterIdsHere.size})",
+                                        onClick = { confirmClearChapters = offlineChapterIdsHere },
+                                    )
+                                }
+                            }
                         }
                     } else {
                         Row(
@@ -1997,7 +1991,25 @@ fun MangaDetailOverlay(
                                 color = KairoColors.Text,
                                 modifier = Modifier.padding(end = 8.dp),
                             )
-                            chapterActions()
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (detail.chapters.size > 1) {
+                                    KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
+                                        sortAsc = !sortAsc
+                                    }
+                                }
+                                if (chaptersAsc.isNotEmpty()) {
+                                    KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
+                                }
+                                if (offlineChapterIdsHere.isNotEmpty()) {
+                                    KairoActionChip(
+                                        label = "LIMPAR (${offlineChapterIdsHere.size})",
+                                        onClick = { confirmClearChapters = offlineChapterIdsHere },
+                                    )
+                                }
+                            }
                         }
                     }
                     if (detail.chapters.size > 12) {

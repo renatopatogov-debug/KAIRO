@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -984,15 +985,15 @@ private fun <T> KairoFadeModelOverlay(
     lowPower: Boolean,
     content: @Composable (T) -> Unit,
 ) {
-    var lastNonNull by remember { mutableStateOf(model) }
+    val lastNonNull = remember { mutableStateOf(model) }
     if (model != null) {
-        lastNonNull = model
+        lastNonNull.value = model
     }
     AnimatedVisibility(
         visible = model != null,
         enter = if (lowPower) EnterTransition.None else fadeIn(tween(160)),
         exit = if (lowPower) ExitTransition.None else fadeOut(tween(130)),
     ) {
-        lastNonNull?.let { content(it) }
+        lastNonNull.value?.let { content(it) }
     }
 }
