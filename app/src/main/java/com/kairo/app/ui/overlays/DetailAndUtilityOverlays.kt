@@ -1942,6 +1942,7 @@ fun MangaDetailOverlay(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val largeFontScale = LocalDensity.current.fontScale >= 1.3f
                     val offlineChapterIdsHere = detail.chapters
                         .map { it.id }
                         .filter { downloadedChapterIds.contains(it) }
