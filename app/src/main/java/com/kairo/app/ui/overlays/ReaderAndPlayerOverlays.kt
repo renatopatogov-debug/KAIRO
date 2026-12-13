@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -980,7 +982,25 @@ fun VideoPlayerOverlay(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 EmptyBox(err)
-                KairoActionChip("FECHAR", onClick = onClose)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (session.streams.isNotEmpty()) {
+                        KairoActionChip("TENTAR NOVAMENTE") {
+                            onSelectStream(session.selectedStreamIdx.coerceIn(0, session.streams.lastIndex))
+                        }
+                    }
+                    if (session.streams.size > 1) {
+                        val nextIdx = (session.selectedStreamIdx + 1) % session.streams.size
+                        val nextLabel = session.streams.getOrNull(nextIdx)?.label ?: "outra"
+                        KairoActionChip("TROCAR FONTE ($nextLabel)", accentActive = true) {
+                            onSelectStream(nextIdx)
+                        }
+                    }
+                    KairoActionChip("FECHAR", onClick = onClose)
+                }
             }
         }
 
@@ -1141,10 +1161,9 @@ fun VideoPlayerOverlay(
                     )
                 }
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = "${YouTubeParser.formatDuration(positionMs / 1000L).ifEmpty { "00:00" }} / ${YouTubeParser.formatDuration(durationMs / 1000L).ifEmpty { "--:--" }}",
@@ -1153,7 +1172,12 @@ fun VideoPlayerOverlay(
                         color = KairoColors.Muted,
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         // Explicit -10s / +10s seek buttons for accessible & one-handed HUD control
                         Box(
                             modifier = Modifier

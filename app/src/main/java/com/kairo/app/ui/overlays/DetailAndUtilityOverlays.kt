@@ -11,6 +11,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -571,6 +574,17 @@ fun SettingsOverlay(
                     }
                     if (settings.audioQuality == AudioQuality.HIFI) {
                         var endpointDraft by remember(settings.musicEndpoint) { mutableStateOf(settings.musicEndpoint) }
+                        var hifiUrlError by remember(settings.musicEndpoint) { mutableStateOf<String?>(null) }
+                        val submitHiFiEndpoint: () -> Unit = {
+                            val trimmed = endpointDraft.trim()
+                            val valid = trimmed.isEmpty() || trimmed.startsWith("http://") || trimmed.startsWith("https://")
+                            if (!valid) {
+                                hifiUrlError = "Informe uma URL começando com http:// ou https://."
+                            } else {
+                                hifiUrlError = null
+                                onSetMusicEndpoint(trimmed)
+                            }
+                        }
                         Text(
                             text = "Servidor HiFi / OpenSubsonic (Opcional)",
                             fontFamily = InterFamily,
@@ -580,26 +594,43 @@ fun SettingsOverlay(
                         )
                         KairoSearchBar(
                             value = endpointDraft,
-                            onValueChange = { endpointDraft = it },
+                            onValueChange = {
+                                endpointDraft = it
+                                hifiUrlError = null
+                            },
                             placeholder = "Auto ou https://seu-hifi.vercel.app",
-                            onSubmit = { onSetMusicEndpoint(endpointDraft) },
+                            onSubmit = submitHiFiEndpoint,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("SALVAR URL", accentActive = true) {
-                                    onSetMusicEndpoint(endpointDraft)
-                                }
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip(if (hifiTesting) "TESTANDO..." else "TESTAR HIFI") {
-                                    if (!hifiTesting) onTestHifiConnection(endpointDraft)
-                                }
-                            }
+                        hifiUrlError?.let { err ->
+                            Text(
+                                text = err,
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.ErrorText,
+                            )
                         }
-                        if (endpointDraft.isNotBlank() || settings.musicEndpoint.isNotBlank()) {
-                            KairoActionChip("LIMPAR E USAR AUTOMÁTICO") {
-                                endpointDraft = ""
-                                onSetMusicEndpoint("")
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            KairoActionChip("SALVAR URL", accentActive = true, onClick = submitHiFiEndpoint)
+                            KairoActionChip(if (hifiTesting) "TESTANDO..." else "TESTAR HIFI") {
+                                val trimmed = endpointDraft.trim()
+                                val valid = trimmed.isEmpty() || trimmed.startsWith("http://") || trimmed.startsWith("https://")
+                                if (!valid) {
+                                    hifiUrlError = "Informe uma URL começando com http:// ou https://."
+                                } else if (!hifiTesting) {
+                                    hifiUrlError = null
+                                    onTestHifiConnection(trimmed)
+                                }
+                            }
+                            if (endpointDraft.isNotBlank() || settings.musicEndpoint.isNotBlank()) {
+                                KairoActionChip("LIMPAR E USAR AUTOMÁTICO") {
+                                    endpointDraft = ""
+                                    hifiUrlError = null
+                                    onSetMusicEndpoint("")
+                                }
                             }
                         }
                         if (hifiTestResult != null) {
@@ -944,6 +975,17 @@ fun SettingsOverlay(
                     var rcEndpointDraft by remember(settings.redecanaisEndpoint) {
                         mutableStateOf(settings.redecanaisEndpoint)
                     }
+                    var rcUrlError by remember(settings.redecanaisEndpoint) { mutableStateOf<String?>(null) }
+                    val submitRedeCanais: () -> Unit = {
+                        val trimmed = rcEndpointDraft.trim()
+                        val valid = trimmed.isEmpty() || trimmed.startsWith("http://") || trimmed.startsWith("https://")
+                        if (!valid) {
+                            rcUrlError = "Informe uma URL começando com http:// ou https://."
+                        } else {
+                            rcUrlError = null
+                            onSetRedeCanaisEndpoint(trimmed)
+                        }
+                    }
                     Text(
                         text = "Domínio RedeCanais (aba Cine)",
                         fontFamily = InterFamily,
@@ -959,15 +1001,31 @@ fun SettingsOverlay(
                     )
                     KairoSearchBar(
                         value = rcEndpointDraft,
-                        onValueChange = { rcEndpointDraft = it },
+                        onValueChange = {
+                            rcEndpointDraft = it
+                            rcUrlError = null
+                        },
                         placeholder = "https://www.redecanais.is",
-                        onSubmit = { onSetRedeCanaisEndpoint(rcEndpointDraft) },
+                        onSubmit = submitRedeCanais,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KairoActionChip("SALVAR DOMÍNIO") { onSetRedeCanaisEndpoint(rcEndpointDraft) }
+                    rcUrlError?.let { err ->
+                        Text(
+                            text = err,
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = KairoColors.ErrorText,
+                        )
+                    }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KairoActionChip("SALVAR DOMÍNIO", onClick = submitRedeCanais)
                         if (rcEndpointDraft.isNotBlank() || settings.redecanaisEndpoint.isNotBlank()) {
                             KairoActionChip("RESTAURAR PADRÃO") {
                                 rcEndpointDraft = ""
+                                rcUrlError = null
                                 onSetRedeCanaisEndpoint("")
                             }
                         }
@@ -1066,36 +1124,34 @@ fun SettingsOverlay(
                             KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR MANGÁS") {
-                                pendingConfirm = PendingConfirmAction(
-                                    title = "Apagar mangás offline?",
-                                    message = "Todos os capítulos baixados (${formatBytes(storageStats.mangaBytes)}) serão removidos do aparelho.",
-                                    confirmLabel = "Apagar mangás",
-                                    onConfirm = onClearMangaDownloads,
-                                )
-                            }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KairoActionChip("APAGAR MANGÁS") {
+                            pendingConfirm = PendingConfirmAction(
+                                title = "Apagar mangás offline?",
+                                message = "Todos os capítulos baixados (${formatBytes(storageStats.mangaBytes)}) serão removidos do aparelho.",
+                                confirmLabel = "Apagar mangás",
+                                onConfirm = onClearMangaDownloads,
+                            )
                         }
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR ANIMES") {
-                                pendingConfirm = PendingConfirmAction(
-                                    title = "Apagar animes offline?",
-                                    message = "Todos os episódios salvos em cache (${formatBytes(storageStats.animeBytes)}) serão removidos do aparelho.",
-                                    confirmLabel = "Apagar animes",
-                                    onConfirm = onClearAnimeDownloads,
-                                )
-                            }
+                        KairoActionChip("APAGAR ANIMES") {
+                            pendingConfirm = PendingConfirmAction(
+                                title = "Apagar animes offline?",
+                                message = "Todos os episódios salvos em cache (${formatBytes(storageStats.animeBytes)}) serão removidos do aparelho.",
+                                confirmLabel = "Apagar animes",
+                                onConfirm = onClearAnimeDownloads,
+                            )
                         }
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("APAGAR MÚSICAS") {
-                                pendingConfirm = PendingConfirmAction(
-                                    title = "Apagar músicas offline?",
-                                    message = "Todas as faixas e podcasts baixados (${formatBytes(storageStats.audioBytes)}) serão removidos do aparelho.",
-                                    confirmLabel = "Apagar músicas",
-                                    onConfirm = onClearAudioDownloads,
-                                )
-                            }
+                        KairoActionChip("APAGAR MÚSICAS") {
+                            pendingConfirm = PendingConfirmAction(
+                                title = "Apagar músicas offline?",
+                                message = "Todas as faixas e podcasts baixados (${formatBytes(storageStats.audioBytes)}) serão removidos do aparelho.",
+                                confirmLabel = "Apagar músicas",
+                                onConfirm = onClearAudioDownloads,
+                            )
                         }
                     }
                     KairoActionChip("APAGAR TODOS OS DOWNLOADS", accentActive = true) {
@@ -1887,19 +1943,16 @@ fun MangaDetailOverlay(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Capítulos (${orderedChapters.size})",
-                            fontFamily = InterFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = KairoColors.Text,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val largeFontScale = LocalDensity.current.fontScale >= 1.3f
+                    val offlineChapterIdsHere = detail.chapters
+                        .map { it.id }
+                        .filter { downloadedChapterIds.contains(it) }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    val chapterActions: @Composable () -> Unit = {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             if (detail.chapters.size > 1) {
                                 KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
                                     sortAsc = !sortAsc
@@ -1908,15 +1961,43 @@ fun MangaDetailOverlay(
                             if (chaptersAsc.isNotEmpty()) {
                                 KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
                             }
-                            val offlineChapterIdsHere = detail.chapters
-                                .map { it.id }
-                                .filter { downloadedChapterIds.contains(it) }
                             if (offlineChapterIdsHere.isNotEmpty()) {
                                 KairoActionChip(
                                     label = "LIMPAR (${offlineChapterIdsHere.size})",
                                     onClick = { confirmClearChapters = offlineChapterIdsHere },
                                 )
                             }
+                        }
+                    }
+                    if (largeFontScale) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Capítulos (${orderedChapters.size})",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = KairoColors.Text,
+                            )
+                            chapterActions()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Capítulos (${orderedChapters.size})",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = KairoColors.Text,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            chapterActions()
                         }
                     }
                     if (detail.chapters.size > 12) {

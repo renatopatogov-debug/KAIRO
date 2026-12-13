@@ -92,6 +92,7 @@ import com.kairo.app.ui.components.KairoProgressBar
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.PosterArtCard
 import com.kairo.app.ui.components.formatBytes
+import com.kairo.app.ui.components.kairoFocusRing
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
@@ -771,7 +772,11 @@ fun YouTubeTabView(
             3 -> {
                 if (combinedQueue.isEmpty()) {
                     item {
-                        EmptyBox("Sua Fila / Assistir Mais Tarde está vazia. Adicione vídeos na busca ou conecte sua Conta Google.")
+                        EmptyBox(
+                            message = "Sua Fila / Assistir Mais Tarde está vazia. Adicione vídeos na busca ou conecte sua Conta Google.",
+                            actionLabel = "BUSCAR VÍDEOS",
+                            onAction = { subTab = 0 },
+                        )
                     }
                 } else {
                     items(combinedQueue, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
@@ -810,7 +815,13 @@ fun YouTubeTabView(
                     }
                 }
                 if (combinedHistory.isEmpty()) {
-                    item { EmptyBox("Nenhum vídeo no histórico ainda.") }
+                    item {
+                        EmptyBox(
+                            message = "Nenhum vídeo no histórico ainda.",
+                            actionLabel = "BUSCAR VÍDEOS",
+                            onAction = { subTab = 0 },
+                        )
+                    }
                 } else {
                     items(combinedHistory, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                         val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
@@ -1625,6 +1636,7 @@ fun TrackRowItem(
             .clip(RoundedCornerShape(10.dp))
             .background(if (isCurrent) accent.copy(alpha = 0.14f) else KairoColors.Surface)
             .border(1.dp, if (isCurrent) accent else KairoColors.Line, RoundedCornerShape(10.dp))
+            .kairoFocusRing(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1728,6 +1740,7 @@ fun KairoFilterChip(
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) accent.copy(alpha = 0.16f) else KairoColors.Surface)
             .border(1.dp, if (selected) accent else KairoColors.Line, RoundedCornerShape(8.dp))
+            .kairoFocusRing(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -1755,6 +1768,7 @@ fun KairoActionChip(
             .clip(RoundedCornerShape(8.dp))
             .background(if (accentActive) accent.copy(alpha = 0.16f) else KairoColors.Surface2)
             .border(1.dp, if (accentActive) accent else KairoColors.LineStrong, RoundedCornerShape(8.dp))
+            .kairoFocusRing(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

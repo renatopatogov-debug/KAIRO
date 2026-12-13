@@ -61,9 +61,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -76,6 +78,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -262,6 +265,18 @@ fun KairoHeader(
 }
 
 @Composable
+fun Modifier.kairoFocusRing(
+    shape: Shape = RoundedCornerShape(10.dp),
+    borderWidth: Dp = 2.dp,
+): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val accent = LocalKairoAccent.current
+    return this
+        .onFocusChanged { focused = it.isFocused || it.hasFocus }
+        .then(if (focused) Modifier.border(borderWidth, accent, shape) else Modifier)
+}
+
+@Composable
 fun HeaderIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -273,6 +288,7 @@ fun HeaderIconButton(
             .clip(RoundedCornerShape(10.dp))
             .background(KairoColors.Surface)
             .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+            .kairoFocusRing(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -644,6 +660,7 @@ fun KairoBottomNav(
                                 stateDescription = if (count > 0) "$count itens offline" else "Sem itens offline"
                             }
                         }
+                        .kairoFocusRing(RoundedCornerShape(10.dp))
                         .clickable {
                             val now = System.currentTimeMillis()
                             if (isActive && tab == lastTapTab && now - lastTapTimeMs < 400L) {
@@ -735,6 +752,7 @@ fun PosterArtCard(
             .clip(RoundedCornerShape(12.dp))
             .background(KairoColors.Surface)
             .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+            .kairoFocusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
     ) {
         Box(

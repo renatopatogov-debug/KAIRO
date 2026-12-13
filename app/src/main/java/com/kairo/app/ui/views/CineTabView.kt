@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import java.util.Locale
 import com.kairo.app.model.CineCategory
 import com.kairo.app.model.CineDetailData
 import com.kairo.app.model.CineEpisode
@@ -441,7 +442,7 @@ fun CineDetailOverlay(
                             ?.let { add("Original" to it) }
                         item.year?.let { add("Ano" to it.toString()) }
                         item.runtimeMinutes?.let { add("Duração" to if (item.isMovie) "$it min" else "$it min / ep") }
-                        item.rating?.let { add("Avaliação" to "★ ${"%.1f".format(it)}") }
+                        item.rating?.let { add("Avaliação" to "★ ${String.format(Locale.ROOT, "%.1f", it)}") }
                         listOfNotNull(item.audioLabel, item.quality).takeIf { it.isNotEmpty() }
                             ?.let { add("Áudio / Vídeo" to it.joinToString(" · ")) }
                         if (item.platforms.isNotEmpty()) add("Catálogo" to item.platforms.joinToString(", "))

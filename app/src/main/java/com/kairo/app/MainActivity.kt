@@ -18,6 +18,9 @@ import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -64,6 +67,7 @@ import com.kairo.app.ui.overlays.TomatoLoginOverlay
 import com.kairo.app.ui.overlays.VideoPlayerOverlay
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.KairoTheme
+import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.views.CineDetailOverlay
 import com.kairo.app.ui.views.CineTabView
 import com.kairo.app.ui.views.HomeTabView
@@ -266,6 +270,24 @@ private fun KairoRootScreen(
     val podcastLoading by viewModel.podcastLoading.collectAsState()
     val selectedPodcastShow by viewModel.selectedPodcastShow.collectAsState()
     val podcastDetailLoading by viewModel.podcastDetailLoading.collectAsState()
+    val lowPower = LocalKairoLowPower.current
+
+    // Derived library lookup sets memoized outside overlay recompositions
+    val likedTrackIds = remember(library.savedTracks) {
+        library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
+    }
+    val downloadedAudioIds = remember(library.downloadedAudio) {
+        library.downloadedAudio.map { it.trackId }.toSet()
+    }
+    val downloadedAnimeEpIds = remember(library.downloadedAnimes) {
+        library.downloadedAnimes.map { it.episodeId }.toSet()
+    }
+    val downloadedMangaIds = remember(library.downloadedChapters) {
+        library.downloadedChapters.map { it.chapterId }.toSet()
+    }
+    val youtubeQueueIds = remember(library.youtubeQueue) {
+        library.youtubeQueue.map { it.videoId }.toSet()
+    }
 
     // Scroll preservation per tab
     val homeListState = rememberLazyListState()
@@ -546,14 +568,12 @@ private fun KairoRootScreen(
         }
 
         // Music Artist Detail Overlay (rendered beneath Playlist/Album detail so opening an album stacks cleanly)
-        selectedMusicArtist?.let { artist ->
-            val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
-            val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
+        KairoFadeModelOverlay(model = selectedMusicArtist, lowPower = lowPower) { artist ->
             MusicArtistDetailOverlay(
                 artist = artist,
                 isLoading = musicArtistLoading,
                 audioState = audioState,
-                likedIds = likedIds,
+                likedIds = likedTrackIds,
                 downloadedIds = downloadedAudioIds,
                 downloadingIds = audioDownloadingIds,
                 onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
@@ -572,14 +592,13 @@ private fun KairoRootScreen(
         }
 
         // YouTube Channel Detail Overlay
-        selectedYouTubeChannel?.let { detail ->
-            val queueIds = library.youtubeQueue.map { it.videoId }.toSet()
+        KairoFadeModelOverlay(model = selectedYouTubeChannel, lowPower = lowPower) { detail ->
             val followed = library.followedChannels.any { it.channelId == detail.channel.channelId }
             YouTubeChannelDetailOverlay(
                 detail = detail,
                 isLoading = ytChannelLoading,
                 isFollowed = followed,
-                queueVideoIds = queueIds,
+                queueVideoIds = youtubeQueueIds,
                 onToggleFollow = { viewModel.toggleFollowChannel(detail.channel) },
                 onPlayVideo = { viewModel.playYouTubeVideo(it) },
                 onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
@@ -588,14 +607,12 @@ private fun KairoRootScreen(
         }
 
         // Music Playlist / Album Detail Overlay
-        activeMusicCollection?.let { col ->
-            val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
-            val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
+        KairoFadeModelOverlay(model = activeMusicCollection, lowPower = lowPower) { col ->
             MusicPlaylistDetailOverlay(
                 collection = col,
                 isLoading = musicCollectionLoading,
                 audioState = audioState,
-                likedIds = likedIds,
+                likedIds = likedTrackIds,
                 downloadedIds = downloadedAudioIds,
                 downloadingIds = audioDownloadingIds,
                 onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
@@ -621,13 +638,13 @@ private fun KairoRootScreen(
         }
 
         // Busca Global (Omni-Search) — detalhes abertos a partir daqui ficam por cima
-        if (omniSearchOpen) {
+        KairoFadeOverlay(visible = omniSearchOpen, lowPower = lowPower) {
             OmniSearchOverlay(
                 state = omniResults,
                 activeTab = activeTab,
                 offlineMode = offlineMode,
                 currentTrackId = audioState.currentTrack?.id,
-                downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet(),
+                downloadedAudioIds = downloadedAudioIds,
                 recentSearches = library.recentOmniSearches,
                 onQueryChange = { viewModel.runOmniSearch(it) },
                 onRetry = { viewModel.runOmniSearch(it) },
@@ -654,16 +671,14 @@ private fun KairoRootScreen(
         }
 
         // Podcast Show Detail Overlay
-        selectedPodcastShow?.let { (show, episodes) ->
-            val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
-            val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
+        KairoFadeModelOverlay(model = selectedPodcastShow, lowPower = lowPower) { (show, episodes) ->
             PodcastShowDetailOverlay(
                 show = show,
                 episodes = episodes,
                 isLoading = podcastDetailLoading,
                 isSubscribed = library.subscribedPodcasts.any { it.browseId == show.browseId },
                 audioState = audioState,
-                likedIds = likedIds,
+                likedIds = likedTrackIds,
                 downloadedIds = downloadedAudioIds,
                 downloadingIds = audioDownloadingIds,
                 podcastProgress = library.podcastProgress,
@@ -677,14 +692,13 @@ private fun KairoRootScreen(
         }
 
         // Detail Overlays (Anime & Manga)
-        selectedAnime?.let { detail ->
-            val downloadedEpIds = library.downloadedAnimes.map { it.episodeId }.toSet()
+        KairoFadeModelOverlay(model = selectedAnime, lowPower = lowPower) { detail ->
             AnimeDetailOverlay(
                 detail = detail,
                 isLoading = animeDetailLoading,
                 errorMessage = animeDetailError,
                 isFavorite = library.favorites.any { it.id == detail.anime.id },
-                downloadedEpisodeIds = downloadedEpIds,
+                downloadedEpisodeIds = downloadedAnimeEpIds,
                 downloadProgress = animeDownloadProgress,
                 onRetry = { viewModel.retryAnimeDetail() },
                 onToggleFavorite = { viewModel.toggleFavoriteAnime(detail.anime) },
@@ -697,7 +711,7 @@ private fun KairoRootScreen(
             )
         }
 
-        selectedCine?.let { detail ->
+        KairoFadeModelOverlay(model = selectedCine, lowPower = lowPower) { detail ->
             CineDetailOverlay(
                 detail = detail,
                 isLoading = cineDetailLoading,
@@ -711,14 +725,13 @@ private fun KairoRootScreen(
             )
         }
 
-        selectedManga?.let { detail ->
-            val downloadedIds = library.downloadedChapters.map { it.chapterId }.toSet()
+        KairoFadeModelOverlay(model = selectedManga, lowPower = lowPower) { detail ->
             MangaDetailOverlay(
                 detail = detail,
                 isLoading = mangaDetailLoading,
                 errorMessage = mangaDetailError,
                 isFavorite = library.favorites.any { it.id == detail.manga.id },
-                downloadedChapterIds = downloadedIds,
+                downloadedChapterIds = downloadedMangaIds,
                 downloadProgress = mangaProgress,
                 onRetry = { viewModel.retryMangaDetail() },
                 onToggleFavorite = { viewModel.toggleFavoriteManga(detail.manga) },
@@ -735,7 +748,7 @@ private fun KairoRootScreen(
                 onDownloadNext5 = { asc ->
                     val savedId = viewModel.store.getMangaProgress(detail.manga.id)?.mangaChapterId
                     val idxAfterRead = savedId?.let { id -> asc.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }?.plus(1)
-                    val firstUnreadIdx = asc.indexOfFirst { !downloadedIds.contains(it.id) }.coerceAtLeast(0)
+                    val firstUnreadIdx = asc.indexOfFirst { !downloadedMangaIds.contains(it.id) }.coerceAtLeast(0)
                     val startIdx = idxAfterRead ?: firstUnreadIdx
                     viewModel.offlineManager.downloadNextChapters(detail.manga.id, detail.manga.title, detail.manga.coverUrl, asc, startIdx, 5)
                 },
@@ -747,7 +760,7 @@ private fun KairoRootScreen(
         }
 
         // Minimal Settings Overlay
-        if (settingsOpen) {
+        KairoFadeOverlay(visible = settingsOpen, lowPower = lowPower) {
             SettingsOverlay(
                 settings = settings,
                 googleAccount = googleAccount,
@@ -816,7 +829,7 @@ private fun KairoRootScreen(
         }
 
         // Google Account Login WebView Overlay
-        if (googleLoginOpen) {
+        KairoFadeOverlay(visible = googleLoginOpen, lowPower = lowPower) {
             GoogleLoginOverlay(
                 onLoginSuccess = { cookie -> viewModel.onGoogleLoginSuccess(cookie) },
                 onClose = { viewModel.closeGoogleLogin() },
@@ -824,7 +837,7 @@ private fun KairoRootScreen(
         }
 
         // Tomato Account Login Overlay (hCaptcha + Auth v3 or Manual Token)
-        if (tomatoLoginOpen) {
+        KairoFadeOverlay(visible = tomatoLoginOpen, lowPower = lowPower) {
             TomatoLoginOverlay(
                 isBusy = tomatoAuthBusy,
                 statusMessage = tomatoAuthMessage,
@@ -837,15 +850,13 @@ private fun KairoRootScreen(
         // Full Display Music Player Overlay (slides up from Mini-Player)
         AnimatedVisibility(
             visible = fullPlayerVisible,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it }),
+            enter = if (lowPower) EnterTransition.None else slideInVertically(initialOffsetY = { it }),
+            exit = if (lowPower) ExitTransition.None else slideOutVertically(targetOffsetY = { it }),
         ) {
-            val likedIds = library.savedTracks.filter { it.isLiked }.map { it.id }.toSet()
-            val downloadedAudioIds = library.downloadedAudio.map { it.trackId }.toSet()
             FullMusicPlayerOverlay(
                 audio = audioState,
                 accentChoice = settings.accent,
-                likedTrackIds = likedIds,
+                likedTrackIds = likedTrackIds,
                 downloadedTrackIds = downloadedAudioIds,
                 downloadingTrackIds = audioDownloadingIds,
                 onTogglePlay = { viewModel.mediaManager.toggleAudio() },
@@ -945,5 +956,39 @@ private fun KairoRootScreen(
                 isError = toastIsError,
             )
         }
+    }
+}
+
+@Composable
+private fun KairoFadeOverlay(
+    visible: Boolean,
+    lowPower: Boolean,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (lowPower) EnterTransition.None else fadeIn(tween(160)),
+        exit = if (lowPower) ExitTransition.None else fadeOut(tween(130)),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun <T> KairoFadeModelOverlay(
+    model: T?,
+    lowPower: Boolean,
+    content: @Composable (T) -> Unit,
+) {
+    var lastNonNull by remember { mutableStateOf(model) }
+    if (model != null) {
+        lastNonNull = model
+    }
+    AnimatedVisibility(
+        visible = model != null,
+        enter = if (lowPower) EnterTransition.None else fadeIn(tween(160)),
+        exit = if (lowPower) ExitTransition.None else fadeOut(tween(130)),
+    ) {
+        lastNonNull?.let { content(it) }
     }
 }
