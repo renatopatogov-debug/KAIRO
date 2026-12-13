@@ -550,6 +550,8 @@ fun YouTubeTabView(
     feed: List<YouTubeVideo>,
     accountHistory: List<YouTubeVideo>,
     accountWatchLater: List<YouTubeVideo>,
+    accountLikedVideos: List<YouTubeVideo> = emptyList(),
+    accountChannels: List<FollowedChannel> = emptyList(),
     searchResults: List<YouTubeVideo>,
     channelResults: List<FollowedChannel>,
     recentSearches: List<String> = emptyList(),
@@ -573,6 +575,7 @@ fun YouTubeTabView(
     var subTab by rememberSaveable {
         mutableIntStateOf(if (googleConnected || library.followedChannels.isNotEmpty()) 1 else 0)
     }
+    val effectiveSubTab = if (subTab == 4 && !googleConnected && accountLikedVideos.isEmpty()) 1 else subTab
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val accent = LocalKairoAccent.current
@@ -583,6 +586,12 @@ fun YouTubeTabView(
     }
     val combinedQueue = remember(library.youtubeQueue, accountWatchLater) {
         (library.youtubeQueue + accountWatchLater).distinctBy { it.videoId }
+    }
+    val localChannelIds = remember(library.followedChannels) {
+        library.followedChannels.map { it.channelId }.toSet()
+    }
+    val combinedChannels = remember(library.followedChannels, accountChannels) {
+        (library.followedChannels + accountChannels).distinctBy { it.channelId }
     }
 
     LazyColumn(
@@ -635,21 +644,25 @@ fun YouTubeTabView(
                         },
                     )
                 }
+                val ytSubTabs = buildList {
+                    add(0 to "Buscar")
+                    add(1 to if (combinedChannels.isNotEmpty()) "Inscritos (${combinedChannels.size})" else "Inscritos")
+                    add(2 to "Histórico")
+                    add(3 to "Fila (${combinedQueue.size})")
+                    if (googleConnected || accountLikedVideos.isNotEmpty()) {
+                        add(4 to "Curtidos (${accountLikedVideos.size})")
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(
-                        "Buscar",
-                        "Inscritos",
-                        "Histórico",
-                        "Fila (${combinedQueue.size})",
-                    ).forEachIndexed { idx, label ->
+                    ytSubTabs.forEach { (idx, label) ->
                         KairoFilterChip(
                             label = label,
-                            selected = subTab == idx,
+                            selected = effectiveSubTab == idx,
                             onClick = { subTab = idx },
                         )
                     }
@@ -668,7 +681,7 @@ fun YouTubeTabView(
             return@LazyColumn
         }
 
-        when (subTab) {
+        when (effectiveSubTab) {
             0 -> {
                 if (recentSearches.isNotEmpty() && searchResults.isEmpty() && channelResults.isEmpty() && !isLoading) {
                     item {
@@ -836,9 +849,34 @@ fun YouTubeTabView(
                 }
             }
 
+            4 -> {
+                if (isLoading && accountLikedVideos.isEmpty()) {
+                    item { LoadingRow("Sincronizando vídeos curtidos...") }
+                } else if (accountLikedVideos.isEmpty()) {
+                    item {
+                        EmptyBox(
+                            message = "Nenhum vídeo curtido encontrado na conta Google.",
+                            actionLabel = "SINCRONIZAR",
+                            onAction = onRefreshFeed,
+                        )
+                    }
+                } else {
+                    items(accountLikedVideos, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
+                        val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
+                        YouTubeVideoCard(
+                            video = video,
+                            inQueue = inQueue,
+                            onPlay = { onPlayVideo(video) },
+                            onToggleQueue = { onToggleQueue(video) },
+                            onOpenChannel = { onOpenChannelFromVideo(video) },
+                        )
+                    }
+                }
+            }
+
             else -> {
                 // Inscritos (Conta Google + canais RSS locais)
-                if (!googleConnected && library.followedChannels.isEmpty()) {
+                if (!googleConnected && combinedChannels.isEmpty()) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -874,26 +912,28 @@ fun YouTubeTabView(
                         }
                     }
                 } else {
-                    if (library.followedChannels.isNotEmpty()) {
+                    if (combinedChannels.isNotEmpty()) {
                         item {
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                library.followedChannels.forEach { ch ->
+                                combinedChannels.forEach { ch ->
+                                    val isLocalChannel = localChannelIds.contains(ch.channelId)
                                     Row(
                                         modifier = Modifier
                                             .defaultMinSize(minHeight = 44.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(KairoColors.Surface)
                                             .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
-                                            .padding(start = 10.dp, end = 2.dp),
+                                            .padding(start = 10.dp, end = if (isLocalChannel) 2.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = 44.dp)
+                                                .kairoFocusRing(RoundedCornerShape(6.dp))
                                                 .clickable { onOpenChannel(ch) }
                                                 .padding(horizontal = 4.dp),
                                             contentAlignment = Alignment.CenterStart,
@@ -905,19 +945,22 @@ fun YouTubeTabView(
                                                 color = KairoColors.Text,
                                             )
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .clickable { onToggleFollow(ch) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Close,
-                                                contentDescription = "Deixar de seguir ${ch.name}",
-                                                tint = accentText,
-                                                modifier = Modifier.size(16.dp),
-                                            )
+                                        if (isLocalChannel) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .kairoFocusRing(RoundedCornerShape(6.dp))
+                                                    .clickable { onToggleFollow(ch) },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "Deixar de seguir ${ch.name}",
+                                                    tint = accentText,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1277,6 +1320,7 @@ fun AnimesTabView(
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
+    val effectiveSubTab = if (subTab == 4 && !googleConnected && accountLikedVideos.isEmpty()) 1 else subTab
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
 
@@ -1441,6 +1485,7 @@ fun MangasTabView(
     bottomPaddingDp: Int,
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Catálogo, 1: Lendo / Offline
+    val effectiveSubTab = if (subTab == 4 && !googleConnected && accountLikedVideos.isEmpty()) 1 else subTab
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
 

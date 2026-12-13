@@ -830,15 +830,38 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         return fetchAccountBrowseVideos("VLWL", cookieHeader)
     }
 
-    private suspend fun fetchAccountBrowseVideos(browseId: String, cookieHeader: String): List<YouTubeVideo> {
-        if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return emptyList()
+    suspend fun fetchAccountLikedVideos(cookieHeader: String): List<YouTubeVideo> {
+        return fetchAccountBrowseVideos("VLLL", cookieHeader)
+    }
+
+    suspend fun fetchAccountSubscribedChannels(cookieHeader: String): List<FollowedChannel> {
+        val out = ArrayList<FollowedChannel>()
+        postAuthedWebYouTube("browse", "FEchannels", cookieHeader)?.let { root ->
+            collectSubscribedChannels(root, out)
+        }
+        if (out.isEmpty()) {
+            postAuthedWebYouTube("guide", null, cookieHeader)?.let { root ->
+                collectSubscribedChannels(root, out)
+            }
+        }
+        return out.distinctBy { it.channelId }.take(120)
+    }
+
+    private suspend fun postAuthedWebYouTube(
+        endpoint: String,
+        browseId: String?,
+        cookieHeader: String,
+    ): JsonObject? {
+        if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return null
         val origin = "https://www.youtube.com"
         val authHeaders = SapisidAuth.buildAuthHeaders(cookieHeader, origin)
-        if (authHeaders.isEmpty()) return emptyList()
+        if (authHeaders.isEmpty()) return null
 
         val body = buildJsonObject {
             put("context", innertubeWebContext(getVisitorData()))
-            put("browseId", browseId)
+            if (!browseId.isNullOrBlank()) {
+                put("browseId", browseId)
+            }
         }.toString()
 
         val headers = LinkedHashMap<String, String>().apply {
@@ -849,13 +872,86 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         }
 
         val raw = runCatching {
-            http.postJsonDirect("$YT_WEB_API/browse?prettyPrint=false", body, headers = headers, timeoutMs = 8_000L)
-        }.getOrNull() ?: return emptyList()
+            http.postJsonDirect("$YT_WEB_API/$endpoint?prettyPrint=false", body, headers = headers, timeoutMs = 8_000L)
+        }.getOrNull() ?: return null
 
-        val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        return runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
+
+    private suspend fun fetchAccountBrowseVideos(browseId: String, cookieHeader: String): List<YouTubeVideo> {
+        val root = postAuthedWebYouTube("browse", browseId, cookieHeader) ?: return emptyList()
         val out = ArrayList<YouTubeVideo>()
         collectBrowseVideos(root, out)
         return out.distinctBy { it.videoId }.take(40)
+    }
+
+    private fun collectSubscribedChannels(el: JsonElement, out: MutableList<FollowedChannel>) {
+        when (el) {
+            is JsonObject -> {
+                val renderer = (el["channelRenderer"] as? JsonObject)
+                    ?: (el["gridChannelRenderer"] as? JsonObject)
+                    ?: (el["channelListItemRenderer"] as? JsonObject)
+                    ?: (el["compactChannelRenderer"] as? JsonObject)
+                if (renderer != null) {
+                    val navBrowseId = ((renderer["navigationEndpoint"] as? JsonObject)
+                        ?.get("browseEndpoint") as? JsonObject)
+                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    val cid = renderer["channelId"]?.jsonPrimitive?.contentOrNull
+                        ?: navBrowseId?.takeIf { it.startsWith("UC") }
+                    val name = readRunsText(renderer["title"] as? JsonObject)
+                        ?: readRunsText(renderer["displayName"] as? JsonObject)
+                    val avatar = ((renderer["thumbnail"] as? JsonObject)?.get("thumbnails") as? JsonArray)
+                        ?.lastOrNull()
+                        ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+                        ?.let { if (it.startsWith("//")) "https:$it" else it }
+                    val handle = ((renderer["navigationEndpoint"] as? JsonObject)
+                        ?.get("commandMetadata") as? JsonObject)
+                        ?.get("webCommandMetadata")
+                        ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+                        ?.trimStart('/')
+                    if (!cid.isNullOrBlank() && cid.startsWith("UC") && !name.isNullOrBlank()) {
+                        out.add(
+                            FollowedChannel(
+                                channelId = cid,
+                                name = name,
+                                handle = handle,
+                                avatarUrl = avatar,
+                            ),
+                        )
+                    }
+                    return
+                }
+
+                (el["guideEntryRenderer"] as? JsonObject)?.let { ge ->
+                    val cid = ((ge["navigationEndpoint"] as? JsonObject)
+                        ?.get("browseEndpoint") as? JsonObject)
+                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    val name = readRunsText(ge["formattedTitle"] as? JsonObject)
+                        ?: ge["accessibility"]?.let { acc ->
+                            ((acc as? JsonObject)?.get("accessibilityData") as? JsonObject)
+                                ?.get("label")?.jsonPrimitive?.contentOrNull
+                        }
+                    val avatar = ((ge["thumbnail"] as? JsonObject)?.get("thumbnails") as? JsonArray)
+                        ?.lastOrNull()
+                        ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
+                        ?.let { if (it.startsWith("//")) "https:$it" else it }
+                    if (!cid.isNullOrBlank() && cid.startsWith("UC") && !name.isNullOrBlank()) {
+                        out.add(
+                            FollowedChannel(
+                                channelId = cid,
+                                name = name,
+                                avatarUrl = avatar,
+                            ),
+                        )
+                    }
+                    return
+                }
+
+                el.values.forEach { collectSubscribedChannels(it, out) }
+            }
+            is JsonArray -> el.forEach { collectSubscribedChannels(it, out) }
+            else -> Unit
+        }
     }
 
     private fun collectBrowseVideos(el: JsonElement, out: MutableList<YouTubeVideo>) {

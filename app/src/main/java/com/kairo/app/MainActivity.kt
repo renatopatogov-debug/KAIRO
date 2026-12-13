@@ -223,6 +223,8 @@ private fun KairoRootScreen(
     val ytFeed by viewModel.ytFeed.collectAsState()
     val ytAccountHistory by viewModel.ytAccountHistory.collectAsState()
     val ytAccountWatchLater by viewModel.ytAccountWatchLater.collectAsState()
+    val ytAccountLikedVideos by viewModel.ytAccountLikedVideos.collectAsState()
+    val ytAccountChannels by viewModel.ytAccountChannels.collectAsState()
     val ytSearchResults by viewModel.ytSearchResults.collectAsState()
     val ytChannelResults by viewModel.ytChannelResults.collectAsState()
     val ytLoading by viewModel.ytLoading.collectAsState()
@@ -412,6 +414,8 @@ private fun KairoRootScreen(
                         feed = ytFeed,
                         accountHistory = ytAccountHistory,
                         accountWatchLater = ytAccountWatchLater,
+                        accountLikedVideos = ytAccountLikedVideos,
+                        accountChannels = ytAccountChannels,
                         searchResults = ytSearchResults,
                         channelResults = ytChannelResults,
                         recentSearches = library.recentYouTubeSearches,

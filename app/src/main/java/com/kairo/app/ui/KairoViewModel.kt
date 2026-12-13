@@ -202,6 +202,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val ytAccountHistory: StateFlow<List<YouTubeVideo>> = _ytAccountHistory.asStateFlow()
     private val _ytAccountWatchLater = MutableStateFlow<List<YouTubeVideo>>(emptyList())
     val ytAccountWatchLater: StateFlow<List<YouTubeVideo>> = _ytAccountWatchLater.asStateFlow()
+    private val _ytAccountLikedVideos = MutableStateFlow<List<YouTubeVideo>>(emptyList())
+    val ytAccountLikedVideos: StateFlow<List<YouTubeVideo>> = _ytAccountLikedVideos.asStateFlow()
+    private val _ytAccountChannels = MutableStateFlow<List<FollowedChannel>>(emptyList())
+    val ytAccountChannels: StateFlow<List<FollowedChannel>> = _ytAccountChannels.asStateFlow()
     private val _ytSearchResults = MutableStateFlow<List<YouTubeVideo>>(emptyList())
     val ytSearchResults: StateFlow<List<YouTubeVideo>> = _ytSearchResults.asStateFlow()
     private val _ytChannelResults = MutableStateFlow<List<FollowedChannel>>(emptyList())
@@ -447,6 +451,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         googleAuth.signOut()
         _ytAccountHistory.value = emptyList()
         _ytAccountWatchLater.value = emptyList()
+        _ytAccountLikedVideos.value = emptyList()
+        _ytAccountChannels.value = emptyList()
         _musicCloudPlaylists.value = emptyList()
         _musicAccountLikedTracks.value = emptyList()
         refreshYouTubeFeeds()
@@ -519,10 +525,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             coroutineScope {
                 val histTask = async { runCatching { app.youtubeProvider.fetchAccountHistory(cookie) }.getOrDefault(emptyList()) }
                 val wlTask = async { runCatching { app.youtubeProvider.fetchAccountWatchLater(cookie) }.getOrDefault(emptyList()) }
+                val likedVideosTask = async { runCatching { app.youtubeProvider.fetchAccountLikedVideos(cookie) }.getOrDefault(emptyList()) }
+                val channelsTask = async { runCatching { app.youtubeProvider.fetchAccountSubscribedChannels(cookie) }.getOrDefault(emptyList()) }
                 val plTask = async { runCatching { app.musicProvider.fetchAccountPlaylists(cookie) }.getOrDefault(emptyList()) }
                 val likedTask = async { runCatching { app.musicProvider.fetchAccountLikedSongs(cookie) }.getOrDefault(emptyList()) }
                 _ytAccountHistory.value = histTask.await()
                 _ytAccountWatchLater.value = wlTask.await()
+                _ytAccountLikedVideos.value = likedVideosTask.await()
+                _ytAccountChannels.value = channelsTask.await()
                 _musicCloudPlaylists.value = plTask.await()
                 _musicAccountLikedTracks.value = likedTask.await()
             }
