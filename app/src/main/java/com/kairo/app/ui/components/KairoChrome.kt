@@ -942,11 +942,13 @@ fun PosterArtCard(
                     ),
                 ),
         ) {
-            if (!imageUrl.isNullOrBlank()) {
+            var imageLoadFailed by remember(imageUrl) { mutableStateOf(false) }
+            if (!imageUrl.isNullOrBlank() && !imageLoadFailed) {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
+                    onError = { imageLoadFailed = true },
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -962,6 +964,24 @@ fun PosterArtCard(
                             ),
                         ),
                 )
+            } else {
+                val initials = title.trim().split(Regex("\\s+"))
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.take(1).uppercase() }
+                    .ifBlank { "K" }
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = initials,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        color = KairoColors.Muted.copy(alpha = 0.55f),
+                    )
+                }
             }
             if (!topLeftBadge.isNullOrBlank()) {
                 KairoBadge(

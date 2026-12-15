@@ -1193,13 +1193,15 @@ class MusicProvider(
         val cleanTitle = if (trackTitle.isNotBlank()) JioSaavnHelper.cleanTrackTitle(trackTitle, trackArtist) else ""
         val cleanArtist = if (trackArtist.isNotBlank()) JioSaavnHelper.cleanTrackArtist(trackArtist) else ""
         val deezerMeta = if (cleanTitle.isNotBlank() && quality != AudioQuality.DATA_SAVER) {
-            runCatching { fetchDeezerMeta(cleanTitle, cleanArtist, durationSec) }.getOrNull()
+            withTimeoutOrNull(1_100L) {
+                runCatching { fetchDeezerMeta(cleanTitle, cleanArtist, durationSec) }.getOrNull()
+            }
         } else null
         val matchTitle = deezerMeta?.title?.ifBlank { cleanTitle } ?: cleanTitle
         val matchArtist = deezerMeta?.artist?.ifBlank { cleanArtist } ?: cleanArtist
         val matchDuration = deezerMeta?.durationSec?.takeIf { it > 0L } ?: durationSec
 
-        // 1. HiFi automático (Add-on Opentune/BitChord, OpenSubsonic, hifi-api ou fallback público)
+        // 1. HiFi automático (Add-on Opentune/BitChord, OpenSubsonic, hifi-api ou fallback público em paralelo)
         var hifiFallbackNote: String? = null
         if (quality == AudioQuality.HIFI && matchTitle.isNotBlank()) {
             if (isUsableCustomEndpoint(customMusicEndpoint)) {
@@ -1211,30 +1213,54 @@ class MusicProvider(
                         preferSingleFileBts = preferSingleFileBts,
                         durationSec = matchDuration,
                         isrc = deezerMeta?.isrc,
-                        timeoutMs = 4_500L,
+                        timeoutMs = 3_800L,
                     )
                 }.getOrNull()
                 if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
                 hifiFallbackNote = "Add-on HiFi sem match/offline · Fallback"
             } else {
                 val now = System.currentTimeMillis()
-                for (publicHost in HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS) {
-                    val cooldown = publicHifiCooldownUntilMs[publicHost] ?: 0L
-                    if (now < cooldown) continue
-                    val hifi = runCatching {
-                        resolveViaHifiServer(
-                            endpoint = publicHost,
-                            trackTitle = matchTitle,
-                            trackArtist = matchArtist,
-                            preferSingleFileBts = preferSingleFileBts,
-                            durationSec = matchDuration,
-                            isrc = deezerMeta?.isrc,
-                            timeoutMs = 5_000L,
-                        )
-                    }.getOrNull()
-                    if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
-                    publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
+                val activeHosts = HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS.filter { host ->
+                    now >= (publicHifiCooldownUntilMs[host] ?: 0L)
                 }
+                val hifi = if (activeHosts.isNotEmpty()) {
+                    withTimeoutOrNull(2_800L) {
+                        coroutineScope {
+                            val jobs = activeHosts.map { publicHost ->
+                                async {
+                                    val res = runCatching {
+                                        resolveViaHifiServer(
+                                            endpoint = publicHost,
+                                            trackTitle = matchTitle,
+                                            trackArtist = matchArtist,
+                                            preferSingleFileBts = preferSingleFileBts,
+                                            durationSec = matchDuration,
+                                            isrc = deezerMeta?.isrc,
+                                            timeoutMs = 2_600L,
+                                        )
+                                    }.getOrNull()
+                                    if (res == null) {
+                                        publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
+                                    }
+                                    res
+                                }
+                            }
+                            var winner: ResolvedAudioStream? = null
+                            for (job in jobs) {
+                                val candidate = job.await()
+                                if (candidate != null && winner == null) {
+                                    winner = candidate
+                                    break
+                                }
+                            }
+                            jobs.forEach { if (it.isActive) it.cancel() }
+                            winner
+                        }
+                    }
+                } else {
+                    null
+                }
+                if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
                 hifiFallbackNote = "HiFi público indisponível · Configure Add-on nos Ajustes"
             }
         }

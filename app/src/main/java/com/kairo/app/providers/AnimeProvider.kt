@@ -55,9 +55,11 @@ object AnimeCoverHelper {
         val clean = raw?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return null
         val withoutQuery = clean.substringBefore('?').substringBefore('#')
         if (withoutQuery.endsWith("/")) return null
+        val lower = withoutQuery.lowercase()
+        // Known dead/403 scraper image hosts: force AniList/TVMaze fallback instead of blank box
+        if (lower.contains("gigaclass.top")) return null
         val lastSegment = withoutQuery.substringAfterLast('/')
         if (lastSegment.isBlank() || lastSegment.equals("images", ignoreCase = true) || !lastSegment.contains('.')) {
-            val lower = withoutQuery.lowercase()
             if (!lower.contains("googleusercontent") && !lower.contains("anilist") && !lower.contains("tmdb")) {
                 return null
             }
@@ -419,7 +421,7 @@ object AnimesTvsHelper {
                 title = title,
                 year = o["ano"]?.jsonPrimitive?.intOrNull,
                 synopsis = o["sinopse"]?.jsonPrimitive?.contentOrNull,
-                posterUrl = o["imagem"]?.jsonPrimitive?.contentOrNull,
+                posterUrl = AnimeCoverHelper.sanitizePosterUrl(o["imagem"]?.jsonPrimitive?.contentOrNull),
                 audioMix = audioMix,
                 genres = o["generos"]?.jsonPrimitive?.contentOrNull
                     ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
@@ -490,7 +492,7 @@ object AnimeFireHelper {
                 title = cleanTitle,
                 titleEn = titleEn,
                 synopsis = o["synopsis"]?.jsonPrimitive?.contentOrNull,
-                posterUrl = o["poster_src"]?.jsonPrimitive?.contentOrNull,
+                posterUrl = AnimeCoverHelper.sanitizePosterUrl(o["poster_src"]?.jsonPrimitive?.contentOrNull),
                 audioMix = parseAudioMix(o["audio"]?.jsonPrimitive?.contentOrNull),
             )
         }
@@ -520,7 +522,7 @@ object AnimeFireHelper {
             title = title ?: fallbackItem.title,
             titleEn = titleEn ?: fallbackItem.titleEn,
             synopsis = data["synopsis"]?.jsonPrimitive?.contentOrNull ?: fallbackItem.synopsis,
-            posterUrl = data["poster_src"]?.jsonPrimitive?.contentOrNull ?: fallbackItem.posterUrl,
+            posterUrl = AnimeCoverHelper.sanitizePosterUrl(data["poster_src"]?.jsonPrimitive?.contentOrNull) ?: fallbackItem.posterUrl,
             audioMix = parseAudioMix(data["audio"]?.jsonPrimitive?.contentOrNull) ?: fallbackItem.audioMix,
         )
         return AnimeDetailData(
@@ -765,7 +767,7 @@ class AnimeProvider(
                 merged.add(item)
             }
         }
-        return merged.take(limit)
+        return fillMissingCovers(merged.take(limit))
     }
 
     private suspend fun queryOtakuDetail(cid: Int, tid: Int?): JsonObject? {
@@ -1284,8 +1286,8 @@ class AnimeProvider(
 
     private suspend fun fillMissingCovers(items: List<AnimeItem>): List<AnimeItem> {
         if (items.none { it.posterUrl.isNullOrBlank() }) return items
-        val sem = Semaphore(6)
-        return withTimeoutOrNull(2_800L) {
+        val sem = Semaphore(8)
+        return withTimeoutOrNull(4_500L) {
             coroutineScope {
                 items.map { item ->
                     if (!item.posterUrl.isNullOrBlank()) {

@@ -401,6 +401,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
         appUpdateManager.checkForUpdates(silent = true)
         viewModelScope.launch {
+            delay(1_200L)
+            if (!offlineManager.offlineMode.value && _cineCatalog.value.isEmpty() && !_cineLoading.value) {
+                loadCineCatalog()
+            }
+        }
+        viewModelScope.launch {
             delay(2_500L)
             checkFavoriteReleases(manual = false)
         }

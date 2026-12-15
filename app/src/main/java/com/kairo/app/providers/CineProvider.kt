@@ -939,7 +939,7 @@ class CineProvider(private val http: KairoHttpClient) {
                     (t1.await() + t2.await()).distinctBy { it.id }.take(20)
                 }
             }
-            filterOutAnimes(rawItems, base)
+            filterOutAnimesFast(rawItems)
         }.orEmpty()
     }
 
@@ -956,7 +956,7 @@ class CineProvider(private val http: KairoHttpClient) {
         return http.cached(cacheKey, 4 * 60_000L) {
             val html = http.getText("$base/search.php?keywords=$encoded")
             val cards = RedeCanaisParser.parseCards(html, base)
-            filterOutAnimes(cards, base).take(limit)
+            filterOutAnimesFast(cards).take(limit)
         }.orEmpty()
     }
 
@@ -1120,29 +1120,14 @@ class CineProvider(private val http: KairoHttpClient) {
     }
 
     /**
-     * Excludes Anime items from Cine using the detail taxonomy check (`category_str` `36`/`76` or `/browse-animes`),
-     * caching parsed details so opening any resulting item afterward is instant.
+     * Fast non-blocking anime exclusion for catalog/search grids.
+     * Full taxonomy check (`isAnimeTagged`) still runs lazily when opening an item's detail.
      */
-    private suspend fun filterOutAnimes(items: List<CineItem>, baseUrl: String): List<CineItem> {
+    private fun filterOutAnimesFast(items: List<CineItem>): List<CineItem> {
         if (items.isEmpty()) return emptyList()
-        val sem = Semaphore(6)
-        return coroutineScope {
-            items.map { item ->
-                async {
-                    val detail = sem.withPermit {
-                        withTimeoutOrNull(4_500L) {
-                            runCatching { fetchDetail(item, baseUrl) }.getOrNull()
-                        }
-                    }
-                    if (detail == null) {
-                        item
-                    } else if (detail.isAnimeTagged) {
-                        null
-                    } else {
-                        detail.item
-                    }
-                }
-            }.awaitAll().filterNotNull()
+        return items.filterNot { item ->
+            val urlLower = item.pageUrl.lowercase()
+            urlLower.contains("/browse-animes") || urlLower.contains("animes-")
         }
     }
 
