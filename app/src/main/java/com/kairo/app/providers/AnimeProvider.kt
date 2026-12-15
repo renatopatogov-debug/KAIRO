@@ -56,8 +56,6 @@ object AnimeCoverHelper {
         val withoutQuery = clean.substringBefore('?').substringBefore('#')
         if (withoutQuery.endsWith("/")) return null
         val lower = withoutQuery.lowercase()
-        // Known dead/403 scraper image hosts: force AniList/TVMaze fallback instead of blank box
-        if (lower.contains("gigaclass.top")) return null
         val lastSegment = withoutQuery.substringAfterLast('/')
         if (lastSegment.isBlank() || lastSegment.equals("images", ignoreCase = true) || !lastSegment.contains('.')) {
             if (!lower.contains("googleusercontent") && !lower.contains("anilist") && !lower.contains("tmdb")) {
@@ -874,8 +872,8 @@ class AnimeProvider(
             }
 
             val baseAnime = (detailObj?.get("anime") as? JsonObject)?.let(::parseOtakulogiaItem) ?: item
-            val safePoster = AnimeCoverHelper.sanitizePosterUrl(baseAnime.posterUrl)
-                ?: alMedia?.coverUrl
+            val safePoster = alMedia?.coverUrl
+                ?: AnimeCoverHelper.sanitizePosterUrl(baseAnime.posterUrl)
                 ?: resolveCoverFallback(baseAnime.title, baseAnime.titleEn)
             val enrichedAnime = baseAnime.copy(
                 synopsis = baseAnime.synopsis ?: alMedia?.description,

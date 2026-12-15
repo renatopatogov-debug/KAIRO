@@ -16,7 +16,9 @@ import com.kairo.app.model.PodcastShow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -1226,8 +1228,9 @@ class MusicProvider(
                 val hifi = if (activeHosts.isNotEmpty()) {
                     withTimeoutOrNull(2_800L) {
                         coroutineScope {
+                            val channel = Channel<ResolvedAudioStream?>(activeHosts.size)
                             val jobs = activeHosts.map { publicHost ->
-                                async {
+                                launch {
                                     val res = runCatching {
                                         resolveViaHifiServer(
                                             endpoint = publicHost,
@@ -1242,18 +1245,19 @@ class MusicProvider(
                                     if (res == null) {
                                         publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
                                     }
-                                    res
+                                    channel.trySend(res)
                                 }
                             }
                             var winner: ResolvedAudioStream? = null
-                            for (job in jobs) {
-                                val candidate = job.await()
-                                if (candidate != null && winner == null) {
+                            for (i in activeHosts.indices) {
+                                val candidate = channel.receive()
+                                if (candidate != null) {
                                     winner = candidate
                                     break
                                 }
                             }
-                            jobs.forEach { if (it.isActive) it.cancel() }
+                            jobs.forEach { it.cancel() }
+                            channel.close()
                             winner
                         }
                     }
