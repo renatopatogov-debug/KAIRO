@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -52,6 +53,10 @@ class TtlMemoryCache(private val maxEntries: Int = 300) {
 
     fun remove(key: String) {
         map.remove(key)
+    }
+
+    fun removeByPrefix(prefix: String) {
+        map.keys.removeIf { it.startsWith(prefix) }
     }
 
     fun clear() = map.clear()
@@ -109,7 +114,11 @@ class KairoHttpClient(context: Context) {
     private data class CachedDns(val addresses: List<InetAddress>, val expiresAtMs: Long)
     private val dohCache = ConcurrentHashMap<String, CachedDns>()
 
-    private val sharedPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+    private val sharedPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+    private val sharedDispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 12
+    }
 
     private val bootstrapClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
@@ -175,6 +184,7 @@ class KairoHttpClient(context: Context) {
      */
     val directOkHttp: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
+        .dispatcher(sharedDispatcher)
         .dns(okhttp3.Dns.SYSTEM)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -188,6 +198,7 @@ class KairoHttpClient(context: Context) {
      */
     val okHttp: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
+        .dispatcher(sharedDispatcher)
         .cache(Cache(File(context.cacheDir, "http_cache"), 40L * 1024L * 1024L))
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)

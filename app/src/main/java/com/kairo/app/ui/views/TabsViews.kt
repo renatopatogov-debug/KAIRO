@@ -1212,6 +1212,7 @@ fun OtakuHubTabView(
     onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
     onDeleteDownloadedChapter: (String) -> Unit = {},
     onDeleteDownloadedAnime: (String) -> Unit = {},
+    onRecoverAnimeCover: (AnimeItem) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
@@ -1304,6 +1305,7 @@ fun OtakuHubTabView(
                     onOpenAnime = onOpenAnime,
                     onOpenDownloadedAnime = onOpenDownloadedAnime,
                     onDeleteDownloadedAnime = onDeleteDownloadedAnime,
+                    onRecoverCover = onRecoverAnimeCover,
                     onDisableOffline = onDisableOffline,
                     bottomPaddingDp = bottomPaddingDp,
                 )
@@ -1350,6 +1352,7 @@ fun OtakuHubTabView(
                         onOpenAnime = onOpenAnime,
                         onOpenDownloadedAnime = onOpenDownloadedAnime,
                         onDeleteDownloadedAnime = onDeleteDownloadedAnime,
+                        onRecoverCover = onRecoverAnimeCover,
                         onDisableOffline = onDisableOffline,
                         bottomPaddingDp = bottomPaddingDp,
                     )
@@ -1395,6 +1398,7 @@ fun AnimesTabView(
     onOpenAnime: (AnimeItem) -> Unit,
     onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
     onDeleteDownloadedAnime: (String) -> Unit = {},
+    onRecoverCover: (AnimeItem) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
@@ -1539,6 +1543,7 @@ fun AnimesTabView(
                     topLeftHot = anime.hasNewEpisode,
                     bottomLeftBadge = anime.score?.let { "★ ${it}%" },
                     onClick = { onOpenAnime(anime) },
+                    onImageError = { onRecoverCover(anime) },
                     modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
             }

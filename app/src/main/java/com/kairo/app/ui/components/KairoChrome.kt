@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,6 +95,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.PlaybackProgress
@@ -923,7 +926,19 @@ fun PosterArtCard(
     bottomLeftBadge: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onImageError: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val lowPower = LocalKairoLowPower.current
+    val imageRequest = remember(imageUrl, lowPower, context) {
+        imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(360, 480)
+                .crossfade(!lowPower)
+                .build()
+        }
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -943,12 +958,15 @@ fun PosterArtCard(
                 ),
         ) {
             var imageLoadFailed by remember(imageUrl) { mutableStateOf(false) }
-            if (!imageUrl.isNullOrBlank() && !imageLoadFailed) {
+            if (imageRequest != null && !imageLoadFailed) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageRequest,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
-                    onError = { imageLoadFailed = true },
+                    onError = {
+                        imageLoadFailed = true
+                        onImageError?.invoke()
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(

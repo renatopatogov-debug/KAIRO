@@ -1301,7 +1301,7 @@ class AnimeProvider(
         } ?: items
     }
 
-    private suspend fun resolveCoverFallback(title: String, titleEn: String?): String? {
+    suspend fun resolveCoverFallback(title: String, titleEn: String?): String? {
         val key = "otk:cover:${title.lowercase()}"
         return http.cached(key, 24 * 60 * 60_000L) {
             val anilistCover = runCatching { anilist.enrichAnime(title, titleEn)?.coverUrl }.getOrNull()

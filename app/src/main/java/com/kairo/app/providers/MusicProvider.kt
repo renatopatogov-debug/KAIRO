@@ -1192,21 +1192,80 @@ class MusicProvider(
         durationSec: Long = 0L,
         jiosaavn320Enabled: Boolean = true,
     ): ResolvedAudioStream? {
+        val epKey = customMusicEndpoint.trim().lowercase()
+        val ytEpKey = customYtEndpoint.trim().lowercase()
+        val streamCacheKey = "audio:stream:v1:$trackId:${quality.name}:$preferSingleFileBts:$jiosaavn320Enabled:$epKey:$ytEpKey"
+        http.cache.get<ResolvedAudioStream>(streamCacheKey)?.let { return it }
+
+        val resolved = resolveAudioStreamUncached(
+            trackId = trackId,
+            customMusicEndpoint = customMusicEndpoint,
+            customYtEndpoint = customYtEndpoint,
+            quality = quality,
+            trackTitle = trackTitle,
+            trackArtist = trackArtist,
+            preferSingleFileBts = preferSingleFileBts,
+            durationSec = durationSec,
+            jiosaavn320Enabled = jiosaavn320Enabled,
+        )
+        if (resolved != null) {
+            http.cache.put(streamCacheKey, resolved, 15 * 60_000L)
+        }
+        return resolved
+    }
+
+    private suspend fun resolveAudioStreamUncached(
+        trackId: String,
+        customMusicEndpoint: String,
+        customYtEndpoint: String,
+        quality: AudioQuality,
+        trackTitle: String,
+        trackArtist: String,
+        preferSingleFileBts: Boolean,
+        durationSec: Long,
+        jiosaavn320Enabled: Boolean,
+    ): ResolvedAudioStream? = coroutineScope {
         val cleanTitle = if (trackTitle.isNotBlank()) JioSaavnHelper.cleanTrackTitle(trackTitle, trackArtist) else ""
         val cleanArtist = if (trackArtist.isNotBlank()) JioSaavnHelper.cleanTrackArtist(trackArtist) else ""
-        val deezerMeta = if (cleanTitle.isNotBlank() && quality != AudioQuality.DATA_SAVER) {
-            withTimeoutOrNull(1_100L) {
+        val needsSaavn = jiosaavn320Enabled &&
+            (quality == AudioQuality.HIFI || quality == AudioQuality.HIGH) &&
+            cleanTitle.isNotBlank()
+        val needsHifi = quality == AudioQuality.HIFI && cleanTitle.isNotBlank()
+
+        // Start YouTube InnerTube resolution speculatively in parallel so fallback does not wait sequentially
+        val ytQuality = if (quality == AudioQuality.HIFI) AudioQuality.HIGH else quality
+        val ytDeferred = async {
+            runCatching { youtube.resolveAudioStream(trackId, customYtEndpoint, ytQuality) }.getOrNull()
+        }
+
+        val deezerMeta = if (cleanTitle.isNotBlank() && (needsHifi || needsSaavn)) {
+            withTimeoutOrNull(750L) {
                 runCatching { fetchDeezerMeta(cleanTitle, cleanArtist, durationSec) }.getOrNull()
             }
-        } else null
+        } else {
+            val cachedKey = "dz:meta:${cleanTitle.lowercase()}:${cleanArtist.lowercase()}:$durationSec"
+            if (cleanTitle.isNotBlank()) http.cache.get<DeezerTrackMeta>(cachedKey) else null
+        }
         val matchTitle = deezerMeta?.title?.ifBlank { cleanTitle } ?: cleanTitle
         val matchArtist = deezerMeta?.artist?.ifBlank { cleanArtist } ?: cleanArtist
         val matchDuration = deezerMeta?.durationSec?.takeIf { it > 0L } ?: durationSec
 
+        val hasCustomMusic = isUsableCustomEndpoint(customMusicEndpoint)
+        // Speculatively start JioSaavn alongside public HiFi race to cut fallback waterfall latency
+        val saavnDeferred = if (needsSaavn && !hasCustomMusic && matchTitle.isNotBlank()) {
+            async {
+                runCatching {
+                    resolveViaJioSaavn320(matchTitle, matchArtist, matchDuration)
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+
         // 1. HiFi automático (Add-on Opentune/BitChord, OpenSubsonic, hifi-api ou fallback público em paralelo)
         var hifiFallbackNote: String? = null
         if (quality == AudioQuality.HIFI && matchTitle.isNotBlank()) {
-            if (isUsableCustomEndpoint(customMusicEndpoint)) {
+            if (hasCustomMusic) {
                 val hifi = runCatching {
                     resolveViaHifiServer(
                         endpoint = customMusicEndpoint,
@@ -1215,10 +1274,14 @@ class MusicProvider(
                         preferSingleFileBts = preferSingleFileBts,
                         durationSec = matchDuration,
                         isrc = deezerMeta?.isrc,
-                        timeoutMs = 3_800L,
+                        timeoutMs = 3_500L,
                     )
                 }.getOrNull()
-                if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
+                if (hifi != null) {
+                    saavnDeferred?.cancel()
+                    ytDeferred.cancel()
+                    return@coroutineScope hifi.copy(isrc = deezerMeta?.isrc)
+                }
                 hifiFallbackNote = "Add-on HiFi sem match/offline · Fallback"
             } else {
                 val now = System.currentTimeMillis()
@@ -1226,7 +1289,7 @@ class MusicProvider(
                     now >= (publicHifiCooldownUntilMs[host] ?: 0L)
                 }
                 val hifi = if (activeHosts.isNotEmpty()) {
-                    withTimeoutOrNull(2_800L) {
+                    withTimeoutOrNull(2_400L) {
                         coroutineScope {
                             val channel = Channel<ResolvedAudioStream?>(activeHosts.size)
                             val jobs = activeHosts.map { publicHost ->
@@ -1239,7 +1302,7 @@ class MusicProvider(
                                             preferSingleFileBts = preferSingleFileBts,
                                             durationSec = matchDuration,
                                             isrc = deezerMeta?.isrc,
-                                            timeoutMs = 2_600L,
+                                            timeoutMs = 2_200L,
                                         )
                                     }.getOrNull()
                                     if (res == null) {
@@ -1264,31 +1327,35 @@ class MusicProvider(
                 } else {
                     null
                 }
-                if (hifi != null) return hifi.copy(isrc = deezerMeta?.isrc)
+                if (hifi != null) {
+                    saavnDeferred?.cancel()
+                    ytDeferred.cancel()
+                    return@coroutineScope hifi.copy(isrc = deezerMeta?.isrc)
+                }
                 hifiFallbackNote = "HiFi público indisponível · Configure Add-on nos Ajustes"
             }
         }
 
         // 2. Optional 320 kbps AAC upgrade via JioSaavn direto (strict title + artist + duration match)
-        if (jiosaavn320Enabled &&
-            (quality == AudioQuality.HIFI || quality == AudioQuality.HIGH) &&
-            matchTitle.isNotBlank()
-        ) {
-            val saavn = runCatching {
+        if (needsSaavn && matchTitle.isNotBlank()) {
+            val saavn = saavnDeferred?.await() ?: runCatching {
                 resolveViaJioSaavn320(matchTitle, matchArtist, matchDuration)
             }.getOrNull()
             if (saavn != null) {
-                return saavn.copy(
+                ytDeferred.cancel()
+                return@coroutineScope saavn.copy(
                     isrc = deezerMeta?.isrc,
                     hifiFallbackNote = if (quality == AudioQuality.HIFI && hifiFallbackNote != null) {
                         "HiFi indisponível · Usando Saavn 320k"
                     } else null,
                 )
             }
+        } else {
+            saavnDeferred?.cancel()
         }
 
         // 3. Optional self-hosted Metrolist/Vivi/FastAPI track endpoint
-        if (isUsableCustomEndpoint(customMusicEndpoint) && !HifiMusicHelper.isSubsonicEndpoint(customMusicEndpoint)) {
+        if (hasCustomMusic && !HifiMusicHelper.isSubsonicEndpoint(customMusicEndpoint)) {
             val base = customMusicEndpoint.trim().trimEnd('/').substringBefore('?')
             val customUrl = runCatching {
                 val raw = http.getTextDirect("$base/stream/$trackId", timeoutMs = 1_800L)
@@ -1298,7 +1365,8 @@ class MusicProvider(
                     ?: obj["audioUrl"]?.jsonPrimitive?.contentOrNull
             }.getOrNull()
             if (!customUrl.isNullOrBlank()) {
-                return ResolvedAudioStream(
+                ytDeferred.cancel()
+                return@coroutineScope ResolvedAudioStream(
                     url = customUrl,
                     codec = "CUSTOM",
                     bitrateKbps = 0,
@@ -1308,9 +1376,8 @@ class MusicProvider(
             }
         }
 
-        val ytQuality = if (quality == AudioQuality.HIFI) AudioQuality.HIGH else quality
-        val ytStream = youtube.resolveAudioStream(trackId, customYtEndpoint, ytQuality) ?: return null
-        return if (hifiFallbackNote != null) {
+        val ytStream = ytDeferred.await() ?: return@coroutineScope null
+        if (hifiFallbackNote != null) {
             ytStream.copy(
                 sourceLabel = "KAIRO AUDIO · YT FALLBACK",
                 hifiFallbackNote = hifiFallbackNote,
@@ -1593,6 +1660,7 @@ class MusicProvider(
     }
 
     fun invalidateAudioCache(trackId: String) {
+        http.cache.removeByPrefix("audio:stream:v1:$trackId:")
         youtube.invalidateAudioCache(trackId)
     }
 

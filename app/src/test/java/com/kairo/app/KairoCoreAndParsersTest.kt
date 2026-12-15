@@ -7,6 +7,7 @@ import com.kairo.app.core.MediaSessionCoordinator
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.SapisidAuth
 import com.kairo.app.core.TomatoAuthHelper
+import com.kairo.app.core.TtlMemoryCache
 import com.kairo.app.core.YoutubeChunkRangePlanner
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
@@ -744,5 +745,14 @@ class KairoCoreAndParsersTest {
         assertNotNull(fpCandidate)
         assertTrue(fpCandidate!!.isHls)
         assertEquals("plenoflu", fpCandidate.provider)
+
+        val memCache = TtlMemoryCache()
+        memCache.put("audio:stream:v1:abc:HIFI", "stream1", 60_000L)
+        memCache.put("audio:stream:v1:abc:HIGH", "stream2", 60_000L)
+        memCache.put("audio:stream:v1:xyz:HIFI", "stream3", 60_000L)
+        memCache.removeByPrefix("audio:stream:v1:abc:")
+        assertNull(memCache.get<String>("audio:stream:v1:abc:HIFI"))
+        assertNull(memCache.get<String>("audio:stream:v1:abc:HIGH"))
+        assertEquals("stream3", memCache.get<String>("audio:stream:v1:xyz:HIFI"))
     }
 }

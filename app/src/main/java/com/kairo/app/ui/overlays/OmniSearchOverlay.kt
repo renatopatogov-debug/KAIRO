@@ -126,6 +126,7 @@ fun OmniSearchOverlay(
     onPlayTrack: (List<MusicTrack>, Int) -> Unit,
     onPlayVideo: (YouTubeVideo) -> Unit,
     onOpenAnime: (AnimeItem) -> Unit,
+    onRecoverAnimeCover: (AnimeItem) -> Unit = {},
     onOpenCine: (CineItem) -> Unit = {},
     onOpenManga: (MangaItem) -> Unit,
     onClose: () -> Unit,
@@ -429,6 +430,7 @@ fun OmniSearchOverlay(
                                                 topLeftBadge = if (anime.hasNewEpisode) "NOVO EP" else null,
                                                 topLeftHot = anime.hasNewEpisode,
                                                 onClick = { onOpenAnime(anime) },
+                                                onImageError = { onRecoverAnimeCover(anime) },
                                             )
                                         }
                                     }

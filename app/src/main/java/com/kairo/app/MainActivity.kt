@@ -505,6 +505,7 @@ private fun KairoRootScreen(
                             onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
                             onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
                             onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+                            onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
                             onDisableOffline = { viewModel.toggleOfflineMode() },
                             bottomPaddingDp = contentBottomPaddingDp,
                         )
@@ -707,6 +708,7 @@ private fun KairoRootScreen(
                 onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
                 onPlayVideo = { viewModel.playYouTubeVideo(it) },
                 onOpenAnime = { viewModel.openAnimeDetail(it) },
+                onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
                 onOpenCine = { viewModel.openCineDetail(it) },
                 onOpenManga = { viewModel.openMangaDetail(it) },
                 onClose = { viewModel.closeOmniSearch() },

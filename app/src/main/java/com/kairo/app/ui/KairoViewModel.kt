@@ -317,6 +317,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var releaseCheckJob: Job? = null
     private var toastJob: Job? = null
+    private var initialWarmupJob: Job? = null
+    private var wasOfflineMode: Boolean? = null
+    private var ytInitialHydrated = false
+    private val animeCoverRecoveryAttempted = HashSet<String>()
 
     fun showToast(message: String, persistent: Boolean = false) {
         val clean = message.trim()
@@ -372,19 +376,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 if (redirected != _activeTab.value) {
                     _activeTab.value = redirected
                 }
+                val prevOffline = wasOfflineMode
+                wasOfflineMode = isOffline
+                if (!isOffline && !ytInitialHydrated && _ytFeed.value.isEmpty() && !_ytLoading.value &&
+                    (googleAuth.state.value.isConnected || store.library.value.followedChannels.isNotEmpty())
+                ) {
+                    ytInitialHydrated = true
+                    if (googleAuth.state.value.isConnected) syncGoogleAccount() else refreshYouTubeFeeds()
+                }
                 // Auto-hydrate catalogs when coming back online if they were empty during offline launch
-                if (!isOffline) {
-                    if (_animeCatalog.value.isEmpty() && !_animeLoading.value) loadAnimeCatalog(resetCategory = false)
-                    if (_animeCategories.value.isEmpty()) loadAnimeCategories()
-                    if (_activeTab.value == KairoTab.CINE && _cineCatalog.value.isEmpty() && !_cineLoading.value) {
-                        loadCineCatalog()
-                    }
-                    if (_mangaCatalog.value.isEmpty() && !_mangaLoading.value) loadMangaCatalog()
-                    if (_ytFeed.value.isEmpty() && !_ytLoading.value &&
-                        (googleAuth.state.value.isConnected || store.library.value.followedChannels.isNotEmpty())
-                    ) {
-                        if (googleAuth.state.value.isConnected) syncGoogleAccount() else refreshYouTubeFeeds()
-                    }
+                if (prevOffline == true && !isOffline) {
+                    loadInitialCatalogs()
                 }
             }
         }
@@ -392,22 +394,33 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadInitialCatalogs() {
-        loadAnimeCatalog(resetCategory = false)
-        loadAnimeCategories()
-        loadMangaCatalog()
-        refreshYouTubeFeeds()
+        if (offlineManager.offlineMode.value) return
         if (googleAuth.state.value.isConnected) {
+            ytInitialHydrated = true
             syncGoogleAccount()
+        } else if (store.library.value.followedChannels.isNotEmpty()) {
+            ytInitialHydrated = true
+            refreshYouTubeFeeds()
         }
-        appUpdateManager.checkForUpdates(silent = true)
-        viewModelScope.launch {
+        initialWarmupJob?.cancel()
+        initialWarmupJob = viewModelScope.launch {
+            delay(350L)
+            if (offlineManager.offlineMode.value) return@launch
+            if (_animeCatalog.value.isEmpty() && !_animeLoading.value) loadAnimeCatalog(resetCategory = false)
+            if (_animeCategories.value.isEmpty()) loadAnimeCategories()
+
+            delay(550L)
+            if (offlineManager.offlineMode.value) return@launch
+            if (_mangaCatalog.value.isEmpty() && !_mangaLoading.value) loadMangaCatalog()
+
+            delay(550L)
+            if (offlineManager.offlineMode.value) return@launch
+            if (_cineCatalog.value.isEmpty() && !_cineLoading.value) loadCineCatalog()
+
+            delay(750L)
+            appUpdateManager.checkForUpdates(silent = true)
+
             delay(1_200L)
-            if (!offlineManager.offlineMode.value && _cineCatalog.value.isEmpty() && !_cineLoading.value) {
-                loadCineCatalog()
-            }
-        }
-        viewModelScope.launch {
-            delay(2_500L)
             checkFavoriteReleases(manual = false)
         }
     }
@@ -416,8 +429,24 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tapNav(tab: KairoTab) {
         _activeTab.value = tab
-        if (tab == KairoTab.CINE && _cineCatalog.value.isEmpty() && !_cineLoading.value && !offlineManager.offlineMode.value) {
-            loadCineCatalog()
+        if (offlineManager.offlineMode.value) return
+        when (tab) {
+            KairoTab.OTAKU -> {
+                if (_animeCatalog.value.isEmpty() && !_animeLoading.value) loadAnimeCatalog(resetCategory = false)
+                if (_animeCategories.value.isEmpty()) loadAnimeCategories()
+                if (_mangaCatalog.value.isEmpty() && !_mangaLoading.value) loadMangaCatalog()
+            }
+            KairoTab.CINE -> {
+                if (_cineCatalog.value.isEmpty() && !_cineLoading.value) loadCineCatalog()
+            }
+            KairoTab.YOUTUBE -> {
+                if (_ytFeed.value.isEmpty() && !_ytLoading.value &&
+                    (googleAuth.state.value.isConnected || store.library.value.followedChannels.isNotEmpty())
+                ) {
+                    if (googleAuth.state.value.isConnected) syncGoogleAccount() else refreshYouTubeFeeds()
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -878,6 +907,43 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         else loadAnimeCatalog()
     }
 
+    fun recoverAnimeCover(anime: AnimeItem) {
+        if (offlineManager.offlineMode.value) return
+        if (!animeCoverRecoveryAttempted.add(anime.id)) return
+        viewModelScope.launch {
+            val recovered = runCatching {
+                app.animeProvider.resolveCoverFallback(anime.title, anime.titleEn)
+            }.getOrNull()
+            if (!recovered.isNullOrBlank() && recovered != anime.posterUrl) {
+                patchAnimePosterInState(anime.id, recovered)
+            }
+        }
+    }
+
+    private fun patchAnimePosterInState(animeId: String, posterUrl: String) {
+        if (posterUrl.isBlank()) return
+        val curCatalog = _animeCatalog.value
+        if (curCatalog.any { it.id == animeId && it.posterUrl != posterUrl }) {
+            _animeCatalog.value = curCatalog.map {
+                if (it.id == animeId) it.copy(posterUrl = posterUrl) else it
+            }
+        }
+        val curOmni = _omniSearch.value
+        if (curOmni.animes.any { it.id == animeId && it.posterUrl != posterUrl }) {
+            _omniSearch.value = curOmni.copy(
+                animes = curOmni.animes.map {
+                    if (it.id == animeId) it.copy(posterUrl = posterUrl) else it
+                },
+            )
+        }
+        val curSelected = _selectedAnime.value
+        if (curSelected != null && curSelected.anime.id == animeId && curSelected.anime.posterUrl != posterUrl) {
+            _selectedAnime.value = curSelected.copy(
+                anime = curSelected.anime.copy(posterUrl = posterUrl),
+            )
+        }
+    }
+
     fun openAnimeDetail(item: AnimeItem, upstreamTid: Int? = null) {
         lastAnimeDetailTarget = item to upstreamTid
         _animeDetailLoading.value = true
@@ -894,6 +960,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val detail = res.getOrNull()
             if (detail != null) {
                 _selectedAnime.value = detail
+                detail.anime.posterUrl?.takeIf { it.isNotBlank() && it != item.posterUrl }?.let { resolvedCover ->
+                    patchAnimePosterInState(detail.anime.id, resolvedCover)
+                }
                 _animeDetailError.value = if (detail.episodes.isEmpty()) "Nenhum episódio retornado por esta fonte." else null
                 detail.episodes.maxByOrNull { it.number }?.let { ep ->
                     store.updateKnownContentMarkers(mapOf("anime:${detail.anime.id}" to "ep:${ep.number}"))
@@ -1817,18 +1886,18 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAudioQuality(quality: AudioQuality) {
         store.updateSettings { it.copy(audioQuality = quality) }
-        mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
+        mediaManager.state.value.currentTrack?.let { app.musicProvider.invalidateAudioCache(it.id) }
     }
 
     fun setHifiWifiOnly(enabled: Boolean) = store.updateSettings { it.copy(hifiWifiOnly = enabled) }
     fun setJiosaavn320Enabled(enabled: Boolean) {
         store.updateSettings { it.copy(jiosaavn320Enabled = enabled) }
-        mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
+        mediaManager.state.value.currentTrack?.let { app.musicProvider.invalidateAudioCache(it.id) }
     }
     fun setMusicEndpoint(endpoint: String) {
         store.updateSettings { it.copy(musicEndpoint = endpoint.trim()) }
         _hifiTestResult.value = null
-        mediaManager.state.value.currentTrack?.let { app.youtubeProvider.invalidateAudioCache(it.id) }
+        mediaManager.state.value.currentTrack?.let { app.musicProvider.invalidateAudioCache(it.id) }
         showToast(if (endpoint.isBlank()) "Servidor HiFi definido para automático" else "Servidor HiFi salvo")
     }
 
