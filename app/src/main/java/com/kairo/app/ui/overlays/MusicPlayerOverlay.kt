@@ -6,12 +6,16 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -71,6 +75,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,10 +90,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -121,6 +128,7 @@ import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.LocalKairoOnAccent
 import com.kairo.app.ui.theme.SilkscreenFamily
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlin.math.sin
 
 private enum class MusicStageMode {
@@ -161,12 +169,17 @@ fun FullMusicPlayerOverlay(
     val accent = LocalKairoAccent.current
     val onAccent = LocalKairoOnAccent.current
     val accentText = LocalKairoAccentText.current
+    val lowPower = LocalKairoLowPower.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     var stageMode by remember { mutableStateOf(MusicStageMode.COVER) }
     var pipelineOpen by remember { mutableStateOf(false) }
-    var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val collapseThresholdPx = with(density) { 120.dp.toPx() }
+    val maxDragPx = with(density) { 420.dp.toPx() }
 
     val isLiked = likedTrackIds.contains(track.id)
     val isDownloaded = downloadedTrackIds.contains(track.id)
@@ -200,6 +213,12 @@ fun FullMusicPlayerOverlay(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                if (!lowPower) {
+                    translationY = dragOffsetY.value
+                    alpha = (1f - (dragOffsetY.value / (maxDragPx * 1.6f))).coerceIn(0.65f, 1f)
+                }
+            }
             .background(KairoColors.Bg)
             .statusBarsPadding()
             .navigationBarsPadding()
@@ -210,15 +229,42 @@ fun FullMusicPlayerOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(Unit) {
+                .pointerInput(lowPower) {
+                    var accY = 0f
                     detectVerticalDragGestures(
-                        onDragStart = { dragAccumulatedY = 0f },
+                        onDragStart = {
+                            accY = 0f
+                            if (!lowPower) scope.launch { dragOffsetY.stop() }
+                        },
                         onDragEnd = {
-                            if (dragAccumulatedY > 110f) onCollapse()
-                            dragAccumulatedY = 0f
+                            val dist = if (lowPower) accY else dragOffsetY.value
+                            if (dist > collapseThresholdPx) {
+                                onCollapse()
+                            } else if (!lowPower) {
+                                scope.launch {
+                                    dragOffsetY.animateTo(
+                                        0f,
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    )
+                                }
+                            }
+                            accY = 0f
+                        },
+                        onDragCancel = {
+                            accY = 0f
+                            scope.launch {
+                                if (lowPower) dragOffsetY.snapTo(0f)
+                                else dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            }
                         },
                         onVerticalDrag = { _, dragAmount ->
-                            if (dragAmount > 0f) dragAccumulatedY += dragAmount
+                            accY = (accY + dragAmount).coerceIn(0f, maxDragPx)
+                            if (!lowPower) {
+                                scope.launch { dragOffsetY.snapTo(accY) }
+                            }
                         },
                     )
                 },
@@ -598,7 +644,7 @@ fun FullMusicPlayerOverlay(
                     }
                     Crossfade(
                         targetState = audio.isPlaying,
-                        animationSpec = tween(180),
+                        animationSpec = if (lowPower) snap() else tween(180),
                         label = "play_pause_icon",
                     ) { playing ->
                         Icon(

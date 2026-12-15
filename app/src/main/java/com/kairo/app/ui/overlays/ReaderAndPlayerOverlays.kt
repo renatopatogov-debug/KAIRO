@@ -7,6 +7,16 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -128,6 +138,7 @@ import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.LocalKairoAccentText
+import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.LocalKairoOnAccent
 import com.kairo.app.ui.views.KairoActionChip
 import kotlinx.coroutines.delay
@@ -586,6 +597,7 @@ fun VideoPlayerOverlay(
     val activity = context as? Activity
     val accent = LocalKairoAccent.current
     val onAccent = LocalKairoOnAccent.current
+    val lowPower = LocalKairoLowPower.current
     val animeCache = remember(context) {
         (context.applicationContext as? KairoApplication)?.offlineManager?.getAnimeSimpleCache()
     }
@@ -607,6 +619,17 @@ fun VideoPlayerOverlay(
 
     var miniOffsetX by remember { mutableFloatStateOf(-1f) }
     var miniOffsetY by remember { mutableFloatStateOf(-1f) }
+    var isDraggingMini by remember { mutableStateOf(false) }
+    var seekFeedbackLabel by remember { mutableStateOf<String?>(null) }
+    var seekFeedbackRight by remember { mutableStateOf(false) }
+    var seekFeedbackSeq by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(seekFeedbackSeq) {
+        if (seekFeedbackSeq > 0) {
+            delay(650L)
+            seekFeedbackLabel = null
+        }
+    }
 
     val currentSession by rememberUpdatedState(session)
     val currentOnSelectStream by rememberUpdatedState(onSelectStream)
@@ -831,26 +854,52 @@ fun VideoPlayerOverlay(
         val maxX = (constraints.maxWidth.toFloat() - miniWPx - marginPx).coerceAtLeast(minX)
         val minY = topMarginPx
         val maxY = (constraints.maxHeight.toFloat() - miniHPx - bottomMarginPx).coerceAtLeast(minY)
-        val resolvedX = (if (miniOffsetX < 0f) maxX else miniOffsetX).coerceIn(minX, maxX)
-        val resolvedY = (if (miniOffsetY < 0f) maxY else miniOffsetY).coerceIn(minY, maxY)
+        val resolvedXTarget = (if (miniOffsetX < 0f) maxX else miniOffsetX).coerceIn(minX, maxX)
+        val resolvedYTarget = (if (miniOffsetY < 0f) maxY else miniOffsetY).coerceIn(minY, maxY)
+        val animX by animateFloatAsState(
+            targetValue = resolvedXTarget,
+            animationSpec = if (lowPower || isDraggingMini) snap() else spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "mini_video_x",
+        )
+        val animY by animateFloatAsState(
+            targetValue = resolvedYTarget,
+            animationSpec = if (lowPower || isDraggingMini) snap() else spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "mini_video_y",
+        )
 
         val surfaceModifier = if (isMiniInApp) {
             Modifier
-                .offset { IntOffset(resolvedX.roundToInt(), resolvedY.roundToInt()) }
+                .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
                 .width(miniWidthDp)
                 .height(miniHeightDp)
                 .shadow(14.dp, RoundedCornerShape(12.dp))
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black)
                 .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
-                .pointerInput(maxX, maxY) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val curX = if (miniOffsetX < 0f) maxX else miniOffsetX
-                        val curY = if (miniOffsetY < 0f) maxY else miniOffsetY
-                        miniOffsetX = (curX + dragAmount.x).coerceIn(minX, maxX)
-                        miniOffsetY = (curY + dragAmount.y).coerceIn(minY, maxY)
-                    }
+                .pointerInput(minX, maxX, minY, maxY) {
+                    detectDragGestures(
+                        onDragStart = { isDraggingMini = true },
+                        onDragEnd = {
+                            isDraggingMini = false
+                            val curX = (if (miniOffsetX < 0f) maxX else miniOffsetX).coerceIn(minX, maxX)
+                            val midX = (minX + maxX) / 2f
+                            miniOffsetX = if (curX < midX) minX else maxX
+                        },
+                        onDragCancel = { isDraggingMini = false },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val curX = if (miniOffsetX < 0f) maxX else miniOffsetX
+                            val curY = if (miniOffsetY < 0f) maxY else miniOffsetY
+                            miniOffsetX = (curX + dragAmount.x).coerceIn(minX, maxX)
+                            miniOffsetY = (curY + dragAmount.y).coerceIn(minY, maxY)
+                        },
+                    )
                 }
                 .clickable { currentOnToggleMinimize?.invoke(false) }
         } else {
@@ -864,6 +913,9 @@ fun VideoPlayerOverlay(
                             val isRight = offset.x > size.width / 2f
                             val delta = if (isRight) 10_000L else -10_000L
                             exoPlayer.seekTo((exoPlayer.currentPosition + delta).coerceAtLeast(0L))
+                            seekFeedbackRight = isRight
+                            seekFeedbackLabel = if (isRight) "+10s" else "-10s"
+                            seekFeedbackSeq += 1
                         },
                     )
                 }
@@ -1028,8 +1080,40 @@ fun VideoPlayerOverlay(
             }
         }
 
+        // Double-tap seek visual pill (-10s / +10s)
+        AnimatedVisibility(
+            visible = !isMiniInApp && !isInPipMode && seekFeedbackLabel != null,
+            enter = if (lowPower) EnterTransition.None else fadeIn(tween(110)),
+            exit = if (lowPower) ExitTransition.None else fadeOut(tween(180)),
+            modifier = Modifier
+                .align(if (seekFeedbackRight) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 36.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(KairoColors.Bg.copy(alpha = 0.78f))
+                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(99.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = seekFeedbackLabel.orEmpty(),
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = KairoColors.Text,
+                )
+            }
+        }
+
         // Top & Bottom Controls HUD (hidden cleanly when Android PiP floating window is active)
-        if (hudVisible && !isInPipMode && !isMiniInApp) {
+        AnimatedVisibility(
+            visible = hudVisible && !isInPipMode && !isMiniInApp,
+            enter = if (lowPower) EnterTransition.None else fadeIn(tween(140)),
+            exit = if (lowPower) ExitTransition.None else fadeOut(tween(120)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1297,6 +1381,7 @@ fun VideoPlayerOverlay(
                         }
                     }
                 }
+            }
             }
         }
 

@@ -1,16 +1,22 @@
 package com.kairo.app.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,15 +53,18 @@ import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,8 +76,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -93,6 +105,8 @@ import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.SilkscreenFamily
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun KairoDotLogo(modifier: Modifier = Modifier) {
@@ -129,9 +143,10 @@ fun KairoHeader(
     onSettingsClick: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
+    val lowPower = LocalKairoLowPower.current
     val knobOffset by animateDpAsState(
         targetValue = if (offlineMode) 22.dp else 0.dp,
-        animationSpec = tween(180),
+        animationSpec = if (lowPower) snap() else tween(180),
         label = "offline_pill_knob",
     )
 
@@ -216,7 +231,7 @@ fun KairoHeader(
                                 .background(if (offlineMode) accent else Color(0xFF0A0A0D))
                                 .border(
                                     width = 1.dp,
-                                    color = if (offlineMode) accent else Color(0xFF4A4A56),
+                                    color = if (offlineMode) accent else KairoColors.LineStrong,
                                     shape = CircleShape,
                                 ),
                         )
@@ -427,11 +442,21 @@ fun KairoMiniPlayer(
     modifier: Modifier = Modifier,
     progressFlow: StateFlow<PlaybackProgress>? = null,
     onReturnToVideo: (() -> Unit)? = null,
+    onPrev: (() -> Unit)? = null,
+    onCollapse: (() -> Unit)? = null,
 ) {
     val track = audio.currentTrack ?: return
     val isBackgroundVideo = track.source.equals("youtube", ignoreCase = true)
     val accent = LocalKairoAccent.current
     val lowPower = LocalKairoLowPower.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dragY = remember { Animatable(0f) }
+    val dragX = remember { Animatable(0f) }
+    val collapseThresholdPx = with(density) { 36.dp.toPx() }
+    val maxDragDownPx = with(density) { 120.dp.toPx() }
+    val swipeThresholdPx = with(density) { 56.dp.toPx() }
+
     val angle = if (audio.isPlaying && !lowPower) {
         val transition = rememberInfiniteTransition(label = "disc")
         val anim by transition.animateFloat(
@@ -455,11 +480,114 @@ fun KairoMiniPlayer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
+            .graphicsLayer {
+                if (!lowPower) {
+                    translationY = dragY.value
+                    translationX = dragX.value
+                    alpha = (1f - (dragY.value / (maxDragDownPx * 1.4f))).coerceIn(0.45f, 1f)
+                }
+            }
+            .then(
+                if (onCollapse != null) {
+                    Modifier.pointerInput(onCollapse, lowPower) {
+                        var accY = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                accY = 0f
+                                if (!lowPower) scope.launch { dragY.stop() }
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                accY = (accY + dragAmount).coerceIn(0f, maxDragDownPx)
+                                if (!lowPower) {
+                                    scope.launch { dragY.snapTo(accY) }
+                                }
+                            },
+                            onDragEnd = {
+                                val current = if (lowPower) accY else dragY.value
+                                if (current >= collapseThresholdPx) {
+                                    scope.launch { dragY.snapTo(0f) }
+                                    onCollapse()
+                                } else if (!lowPower) {
+                                    scope.launch {
+                                        dragY.animateTo(
+                                            0f,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMedium,
+                                            ),
+                                        )
+                                    }
+                                }
+                                accY = 0f
+                            },
+                            onDragCancel = {
+                                accY = 0f
+                                scope.launch {
+                                    if (lowPower) dragY.snapTo(0f)
+                                    else dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .pointerInput(onPrev, onNext, lowPower) {
+                var accX = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        accX = 0f
+                        if (!lowPower) scope.launch { dragX.stop() }
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        accX = (accX + dragAmount).coerceIn(-swipeThresholdPx * 1.4f, swipeThresholdPx * 1.4f)
+                        if (!lowPower) {
+                            scope.launch { dragX.snapTo(accX * 0.45f) }
+                        }
+                    },
+                    onDragEnd = {
+                        if (accX <= -swipeThresholdPx) {
+                            onNext()
+                        } else if (accX >= swipeThresholdPx && onPrev != null) {
+                            onPrev()
+                        }
+                        accX = 0f
+                        scope.launch {
+                            if (lowPower) dragX.snapTo(0f)
+                            else dragX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                        }
+                    },
+                    onDragCancel = {
+                        accX = 0f
+                        scope.launch {
+                            if (lowPower) dragX.snapTo(0f)
+                            else dragX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                        }
+                    },
+                )
+            }
             .clip(RoundedCornerShape(12.dp))
             .background(KairoColors.Surface.copy(alpha = 0.96f))
             .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
             .clickable(onClick = onOpenMusic),
     ) {
+        if (onCollapse != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(KairoColors.LineStrong),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -621,14 +749,41 @@ fun KairoBottomNav(
     offlineCounts: Map<KairoTab, Int>,
     onTapTab: (KairoTab) -> Unit,
     onOpenOmniSearch: () -> Unit,
+    hasHiddenMiniPlayer: Boolean = false,
+    onExpandMiniPlayer: (() -> Unit)? = null,
 ) {
     val accent = LocalKairoAccent.current
+    val density = LocalDensity.current
+    val pullThresholdPx = with(density) { 28.dp.toPx() }
     var lastTapTab by remember { mutableStateOf<KairoTab?>(null) }
     var lastTapTimeMs by remember { mutableLongStateOf(0L) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(KairoColors.Bg.copy(alpha = 0.96f))
+            .then(
+                if (hasHiddenMiniPlayer && onExpandMiniPlayer != null) {
+                    Modifier.pointerInput(hasHiddenMiniPlayer, onExpandMiniPlayer) {
+                        var pullUpAcc = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { pullUpAcc = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                if (dragAmount < 0f) {
+                                    pullUpAcc += abs(dragAmount)
+                                    if (pullUpAcc >= pullThresholdPx) {
+                                        pullUpAcc = 0f
+                                        onExpandMiniPlayer()
+                                    }
+                                }
+                            },
+                            onDragEnd = { pullUpAcc = 0f },
+                            onDragCancel = { pullUpAcc = 0f },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .navigationBarsPadding(),
     ) {
         Box(
@@ -637,6 +792,28 @@ fun KairoBottomNav(
                 .height(1.dp)
                 .background(KairoColors.Line),
         )
+        if (hasHiddenMiniPlayer && onExpandMiniPlayer != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onExpandMiniPlayer)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Puxar ou tocar para mostrar o miniplayer"
+                    }
+                    .padding(top = 5.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(accent.copy(alpha = 0.85f)),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -821,6 +998,30 @@ fun PosterArtCard(
                 Spacer(modifier = Modifier.height(6.dp))
                 KairoBadge(text = bottomLeftBadge)
             }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KairoPullRefreshContainer(
+    enabled: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (enabled) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = modifier.fillMaxSize(),
+        ) {
+            content()
+        }
+    } else {
+        Box(modifier = modifier.fillMaxSize()) {
+            content()
         }
     }
 }

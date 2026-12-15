@@ -64,6 +64,7 @@ import com.kairo.app.model.CineEpisode
 import com.kairo.app.model.CineItem
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
+import com.kairo.app.ui.components.KairoPullRefreshContainer
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.PosterArtCard
 import com.kairo.app.ui.theme.InterFamily
@@ -71,6 +72,7 @@ import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.LocalKairoAccentText
+import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.LocalKairoOnAccent
 import kotlinx.coroutines.launch
 
@@ -92,7 +94,13 @@ fun CineTabView(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
+    val lowPower = LocalKairoLowPower.current
 
+    KairoPullRefreshContainer(
+        enabled = !offlineMode,
+        isRefreshing = isLoading && items.isNotEmpty(),
+        onRefresh = onRetry,
+    ) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(156.dp),
@@ -176,9 +184,11 @@ fun CineTabView(
                     topLeftHot = false,
                     bottomLeftBadge = item.quality,
                     onClick = { onOpenItem(item) },
+                    modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
             }
         }
+    }
     }
 }
 

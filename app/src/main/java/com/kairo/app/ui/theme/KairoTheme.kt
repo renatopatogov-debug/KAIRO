@@ -20,7 +20,7 @@ object KairoColors {
     val Surface = Color(0xFF0B0B0D)
     val Surface2 = Color(0xFF141418)
     val Line = Color(0xFF1E1E24)
-    val LineStrong = Color(0xFF32323B)
+    val LineStrong = Color(0xFF656574)
     val Text = Color(0xFFF4F4F6)
     val Muted = Color(0xFF84848F)
     val Skeleton = Color(0xFF0F0F12)

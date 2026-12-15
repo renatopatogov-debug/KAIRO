@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +92,7 @@ import com.kairo.app.providers.MangaFilter
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
 import com.kairo.app.ui.components.KairoProgressBar
+import com.kairo.app.ui.components.KairoPullRefreshContainer
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.PosterArtCard
 import com.kairo.app.ui.components.formatBytes
@@ -98,6 +102,8 @@ import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
 import com.kairo.app.ui.theme.LocalKairoAccent
 import com.kairo.app.ui.theme.LocalKairoAccentText
+import com.kairo.app.ui.theme.LocalKairoLowPower
+import kotlinx.coroutines.launch
 
 /* ============================================================================
    1. HOME TAB (Continuar de onde parou + Áudio Rápido + Offline Agregado)
@@ -593,7 +599,13 @@ fun YouTubeTabView(
     val combinedChannels = remember(library.followedChannels, accountChannels) {
         (library.followedChannels + accountChannels).distinctBy { it.channelId }
     }
+    val lowPower = LocalKairoLowPower.current
 
+    KairoPullRefreshContainer(
+        enabled = !offlineMode,
+        isRefreshing = isLoading && (feed.isNotEmpty() || searchResults.isNotEmpty() || accountLikedVideos.isNotEmpty()),
+        onRefresh = { if (effectiveSubTab == 0 && query.isNotBlank()) onRetrySearch() else onRefreshFeed() },
+    ) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -987,12 +999,14 @@ fun YouTubeTabView(
                                 onPlay = { onPlayVideo(video) },
                                 onToggleQueue = { onToggleQueue(video) },
                                 onOpenChannel = { onOpenChannelFromVideo(video) },
+                                modifier = if (lowPower) Modifier else Modifier.animateItem(),
                             )
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -1003,14 +1017,16 @@ private fun YouTubeVideoCard(
     onPlay: () -> Unit,
     onToggleQueue: () -> Unit,
     onOpenChannel: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(KairoColors.Surface)
             .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+            .kairoFocusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onPlay),
     ) {
         Box(
@@ -1212,6 +1228,10 @@ fun OtakuHubTabView(
         section
     }
     val accent = LocalKairoAccent.current
+    val lowPower = LocalKairoLowPower.current
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = effectiveSection, pageCount = { 2 })
+    val activeHeaderIdx = if (offlineMode) effectiveSection else pagerState.currentPage
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Unified Segmented Switcher: [ ANIMES | MANGÁS ]
@@ -1226,7 +1246,7 @@ fun OtakuHubTabView(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             listOf("ANIMES", "MANGÁS").forEachIndexed { idx, label ->
-                val active = effectiveSection == idx
+                val active = activeHeaderIdx == idx
                 val tabEnabled = !offlineMode ||
                     (idx == 0 && library.downloadedAnimes.isNotEmpty()) ||
                     (idx == 1 && library.downloadedChapters.isNotEmpty())
@@ -1241,7 +1261,16 @@ fun OtakuHubTabView(
                             if (active) accent else Color.Transparent,
                             RoundedCornerShape(7.dp),
                         )
-                        .clickable(enabled = tabEnabled) { section = idx },
+                        .kairoFocusRing(RoundedCornerShape(7.dp))
+                        .clickable(enabled = tabEnabled) {
+                            section = idx
+                            if (!offlineMode) {
+                                scope.launch {
+                                    if (lowPower) pagerState.scrollToPage(idx)
+                                    else pagerState.animateScrollToPage(idx)
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1256,45 +1285,94 @@ fun OtakuHubTabView(
             }
         }
 
-        if (effectiveSection == 0) {
-            AnimesTabView(
-                gridState = animeGridState,
-                offlineMode = offlineMode,
-                settings = settings,
-                animes = animes,
-                downloadedAnimes = library.downloadedAnimes,
-                categories = animeCategories,
-                selectedCategoryId = selectedAnimeCategoryId,
-                isLoading = animeLoading,
-                errorMessage = animeError,
-                onRetry = onRetryAnimes,
-                onSelectAudioPref = onSelectAudioPref,
-                onSelectCategory = onSelectAnimeCategory,
-                onSearch = onSearchAnimes,
-                onOpenAnime = onOpenAnime,
-                onOpenDownloadedAnime = onOpenDownloadedAnime,
-                onDeleteDownloadedAnime = onDeleteDownloadedAnime,
-                onDisableOffline = onDisableOffline,
-                bottomPaddingDp = bottomPaddingDp,
-            )
+        if (offlineMode) {
+            if (effectiveSection == 0) {
+                AnimesTabView(
+                    gridState = animeGridState,
+                    offlineMode = offlineMode,
+                    settings = settings,
+                    animes = animes,
+                    downloadedAnimes = library.downloadedAnimes,
+                    categories = animeCategories,
+                    selectedCategoryId = selectedAnimeCategoryId,
+                    isLoading = animeLoading,
+                    errorMessage = animeError,
+                    onRetry = onRetryAnimes,
+                    onSelectAudioPref = onSelectAudioPref,
+                    onSelectCategory = onSelectAnimeCategory,
+                    onSearch = onSearchAnimes,
+                    onOpenAnime = onOpenAnime,
+                    onOpenDownloadedAnime = onOpenDownloadedAnime,
+                    onDeleteDownloadedAnime = onDeleteDownloadedAnime,
+                    onDisableOffline = onDisableOffline,
+                    bottomPaddingDp = bottomPaddingDp,
+                )
+            } else {
+                MangasTabView(
+                    gridState = mangaGridState,
+                    offlineMode = offlineMode,
+                    library = library,
+                    catalog = mangas,
+                    filter = mangaFilter,
+                    isLoading = mangaLoading,
+                    errorMessage = mangaError,
+                    onRetry = onRetryMangas,
+                    onFilterChange = onMangaFilterChange,
+                    onSearch = onSearchMangas,
+                    onOpenManga = onOpenManga,
+                    onOpenDownloadedChapter = onOpenDownloadedChapter,
+                    onDeleteDownloadedChapter = onDeleteDownloadedChapter,
+                    onDisableOffline = onDisableOffline,
+                    bottomPaddingDp = bottomPaddingDp,
+                )
+            }
         } else {
-            MangasTabView(
-                gridState = mangaGridState,
-                offlineMode = offlineMode,
-                library = library,
-                catalog = mangas,
-                filter = mangaFilter,
-                isLoading = mangaLoading,
-                errorMessage = mangaError,
-                onRetry = onRetryMangas,
-                onFilterChange = onMangaFilterChange,
-                onSearch = onSearchMangas,
-                onOpenManga = onOpenManga,
-                onOpenDownloadedChapter = onOpenDownloadedChapter,
-                onDeleteDownloadedChapter = onDeleteDownloadedChapter,
-                onDisableOffline = onDisableOffline,
-                bottomPaddingDp = bottomPaddingDp,
-            )
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 0,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                if (page == 0) {
+                    AnimesTabView(
+                        gridState = animeGridState,
+                        offlineMode = offlineMode,
+                        settings = settings,
+                        animes = animes,
+                        downloadedAnimes = library.downloadedAnimes,
+                        categories = animeCategories,
+                        selectedCategoryId = selectedAnimeCategoryId,
+                        isLoading = animeLoading,
+                        errorMessage = animeError,
+                        onRetry = onRetryAnimes,
+                        onSelectAudioPref = onSelectAudioPref,
+                        onSelectCategory = onSelectAnimeCategory,
+                        onSearch = onSearchAnimes,
+                        onOpenAnime = onOpenAnime,
+                        onOpenDownloadedAnime = onOpenDownloadedAnime,
+                        onDeleteDownloadedAnime = onDeleteDownloadedAnime,
+                        onDisableOffline = onDisableOffline,
+                        bottomPaddingDp = bottomPaddingDp,
+                    )
+                } else {
+                    MangasTabView(
+                        gridState = mangaGridState,
+                        offlineMode = offlineMode,
+                        library = library,
+                        catalog = mangas,
+                        filter = mangaFilter,
+                        isLoading = mangaLoading,
+                        errorMessage = mangaError,
+                        onRetry = onRetryMangas,
+                        onFilterChange = onMangaFilterChange,
+                        onSearch = onSearchMangas,
+                        onOpenManga = onOpenManga,
+                        onOpenDownloadedChapter = onOpenDownloadedChapter,
+                        onDeleteDownloadedChapter = onDeleteDownloadedChapter,
+                        onDisableOffline = onDisableOffline,
+                        bottomPaddingDp = bottomPaddingDp,
+                    )
+                }
+            }
         }
     }
 }
@@ -1322,7 +1400,13 @@ fun AnimesTabView(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
+    val lowPower = LocalKairoLowPower.current
 
+    KairoPullRefreshContainer(
+        enabled = !offlineMode,
+        isRefreshing = isLoading && animes.isNotEmpty(),
+        onRefresh = onRetry,
+    ) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(156.dp),
@@ -1455,9 +1539,11 @@ fun AnimesTabView(
                     topLeftHot = anime.hasNewEpisode,
                     bottomLeftBadge = anime.score?.let { "★ ${it}%" },
                     onClick = { onOpenAnime(anime) },
+                    modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
             }
         }
+    }
     }
 }
 
@@ -1510,7 +1596,13 @@ fun MangasTabView(
             }
         (fromContinue + fromDownloads).distinctBy { it.id }
     }
+    val lowPower = LocalKairoLowPower.current
 
+    KairoPullRefreshContainer(
+        enabled = !offlineMode,
+        isRefreshing = isLoading && catalog.isNotEmpty(),
+        onRefresh = onRetry,
+    ) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(156.dp),
@@ -1653,9 +1745,11 @@ fun MangasTabView(
                     topLeftSaved = hasOffline,
                     bottomLeftBadge = manga.lastChapter?.let { "CAP $it" },
                     onClick = { onOpenManga(manga) },
+                    modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
             }
         }
+    }
     }
 }
 

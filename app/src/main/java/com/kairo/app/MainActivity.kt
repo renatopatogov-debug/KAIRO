@@ -17,14 +17,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,11 +39,13 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -303,7 +308,17 @@ private fun KairoRootScreen(
 
     val hasMiniPlayer = audioState.hasTrack
     val hasFullscreenVideo = videoSession != null && videoSession?.isMinimized != true
-    val contentBottomPaddingDp = if (hasMiniPlayer) 168 else 96
+    var miniPlayerHidden by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(hasMiniPlayer) {
+        if (!hasMiniPlayer) miniPlayerHidden = false
+    }
+    val showMiniBar = hasMiniPlayer && readerSession == null && !hasFullscreenVideo && !musicPlayerOpen && !googleLoginOpen
+    val miniPlayerVisible = showMiniBar && !miniPlayerHidden
+    val contentBottomPaddingDp = when {
+        miniPlayerVisible -> 168
+        showMiniBar && miniPlayerHidden -> 112
+        else -> 96
+    }
     val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && !hasFullscreenVideo && readerSession == null && !googleLoginOpen && !tomatoLoginOpen
 
     DisposableEffect(fullPlayerVisible) {
@@ -380,180 +395,199 @@ private fun KairoRootScreen(
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                when (activeTab) {
-                    KairoTab.HOME -> HomeTabView(
-                        listState = homeListState,
-                        library = library,
-                        offlineMode = offlineMode,
-                        audioState = audioState,
-                        onResumeContinue = { viewModel.resumeContinueItem(it) },
-                        onOpenOfflineManga = { dl ->
-                            val ch = MangaChapter(
-                                id = dl.chapterId,
-                                number = dl.chapterNumber,
-                                lang = dl.lang,
-                                pagesCount = dl.pageCount,
-                            )
-                            viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
-                        },
-                        onOpenOfflineAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
-                        onDeleteOfflineChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
-                        onDeleteOfflineAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
-                        onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
-                        onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
-                        bottomPaddingDp = contentBottomPaddingDp,
-                        onExploreOtaku = { viewModel.tapNav(KairoTab.OTAKU) },
-                        onExploreMusic = { viewModel.tapNav(KairoTab.MUSIC) },
-                        onDisableOffline = { viewModel.toggleOfflineMode() },
-                    )
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        if (lowPower) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(tween(150, delayMillis = 40)) + scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = tween(150, delayMillis = 40),
+                            )).togetherWith(fadeOut(tween(90)))
+                        }
+                    },
+                    label = "root_tab_fade_through",
+                ) { currentTab ->
+                    when (currentTab) {
+                        KairoTab.HOME -> HomeTabView(
+                            listState = homeListState,
+                            library = library,
+                            offlineMode = offlineMode,
+                            audioState = audioState,
+                            onResumeContinue = { viewModel.resumeContinueItem(it) },
+                            onOpenOfflineManga = { dl ->
+                                val ch = MangaChapter(
+                                    id = dl.chapterId,
+                                    number = dl.chapterNumber,
+                                    lang = dl.lang,
+                                    pagesCount = dl.pageCount,
+                                )
+                                viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
+                            },
+                            onOpenOfflineAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
+                            onDeleteOfflineChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+                            onDeleteOfflineAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+                            onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
+                            onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
+                            bottomPaddingDp = contentBottomPaddingDp,
+                            onExploreOtaku = { viewModel.tapNav(KairoTab.OTAKU) },
+                            onExploreMusic = { viewModel.tapNav(KairoTab.MUSIC) },
+                            onDisableOffline = { viewModel.toggleOfflineMode() },
+                        )
 
-                    KairoTab.YOUTUBE -> YouTubeTabView(
-                        listState = ytListState,
-                        offlineMode = offlineMode,
-                        googleConnected = googleAccount.isConnected,
-                        library = library,
-                        feed = ytFeed,
-                        accountHistory = ytAccountHistory,
-                        accountWatchLater = ytAccountWatchLater,
-                        accountLikedVideos = ytAccountLikedVideos,
-                        accountChannels = ytAccountChannels,
-                        searchResults = ytSearchResults,
-                        channelResults = ytChannelResults,
-                        recentSearches = library.recentYouTubeSearches,
-                        isLoading = ytLoading,
-                        errorMessage = ytError,
-                        onRetrySearch = { viewModel.retryYouTubeSearch() },
-                        onSearch = { viewModel.searchYouTube(it) },
-                        onClearSearchHistory = { viewModel.clearSearchHistory("youtube") },
-                        onFollowInput = { viewModel.followChannelByInput(it) },
-                        onToggleFollow = { viewModel.toggleFollowChannel(it) },
-                        onOpenChannel = { viewModel.openYouTubeChannel(it) },
-                        onOpenChannelFromVideo = { viewModel.openYouTubeChannelFromVideo(it) },
-                        onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
-                        onRefreshFeed = {
-                            if (googleAccount.isConnected) viewModel.syncGoogleAccount()
-                            else viewModel.refreshYouTubeFeeds()
-                        },
-                        onPlayVideo = { viewModel.playYouTubeVideo(it) },
-                        onConnectGoogle = { viewModel.openGoogleLogin() },
-                        onDisableOffline = { viewModel.toggleOfflineMode() },
-                        bottomPaddingDp = contentBottomPaddingDp,
-                    )
+                        KairoTab.YOUTUBE -> YouTubeTabView(
+                            listState = ytListState,
+                            offlineMode = offlineMode,
+                            googleConnected = googleAccount.isConnected,
+                            library = library,
+                            feed = ytFeed,
+                            accountHistory = ytAccountHistory,
+                            accountWatchLater = ytAccountWatchLater,
+                            accountLikedVideos = ytAccountLikedVideos,
+                            accountChannels = ytAccountChannels,
+                            searchResults = ytSearchResults,
+                            channelResults = ytChannelResults,
+                            recentSearches = library.recentYouTubeSearches,
+                            isLoading = ytLoading,
+                            errorMessage = ytError,
+                            onRetrySearch = { viewModel.retryYouTubeSearch() },
+                            onSearch = { viewModel.searchYouTube(it) },
+                            onClearSearchHistory = { viewModel.clearSearchHistory("youtube") },
+                            onFollowInput = { viewModel.followChannelByInput(it) },
+                            onToggleFollow = { viewModel.toggleFollowChannel(it) },
+                            onOpenChannel = { viewModel.openYouTubeChannel(it) },
+                            onOpenChannelFromVideo = { viewModel.openYouTubeChannelFromVideo(it) },
+                            onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
+                            onRefreshFeed = {
+                                if (googleAccount.isConnected) viewModel.syncGoogleAccount()
+                                else viewModel.refreshYouTubeFeeds()
+                            },
+                            onPlayVideo = { viewModel.playYouTubeVideo(it) },
+                            onConnectGoogle = { viewModel.openGoogleLogin() },
+                            onDisableOffline = { viewModel.toggleOfflineMode() },
+                            bottomPaddingDp = contentBottomPaddingDp,
+                        )
 
-                    KairoTab.OTAKU -> OtakuHubTabView(
-                        animeGridState = animeGridState,
-                        mangaGridState = mangaGridState,
-                        offlineMode = offlineMode,
-                        settings = settings,
-                        library = library,
-                        animes = animeCatalog,
-                        animeCategories = animeCategories,
-                        selectedAnimeCategoryId = selectedAnimeCategory,
-                        animeLoading = animeLoading,
-                        animeError = animeError,
-                        onRetryAnimes = { viewModel.retryAnimes() },
-                        mangas = mangaCatalog,
-                        mangaFilter = mangaFilter,
-                        mangaLoading = mangaLoading,
-                        mangaError = mangaError,
-                        onRetryMangas = { viewModel.retryMangas() },
-                        onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
-                        onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null) },
-                        onSearchAnimes = { viewModel.searchAnimes(it) },
-                        onOpenAnime = { viewModel.openAnimeDetail(it) },
-                        onMangaFilterChange = { viewModel.loadMangaCatalog(it) },
-                        onSearchMangas = { viewModel.searchMangas(it) },
-                        onOpenManga = { viewModel.openMangaDetail(it) },
-                        onOpenDownloadedChapter = { dl ->
-                            val ch = MangaChapter(
-                                id = dl.chapterId,
-                                number = dl.chapterNumber,
-                                lang = dl.lang,
-                                pagesCount = dl.pageCount,
-                            )
-                            viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
-                        },
-                        onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
-                        onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
-                        onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
-                        onDisableOffline = { viewModel.toggleOfflineMode() },
-                        bottomPaddingDp = contentBottomPaddingDp,
-                    )
+                        KairoTab.OTAKU -> OtakuHubTabView(
+                            animeGridState = animeGridState,
+                            mangaGridState = mangaGridState,
+                            offlineMode = offlineMode,
+                            settings = settings,
+                            library = library,
+                            animes = animeCatalog,
+                            animeCategories = animeCategories,
+                            selectedAnimeCategoryId = selectedAnimeCategory,
+                            animeLoading = animeLoading,
+                            animeError = animeError,
+                            onRetryAnimes = { viewModel.retryAnimes() },
+                            mangas = mangaCatalog,
+                            mangaFilter = mangaFilter,
+                            mangaLoading = mangaLoading,
+                            mangaError = mangaError,
+                            onRetryMangas = { viewModel.retryMangas() },
+                            onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
+                            onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null) },
+                            onSearchAnimes = { viewModel.searchAnimes(it) },
+                            onOpenAnime = { viewModel.openAnimeDetail(it) },
+                            onMangaFilterChange = { viewModel.loadMangaCatalog(it) },
+                            onSearchMangas = { viewModel.searchMangas(it) },
+                            onOpenManga = { viewModel.openMangaDetail(it) },
+                            onOpenDownloadedChapter = { dl ->
+                                val ch = MangaChapter(
+                                    id = dl.chapterId,
+                                    number = dl.chapterNumber,
+                                    lang = dl.lang,
+                                    pagesCount = dl.pageCount,
+                                )
+                                viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
+                            },
+                            onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeEpisode(ep) },
+                            onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+                            onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+                            onDisableOffline = { viewModel.toggleOfflineMode() },
+                            bottomPaddingDp = contentBottomPaddingDp,
+                        )
 
-                    KairoTab.CINE -> CineTabView(
-                        gridState = cineGridState,
-                        offlineMode = offlineMode,
-                        items = cineCatalog,
-                        categories = cineCategories,
-                        selectedCategoryId = selectedCineCategory,
-                        isLoading = cineLoading,
-                        errorMessage = cineError,
-                        onRetry = { viewModel.retryCine() },
-                        onSelectCategory = { viewModel.loadCineCatalog(it) },
-                        onSearch = { viewModel.searchCine(it) },
-                        onOpenItem = { viewModel.openCineDetail(it) },
-                        onDisableOffline = { viewModel.toggleOfflineMode() },
-                        bottomPaddingDp = contentBottomPaddingDp,
-                    )
+                        KairoTab.CINE -> CineTabView(
+                            gridState = cineGridState,
+                            offlineMode = offlineMode,
+                            items = cineCatalog,
+                            categories = cineCategories,
+                            selectedCategoryId = selectedCineCategory,
+                            isLoading = cineLoading,
+                            errorMessage = cineError,
+                            onRetry = { viewModel.retryCine() },
+                            onSelectCategory = { viewModel.loadCineCatalog(it) },
+                            onSearch = { viewModel.searchCine(it) },
+                            onOpenItem = { viewModel.openCineDetail(it) },
+                            onDisableOffline = { viewModel.toggleOfflineMode() },
+                            bottomPaddingDp = contentBottomPaddingDp,
+                        )
 
-                    KairoTab.MUSIC -> MusicHubTabView(
-                        listState = musicListState,
-                        offlineMode = offlineMode,
-                        googleConnected = googleAccount.isConnected,
-                        library = library,
-                        cloudPlaylists = musicCloudPlaylists,
-                        accountLikedTracks = musicAccountLikedTracks,
-                        searchResults = musicSearchResults,
-                        artistResults = musicArtistResults,
-                        albumResults = musicAlbumResults,
-                        searchFilter = musicSearchFilter,
-                        recentSearches = library.recentMusicSearches,
-                        audioState = audioState,
-                        downloadingIds = audioDownloadingIds,
-                        isLoading = musicLoading,
-                        isImportingPlaylist = musicImportingPlaylist,
-                        podcastEpisodes = podcastEpisodes,
-                        podcastShows = podcastShows,
-                        podcastSearchShows = podcastSearchShows,
-                        podcastSearchEpisodes = podcastSearchEpisodes,
-                        podcastLoading = podcastLoading,
-                        onSearch = { viewModel.searchMusic(it) },
-                        onSelectSearchFilter = { f, q -> viewModel.setMusicSearchFilter(f, q) },
-                        onClearSearchHistory = { viewModel.clearSearchHistory("music") },
-                        onOpenArtist = { a -> viewModel.openMusicArtist(a.browseId, a.name, a.thumbnailUrl) },
-                        onOpenArtistByTrack = { tr ->
-                            viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
-                        },
-                        onOpenAlbum = { alb -> viewModel.openMusicAlbum(alb) },
-                        onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
-                        onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
-                        onLoadPodcasts = { viewModel.loadPodcastHome() },
-                        onSearchPodcasts = { viewModel.searchPodcasts(it) },
-                        onOpenPodcastShow = { viewModel.openPodcastShow(it) },
-                        onPlayPodcastEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
-                        onPlayTracks = { list, idx, shuf -> viewModel.playMusicTracks(list, idx, shuf) },
-                        onOpenCollection = { viewModel.openMusicCollection(it) },
-                        onQuickPlayCollection = { viewModel.quickPlayMusicCollection(it) },
-                        onToggleLike = { viewModel.toggleLikeTrack(it) },
-                        onDownloadTrack = { viewModel.downloadMusicTrack(it) },
-                        onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
-                        onCreateLocalPlaylist = { viewModel.store.createPlaylist(it) },
-                        onImportPlaylistUrl = { name, url -> viewModel.importMusicPlaylistFromUrl(name, url) },
-                        onAddToPlaylist = { plId, tr -> viewModel.addMusicTrackToPlaylist(plId, tr) },
-                        onConnectGoogle = { viewModel.openGoogleLogin() },
-                        bottomPaddingDp = contentBottomPaddingDp,
-                    )
+                        KairoTab.MUSIC -> MusicHubTabView(
+                            listState = musicListState,
+                            offlineMode = offlineMode,
+                            googleConnected = googleAccount.isConnected,
+                            library = library,
+                            cloudPlaylists = musicCloudPlaylists,
+                            accountLikedTracks = musicAccountLikedTracks,
+                            searchResults = musicSearchResults,
+                            artistResults = musicArtistResults,
+                            albumResults = musicAlbumResults,
+                            searchFilter = musicSearchFilter,
+                            recentSearches = library.recentMusicSearches,
+                            audioState = audioState,
+                            downloadingIds = audioDownloadingIds,
+                            isLoading = musicLoading,
+                            isImportingPlaylist = musicImportingPlaylist,
+                            podcastEpisodes = podcastEpisodes,
+                            podcastShows = podcastShows,
+                            podcastSearchShows = podcastSearchShows,
+                            podcastSearchEpisodes = podcastSearchEpisodes,
+                            podcastLoading = podcastLoading,
+                            onSearch = { viewModel.searchMusic(it) },
+                            onSelectSearchFilter = { f, q -> viewModel.setMusicSearchFilter(f, q) },
+                            onClearSearchHistory = { viewModel.clearSearchHistory("music") },
+                            onOpenArtist = { a -> viewModel.openMusicArtist(a.browseId, a.name, a.thumbnailUrl) },
+                            onOpenArtistByTrack = { tr ->
+                                viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+                            },
+                            onOpenAlbum = { alb -> viewModel.openMusicAlbum(alb) },
+                            onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+                            onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
+                            onLoadPodcasts = { viewModel.loadPodcastHome() },
+                            onSearchPodcasts = { viewModel.searchPodcasts(it) },
+                            onOpenPodcastShow = { viewModel.openPodcastShow(it) },
+                            onPlayPodcastEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
+                            onPlayTracks = { list, idx, shuf -> viewModel.playMusicTracks(list, idx, shuf) },
+                            onOpenCollection = { viewModel.openMusicCollection(it) },
+                            onQuickPlayCollection = { viewModel.quickPlayMusicCollection(it) },
+                            onToggleLike = { viewModel.toggleLikeTrack(it) },
+                            onDownloadTrack = { viewModel.downloadMusicTrack(it) },
+                            onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+                            onCreateLocalPlaylist = { viewModel.store.createPlaylist(it) },
+                            onImportPlaylistUrl = { name, url -> viewModel.importMusicPlaylistFromUrl(name, url) },
+                            onAddToPlaylist = { plId, tr -> viewModel.addMusicTrackToPlaylist(plId, tr) },
+                            onConnectGoogle = { viewModel.openGoogleLogin() },
+                            bottomPaddingDp = contentBottomPaddingDp,
+                        )
+                    }
                 }
             }
         }
 
-        // Floating Mini-Player + Fixed 4-Tab Bottom Nav
+        // Floating Mini-Player + Fixed 5-Tab Bottom Nav
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(),
         ) {
-            if (hasMiniPlayer && readerSession == null && !hasFullscreenVideo && !musicPlayerOpen && !googleLoginOpen) {
+            AnimatedVisibility(
+                visible = miniPlayerVisible,
+                enter = if (lowPower) EnterTransition.None else fadeIn(tween(150)) + slideInVertically(tween(180)) { it },
+                exit = if (lowPower) ExitTransition.None else fadeOut(tween(110)) + slideOutVertically(tween(140)) { it },
+            ) {
                 KairoMiniPlayer(
                     audio = audioState,
                     onOpenMusic = { viewModel.openMusicPlayer() },
@@ -561,6 +595,8 @@ private fun KairoRootScreen(
                     onNext = { viewModel.mediaManager.nextTrack() },
                     progressFlow = viewModel.mediaManager.progress,
                     onReturnToVideo = { viewModel.restoreBackgroundVideoToForeground() },
+                    onPrev = { viewModel.mediaManager.prevTrack() },
+                    onCollapse = { miniPlayerHidden = true },
                 )
             }
             KairoBottomNav(
@@ -569,6 +605,8 @@ private fun KairoRootScreen(
                 offlineCounts = offlineCounts,
                 onTapTab = { viewModel.tapNav(it) },
                 onOpenOmniSearch = { viewModel.openOmniSearch() },
+                hasHiddenMiniPlayer = showMiniBar && miniPlayerHidden,
+                onExpandMiniPlayer = { miniPlayerHidden = false },
             )
         }
 
