@@ -462,6 +462,7 @@ data class KairoSettings(
     val musicEndpoint: String = "",
     val redecanaisEndpoint: String = "",
     val useDoh: Boolean = true,
+    val preferIpv4: Boolean = true,
     val mangaReadingMode: MangaReadingMode = MangaReadingMode.WEBTOON,
     val animeAudioPref: AnimeAudioPref = AnimeAudioPref.ALL,
     val audioQuality: AudioQuality = AudioQuality.HIGH,

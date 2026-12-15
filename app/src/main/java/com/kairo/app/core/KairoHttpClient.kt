@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.File
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -94,6 +95,18 @@ object KairoDnsPolicy {
             lower == "mangadex.network" ||
             lower.endsWith(".mangadex.network")
     }
+
+    /**
+     * Orders resolved DNS addresses so IPv4 (`Inet4Address`) precedes IPv6 when [preferIpv4] is true,
+     * preserving relative order and retaining IPv6 addresses as fallback for IPv6-only networks.
+     */
+    fun orderAddresses(addresses: List<InetAddress>, preferIpv4: Boolean): List<InetAddress> {
+        if (!preferIpv4 || addresses.size <= 1) return addresses
+        val ipv4 = addresses.filterIsInstance<Inet4Address>()
+        if (ipv4.isEmpty() || ipv4.size == addresses.size) return addresses
+        val others = addresses.filterNot { it is Inet4Address }
+        return ipv4 + others
+    }
 }
 
 class KairoHttpClient(context: Context) {
@@ -110,6 +123,9 @@ class KairoHttpClient(context: Context) {
 
     @Volatile
     var dohEnabled: Boolean = true
+
+    @Volatile
+    var preferIpv4: Boolean = true
 
     private data class CachedDns(val addresses: List<InetAddress>, val expiresAtMs: Long)
     private val dohCache = ConcurrentHashMap<String, CachedDns>()
@@ -185,7 +201,9 @@ class KairoHttpClient(context: Context) {
     val directOkHttp: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
         .dispatcher(sharedDispatcher)
-        .dns(okhttp3.Dns.SYSTEM)
+        .dns { hostname ->
+            KairoDnsPolicy.orderAddresses(okhttp3.Dns.SYSTEM.lookup(hostname), preferIpv4)
+        }
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -208,14 +226,14 @@ class KairoHttpClient(context: Context) {
             object : okhttp3.Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
                     if (!KairoDnsPolicy.shouldUseDoh(hostname, dohEnabled)) {
-                        return okhttp3.Dns.SYSTEM.lookup(hostname)
+                        return KairoDnsPolicy.orderAddresses(okhttp3.Dns.SYSTEM.lookup(hostname), preferIpv4)
                     }
                     val key = hostname.lowercase()
                     val now = System.currentTimeMillis()
                     dohCache[key]?.takeIf { it.expiresAtMs > now && it.addresses.isNotEmpty() }?.let {
-                        return it.addresses
+                        return KairoDnsPolicy.orderAddresses(it.addresses, preferIpv4)
                     }
-                    return try {
+                    val resolvedList = try {
                         val resolved = dohDns.lookup(hostname)
                         if (resolved.isNotEmpty()) {
                             dohCache[key] = CachedDns(resolved, now + DNS_CACHE_TTL_MS)
@@ -226,6 +244,7 @@ class KairoHttpClient(context: Context) {
                     } catch (_: Throwable) {
                         okhttp3.Dns.SYSTEM.lookup(hostname)
                     }
+                    return KairoDnsPolicy.orderAddresses(resolvedList, preferIpv4)
                 }
             },
         )

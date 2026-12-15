@@ -144,6 +144,7 @@ fun SettingsOverlay(
     onSetNotifyNewReleases: (Boolean) -> Unit,
     onCheckFavoriteReleases: () -> Unit,
     onSetUseDoh: (Boolean) -> Unit,
+    onSetPreferIpv4: (Boolean) -> Unit = {},
     onSetRedeCanaisEndpoint: (String) -> Unit = {},
     onSetAccent: (KairoAccent) -> Unit,
     onSetReadingMode: (MangaReadingMode) -> Unit,
@@ -971,6 +972,32 @@ fun SettingsOverlay(
                             label = if (settings.useDoh) "ATIVO" else "DIRETO",
                             selected = settings.useDoh,
                             onClick = { onSetUseDoh(!settings.useDoh) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Preferir IPv4 (Áudio & Vídeo)",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Prioriza rotas IPv4 para evitar travamentos e 403 no YouTube/Música",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.preferIpv4) "ATIVO" else "SISTEMA",
+                            selected = settings.preferIpv4,
+                            onClick = { onSetPreferIpv4(!settings.preferIpv4) },
                         )
                     }
                     var rcEndpointDraft by remember(settings.redecanaisEndpoint) {

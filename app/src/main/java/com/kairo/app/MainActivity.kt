@@ -850,6 +850,7 @@ private fun KairoRootScreen(
                 },
                 onCheckFavoriteReleases = { viewModel.checkFavoriteReleases(manual = true) },
                 onSetUseDoh = { viewModel.setUseDoh(it) },
+                onSetPreferIpv4 = { viewModel.setPreferIpv4(it) },
                 onSetRedeCanaisEndpoint = { viewModel.setRedeCanaisEndpoint(it) },
                 onSetAccent = { viewModel.setAccent(it) },
                 onSetReadingMode = { viewModel.setMangaReadingMode(it) },

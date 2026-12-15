@@ -1938,6 +1938,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
     fun setUseDoh(enabled: Boolean) = store.updateSettings { it.copy(useDoh = enabled) }
+    fun setPreferIpv4(enabled: Boolean) = store.updateSettings { it.copy(preferIpv4 = enabled) }
     fun setRedeCanaisEndpoint(endpoint: String) {
         val cleaned = endpoint.trim()
         val normalized = if (cleaned.isBlank()) "" else RedeCanaisParser.normalizeBaseUrl(cleaned)

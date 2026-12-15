@@ -8,7 +8,10 @@ import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.SapisidAuth
 import com.kairo.app.core.TomatoAuthHelper
 import com.kairo.app.core.TtlMemoryCache
+import com.kairo.app.core.YouTubeEjsParser
 import com.kairo.app.core.YoutubeChunkRangePlanner
+import java.net.Inet4Address
+import java.net.InetAddress
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
@@ -754,5 +757,62 @@ class KairoCoreAndParsersTest {
         assertNull(memCache.get<String>("audio:stream:v1:abc:HIFI"))
         assertNull(memCache.get<String>("audio:stream:v1:abc:HIGH"))
         assertEquals("stream3", memCache.get<String>("audio:stream:v1:xyz:HIFI"))
+    }
+
+    @Test
+    fun `KairoDnsPolicy orderAddresses prioritizes IPv4 while preserving IPv6 fallback`() {
+        val v6a = InetAddress.getByName("2606:4700:4700::1111")
+        val v4a = InetAddress.getByName("1.1.1.1")
+        val v6b = InetAddress.getByName("2001:4860:4860::8888")
+        val v4b = InetAddress.getByName("8.8.8.8")
+        val input = listOf(v6a, v4a, v6b, v4b)
+
+        val ordered = KairoDnsPolicy.orderAddresses(input, preferIpv4 = true)
+        assertEquals(listOf(v4a, v4b, v6a, v6b), ordered)
+        assertTrue(ordered[0] is Inet4Address)
+        assertTrue(ordered[1] is Inet4Address)
+
+        val untouched = KairoDnsPolicy.orderAddresses(input, preferIpv4 = false)
+        assertEquals(input, untouched)
+    }
+
+    @Test
+    fun `YouTubeEjsParser extracts player js, sts, cipher, and rewrites n and pot`() {
+        val html = """<script src="/s/player/abc12345/player_ias.vflset/pt_BR/base.js"></script>"""
+        assertEquals(
+            "https://www.youtube.com/s/player/abc12345/player_ias.vflset/pt_BR/base.js",
+            YouTubeEjsParser.extractPlayerJsUrl(html),
+        )
+
+        val playerJs = """
+            var _yt_player={};(function(g){
+            var cfg={signatureTimestamp:20123};
+            var mySig=function(a){return a.split("").reverse().join("");};
+            c&&d.set("alr","yes");c&&(c=mySig(decodeURIComponent(c)));
+            var nFn=function(a){var b=a.split("");return b.join("")};
+            a.get("n"))&&(b=nFn(b));
+            })(_yt_player);
+        """.trimIndent()
+        assertEquals(20123, YouTubeEjsParser.extractSignatureTimestamp(playerJs))
+        assertEquals("mySig", YouTubeEjsParser.extractSigFunctionName(playerJs))
+        assertEquals("nFn", YouTubeEjsParser.extractNFunctionName(playerJs))
+
+        val cipher = YouTubeEjsParser.parseCipherParams(
+            "s=XYZ987&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fn%3DoldN%26itag%3D251",
+        )
+        assertNotNull(cipher)
+        assertEquals("XYZ987", cipher!!.signature)
+        assertEquals("sig", cipher.sp)
+
+        val finalUrl = YouTubeEjsParser.finalizeStreamUrl(
+            baseUrl = cipher.url,
+            decipheredSig = "DECODED_SIG",
+            sigParamName = cipher.sp,
+            transformedN = "newN",
+            poToken = "PO_TOKEN_123",
+        )
+        assertTrue(finalUrl.contains("sig=DECODED_SIG"))
+        assertTrue(finalUrl.contains("n=newN"))
+        assertTrue(finalUrl.contains("pot=PO_TOKEN_123"))
     }
 }

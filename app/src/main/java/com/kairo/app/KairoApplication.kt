@@ -76,7 +76,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         animeProvider = AnimeProvider(httpClient, tomato = tomatoProvider)
         cineProvider = CineProvider(httpClient)
         mangaProvider = MangaProvider(httpClient, tomato = tomatoProvider)
-        youtubeProvider = YouTubeProvider(httpClient)
+        youtubeProvider = YouTubeProvider(httpClient, com.kairo.app.core.YouTubeEjsSolver(this, httpClient))
         musicProvider = MusicProvider(httpClient, youtubeProvider)
         offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider)
         mediaManager = MediaManager(this, store, musicProvider, isWifiProvider = { offlineManager.isWifi.value })
@@ -87,6 +87,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             store.settings.collect { cfg ->
                 httpClient.dohEnabled = cfg.useDoh
+                httpClient.preferIpv4 = cfg.preferIpv4
                 if (lastNotifySetting != cfg.notifyNewReleases) {
                     lastNotifySetting = cfg.notifyNewReleases
                     KairoReleaseMonitor.syncBackgroundSchedule(this@KairoApplication, cfg.notifyNewReleases)

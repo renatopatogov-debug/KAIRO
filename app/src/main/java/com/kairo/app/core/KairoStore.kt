@@ -150,6 +150,7 @@ class KairoStore(private val context: Context) {
         val MUSIC_ENDPOINT = stringPreferencesKey("music_endpoint")
         val REDECANAIS_ENDPOINT = stringPreferencesKey("redecanais_endpoint")
         val USE_DOH = booleanPreferencesKey("use_doh")
+        val PREFER_IPV4 = booleanPreferencesKey("prefer_ipv4")
         val MANGA_MODE = stringPreferencesKey("manga_mode")
         val ANIME_AUDIO = stringPreferencesKey("anime_audio")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -178,6 +179,7 @@ class KairoStore(private val context: Context) {
                 musicEndpoint = prefs[Keys.MUSIC_ENDPOINT]?.trim().orEmpty(),
                 redecanaisEndpoint = prefs[Keys.REDECANAIS_ENDPOINT]?.trim().orEmpty(),
                 useDoh = prefs[Keys.USE_DOH] ?: true,
+                preferIpv4 = prefs[Keys.PREFER_IPV4] ?: true,
                 mangaReadingMode = prefs[Keys.MANGA_MODE]?.let { runCatching { MangaReadingMode.valueOf(it) }.getOrNull() }
                     ?: MangaReadingMode.WEBTOON,
                 animeAudioPref = prefs[Keys.ANIME_AUDIO]?.let { runCatching { AnimeAudioPref.valueOf(it) }.getOrNull() }
@@ -262,6 +264,7 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.MUSIC_ENDPOINT] = next.musicEndpoint.trim()
                 prefs[Keys.REDECANAIS_ENDPOINT] = next.redecanaisEndpoint.trim()
                 prefs[Keys.USE_DOH] = next.useDoh
+                prefs[Keys.PREFER_IPV4] = next.preferIpv4
                 prefs[Keys.MANGA_MODE] = next.mangaReadingMode.name
                 prefs[Keys.ANIME_AUDIO] = next.animeAudioPref.name
                 prefs[Keys.AUDIO_QUALITY] = next.audioQuality.name

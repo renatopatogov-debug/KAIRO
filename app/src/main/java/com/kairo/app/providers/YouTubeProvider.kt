@@ -1,8 +1,10 @@
 package com.kairo.app.providers
 
+import com.kairo.app.core.EjsInput
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
+import com.kairo.app.core.YouTubeEjsSolver
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.VideoStreamCandidate
@@ -323,7 +325,10 @@ object YouTubeParser {
  *   live `visitorData` (returns unblocked HLS Auto + 1080p/720p H.264 + OPUS 160kbps / AAC 128kbps).
  * - Secondary fallback: `ANDROID` (20.10.38) progressive/adaptive, followed by `IOS`, `ANDROID_VR`, and Piped.
  */
-class YouTubeProvider(private val http: KairoHttpClient) {
+class YouTubeProvider(
+    private val http: KairoHttpClient,
+    private val ejsSolver: YouTubeEjsSolver? = null,
+) {
 
     companion object {
         private const val YT_WEB_API = "https://www.youtube.com/youtubei/v1"
@@ -344,6 +349,9 @@ class YouTubeProvider(private val http: KairoHttpClient) {
         private const val VR_CLIENT_VERSION = "1.61.48"
         const val VR_USER_AGENT =
             "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+
+        private const val MWEB_CLIENT_VERSION = "2.20250213.01.00"
+        const val MWEB_USER_AGENT = YouTubeEjsSolver.MWEB_USER_AGENT
 
         private const val WEB_CLIENT_VERSION = "2.20250310.01.00"
         private const val NONCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -1043,6 +1051,9 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                         if (profile === visionOsProfile) break
                     }
                 }
+                if (out.isEmpty()) {
+                    out.addAll(resolveVideoViaMwebEjs(cleanId))
+                }
             }
             if ((out.isEmpty() && hasCustomEndpoint(customEndpoint)) || mode == YouTubeProviderMode.PIPED) {
                 out.addAll(resolveViaPiped(cleanId, customEndpoint))
@@ -1255,6 +1266,9 @@ class YouTubeProvider(private val http: KairoHttpClient) {
                 }
             }
 
+            // Fallback: MWEB + PO Token + EJS (signatureCipher / n-param solver)
+            resolveAudioViaMwebEjs(cleanId, quality)?.let { return@cached it }
+
             // Optional user-configured Piped endpoint fallback
             if (hasCustomEndpoint(customEndpoint)) {
                 val base = customEndpoint.trim().trimEnd('/')
@@ -1294,5 +1308,187 @@ class YouTubeProvider(private val http: KairoHttpClient) {
 
     suspend fun resolveAudioOnlyUrl(videoId: String, customEndpoint: String = ""): String? {
         return resolveAudioStream(videoId, customEndpoint)?.url
+    }
+
+    private suspend fun requestMwebPlayerJson(
+        videoId: String,
+        visitorData: String?,
+        poToken: String?,
+        sts: Int?,
+    ): JsonObject? {
+        val body = buildJsonObject {
+            put("context", buildJsonObject {
+                put("client", buildJsonObject {
+                    put("clientName", "MWEB")
+                    put("clientVersion", MWEB_CLIENT_VERSION)
+                    put("platform", "MOBILE")
+                    put("osName", "Android")
+                    put("osVersion", "14")
+                    put("hl", "pt")
+                    put("gl", "BR")
+                    if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
+                })
+            })
+            put("videoId", videoId)
+            put("playbackContext", buildJsonObject {
+                put("contentPlaybackContext", buildJsonObject {
+                    put("html5Preference", "HTML5_PREF_WANTS")
+                    if (sts != null) put("signatureTimestamp", sts)
+                })
+            })
+            if (!poToken.isNullOrBlank()) {
+                put("serviceIntegrityDimensions", buildJsonObject {
+                    put("poToken", poToken)
+                })
+            }
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }.toString()
+
+        val headers = LinkedHashMap<String, String>().apply {
+            put("User-Agent", MWEB_USER_AGENT)
+            put("X-YouTube-Client-Name", "2")
+            put("X-YouTube-Client-Version", MWEB_CLIENT_VERSION)
+            put("Origin", "https://m.youtube.com")
+            put("Referer", "https://m.youtube.com/watch?v=$videoId")
+            if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+        }
+        val raw = runCatching {
+            http.postJsonDirect("$YT_WEB_API/player?prettyPrint=false", body, headers = headers, timeoutMs = 8_000L)
+        }.getOrNull() ?: return null
+        return runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
+
+    private fun extractEjsInput(item: JsonObject): EjsInput {
+        val rawUrl = item["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val cipher = item["signatureCipher"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: item["cipher"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        return EjsInput(rawUrl = rawUrl, signatureCipher = cipher)
+    }
+
+    private suspend fun resolveAudioViaMwebEjs(
+        videoId: String,
+        quality: AudioQuality,
+    ): ResolvedAudioStream? {
+        val solver = ejsSolver ?: return null
+        val visitor = getVisitorData(forVisionOs = false)
+        val bundle = solver.fetchPlayerBundle(videoId)
+        val poToken = solver.obtainPoToken(visitor)
+        val root = requestMwebPlayerJson(videoId, visitor, poToken, bundle?.sts) ?: return null
+        val status = (root["playabilityStatus"] as? JsonObject)
+            ?.get("status")?.jsonPrimitive?.contentOrNull
+        if (status != null && !status.equals("OK", ignoreCase = true)) return null
+        val streaming = root["streamingData"] as? JsonObject ?: return null
+
+        val adaptive = (streaming["adaptiveFormats"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val progressive = (streaming["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val audioCandidates = adaptive.filter {
+            val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            mime.startsWith("audio/webm") || mime.startsWith("audio/mp4")
+        }
+        val selectedAudio = YouTubeQualityPolicy.selectAdaptiveAudio(audioCandidates, quality)
+            ?: progressive.sortedBy { it["height"]?.jsonPrimitive?.intOrNull ?: 360 }.firstOrNull()
+            ?: return null
+
+        val solvedUrl = solver.solveStreams(
+            inputs = listOf(extractEjsInput(selectedAudio)),
+            bundle = bundle,
+            poToken = poToken,
+        ).firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+
+        val mime = selectedAudio["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val brKbps = ((selectedAudio["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L) / 1000L).toInt()
+            .takeIf { it > 0 } ?: 128
+        val codec = when {
+            mime.contains("opus", ignoreCase = true) || mime.startsWith("audio/webm") -> "OPUS"
+            mime.startsWith("audio/mp4") -> "AAC"
+            else -> "AUDIO"
+        }
+        return ResolvedAudioStream(
+            url = solvedUrl,
+            codec = codec,
+            bitrateKbps = brKbps,
+            mimeType = mime.substringBefore(";").ifBlank { "audio/webm" },
+            headers = mapOf("User-Agent" to MWEB_USER_AGENT),
+            sourceLabel = "KAIRO AUDIO · MWEB+EJS",
+        )
+    }
+
+    private suspend fun resolveVideoViaMwebEjs(videoId: String): List<VideoStreamCandidate> {
+        val solver = ejsSolver ?: return emptyList()
+        val visitor = getVisitorData(forVisionOs = false)
+        val bundle = solver.fetchPlayerBundle(videoId)
+        val poToken = solver.obtainPoToken(visitor)
+        val root = requestMwebPlayerJson(videoId, visitor, poToken, bundle?.sts) ?: return emptyList()
+        val status = (root["playabilityStatus"] as? JsonObject)
+            ?.get("status")?.jsonPrimitive?.contentOrNull
+        if (status != null && !status.equals("OK", ignoreCase = true)) return emptyList()
+        val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
+        val streamHeaders = mapOf("User-Agent" to MWEB_USER_AGENT)
+        val out = ArrayList<VideoStreamCandidate>()
+
+        streaming["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.let { hls ->
+            out.add(VideoStreamCandidate("HLS Auto", "InnerTube MWEB+EJS", hls, headers = streamHeaders, isHls = true))
+        }
+
+        val adaptive = (streaming["adaptiveFormats"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val progressive = (streaming["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+
+        val bestAudioObj = adaptive
+            .filter {
+                val mime = it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                mime.startsWith("audio/mp4") || mime.startsWith("audio/webm")
+            }
+            .maxByOrNull {
+                val isMp4 = it["mimeType"]?.jsonPrimitive?.contentOrNull?.startsWith("audio/mp4") == true
+                (if (isMp4) 500_000L else 0L) + (it["bitrate"]?.jsonPrimitive?.longOrNull ?: 0L)
+            }
+
+        val videoObjs = adaptive
+            .filter { it["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty().startsWith("video/mp4") }
+            .sortedByDescending { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
+            .distinctBy { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }
+            .take(3)
+
+        val batchInputs = ArrayList<EjsInput>()
+        if (bestAudioObj != null && videoObjs.isNotEmpty()) {
+            batchInputs.add(extractEjsInput(bestAudioObj))
+            videoObjs.forEach { batchInputs.add(extractEjsInput(it)) }
+            val solved = solver.solveStreams(batchInputs, bundle, poToken)
+            val audioUrl = solved.firstOrNull()
+            if (!audioUrl.isNullOrBlank()) {
+                videoObjs.forEachIndexed { idx, v ->
+                    val vUrl = solved.getOrNull(idx + 1) ?: return@forEachIndexed
+                    val h = v["height"]?.jsonPrimitive?.intOrNull ?: 720
+                    out.add(
+                        VideoStreamCandidate(
+                            label = "${h}p MP4",
+                            source = "InnerTube MWEB+EJS",
+                            url = vUrl,
+                            audioUrl = audioUrl,
+                            headers = streamHeaders,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (out.isEmpty() && progressive.isNotEmpty()) {
+            val topProg = progressive.sortedByDescending { it["height"]?.jsonPrimitive?.intOrNull ?: 0 }.take(2)
+            val solved = solver.solveStreams(topProg.map(::extractEjsInput), bundle, poToken)
+            topProg.forEachIndexed { idx, f ->
+                val url = solved.getOrNull(idx) ?: return@forEachIndexed
+                val h = f["height"]?.jsonPrimitive?.intOrNull ?: 360
+                out.add(
+                    VideoStreamCandidate(
+                        label = "${h}p MP4",
+                        source = "InnerTube MWEB+EJS",
+                        url = url,
+                        headers = streamHeaders,
+                    ),
+                )
+            }
+        }
+        return out
     }
 }
