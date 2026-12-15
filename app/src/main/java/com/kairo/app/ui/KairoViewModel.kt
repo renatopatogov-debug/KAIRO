@@ -928,9 +928,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 if (it.id == animeId) it.copy(posterUrl = posterUrl) else it
             }
         }
-        val curOmni = _omniSearch.value
+        val curOmni = _omniResults.value
         if (curOmni.animes.any { it.id == animeId && it.posterUrl != posterUrl }) {
-            _omniSearch.value = curOmni.copy(
+            _omniResults.value = curOmni.copy(
                 animes = curOmni.animes.map {
                     if (it.id == animeId) it.copy(posterUrl = posterUrl) else it
                 },
