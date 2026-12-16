@@ -157,10 +157,13 @@ object KairoBehaviorPolicy {
             c.animeCid?.takeIf { it > 0 }?.let { cid ->
                 out.add("otk:detail:$cid:")
             }
-            c.animeId?.takeIf { it.isNotBlank() }?.let { id ->
-                out.add(id)
-                val suffix = id.substringAfter(":")
-                if (suffix.isNotBlank()) out.add("otk:detail:$suffix:")
+            if (c.mediaType == ContinueMediaType.ANIME) {
+                val aid = c.id.removePrefix("anime_")
+                if (aid.isNotBlank()) {
+                    out.add(aid)
+                    val suffix = aid.substringAfter("_", "").ifBlank { aid.substringAfter(":", "") }
+                    if (suffix.isNotBlank()) out.add("otk:detail:$suffix:")
+                }
             }
             c.mangaId?.let { id ->
                 out.add("md:totals:$id")
@@ -284,12 +287,14 @@ class KairoSmartPrefetcher(
                     runCatching {
                         when (item.mediaType) {
                             ContinueMediaType.ANIME -> {
-                                val aid = item.animeId ?: return@withPermit
+                                val aid = item.id.removePrefix("anime_")
+                                if (aid.isBlank()) return@withPermit
                                 animeProvider.fetchAnimeDetail(
                                     AnimeItem(
                                         id = aid,
                                         source = item.animeSource ?: "otakulogia",
                                         upstreamCid = item.animeCid ?: 0,
+                                        sfhdSeriesId = item.animeSfhdSeriesId,
                                         title = item.title,
                                         posterUrl = item.coverUrl,
                                     ),
@@ -304,7 +309,7 @@ class KairoSmartPrefetcher(
                                 val mid = item.mangaId ?: return@withPermit
                                 mangaProvider.mangaDetail(
                                     mangaId = mid,
-                                    lang = item.mangaLang ?: "pt-br",
+                                    preferredLang = item.mangaLang ?: "pt-br",
                                     forceSource = item.mangaSource,
                                 )
                             }

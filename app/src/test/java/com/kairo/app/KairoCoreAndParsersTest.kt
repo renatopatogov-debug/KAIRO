@@ -952,11 +952,10 @@ class KairoCoreAndParsersTest {
                     mangaId = "manga-1",
                 ),
                 ContinueItem(
-                    id = "c2",
+                    id = "anime_otk_42",
                     mediaType = ContinueMediaType.ANIME,
                     title = "Anime 42",
                     subtitle = "Ep 1",
-                    animeId = "otk:42",
                     animeCid = 42,
                 ),
                 ContinueItem(
@@ -998,18 +997,17 @@ class KairoCoreAndParsersTest {
 
     @Test
     fun `FavoritePolicy detects offline downloads, progress labels, and filters cleanly`() {
-        val favAnime = FavoriteItem(id = "otk:10", mediaType = ContinueMediaType.ANIME, title = "Frieren", subtitle = "ANIME")
+        val favAnime = FavoriteItem(id = "otk_10", mediaType = ContinueMediaType.ANIME, title = "Frieren", subtitle = "ANIME")
         val favCine = FavoriteItem(id = "cine-20", mediaType = ContinueMediaType.CINE, title = "Interestelar", subtitle = "Filme", isMovie = true)
         val favManga = FavoriteItem(id = "md-30", mediaType = ContinueMediaType.MANGA, title = "Vagabond", subtitle = "MANGÁ")
         val library = KairoLibrarySnapshot(
             favorites = listOf(favAnime, favCine, favManga),
             continueItems = listOf(
                 ContinueItem(
-                    id = "cont-a",
+                    id = "anime_otk_10",
                     mediaType = ContinueMediaType.ANIME,
                     title = "Frieren",
                     subtitle = "Ep 12",
-                    animeId = "otk:10",
                     animeEpisodeNumber = 12,
                 ),
                 ContinueItem(
@@ -1032,7 +1030,7 @@ class KairoCoreAndParsersTest {
             downloadedAnimes = listOf(
                 DownloadedAnimeEpisode(
                     episodeId = "ep-1",
-                    animeId = "otk:10",
+                    animeId = "otk_10",
                     animeTitle = "Frieren",
                     label = "Ep 1",
                     streamUrl = "https://cdn.example/ep1.mp4",

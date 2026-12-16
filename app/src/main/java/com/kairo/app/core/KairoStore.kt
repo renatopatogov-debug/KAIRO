@@ -147,7 +147,10 @@ object FavoritePolicy {
         val cont = library.continueItems.firstOrNull { c ->
             when (fav.mediaType) {
                 ContinueMediaType.MANGA -> c.mangaId == fav.id
-                ContinueMediaType.ANIME -> c.animeId == fav.id
+                ContinueMediaType.ANIME -> c.mediaType == ContinueMediaType.ANIME && (
+                    c.id.removePrefix("anime_") == fav.id ||
+                        (fav.numericCid != null && fav.numericCid > 0 && c.animeCid == fav.numericCid)
+                    )
                 ContinueMediaType.CINE -> c.cineId == fav.id
                 ContinueMediaType.YOUTUBE -> false
             }
