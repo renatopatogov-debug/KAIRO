@@ -16,6 +16,7 @@ import com.kairo.app.core.KairoDevicePerformance
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoNotificationHelper
 import com.kairo.app.core.KairoReleaseMonitor
+import com.kairo.app.core.KairoSmartPrefetcher
 import com.kairo.app.core.KairoStore
 import com.kairo.app.core.LowRamPolicy
 import com.kairo.app.core.MediaManager
@@ -56,6 +57,8 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var offlineManager: OfflineManager
         private set
+    lateinit var smartPrefetcher: KairoSmartPrefetcher
+        private set
     lateinit var mediaManager: MediaManager
         private set
     lateinit var appUpdateManager: AppUpdateManager
@@ -79,6 +82,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         youtubeProvider = YouTubeProvider(httpClient, com.kairo.app.core.YouTubeEjsSolver(this, httpClient))
         musicProvider = MusicProvider(httpClient, youtubeProvider)
         offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider, cineProvider)
+        smartPrefetcher = KairoSmartPrefetcher(this, store, animeProvider, cineProvider, mangaProvider)
         mediaManager = MediaManager(this, store, musicProvider, isWifiProvider = { offlineManager.isWifi.value })
         appUpdateManager = AppUpdateManager(this, httpClient)
         notifications = KairoNotificationHelper(this)

@@ -37,19 +37,31 @@ import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CineProvider
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.MusicProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 
 data class ChapterDownloadProgress(
     val chapterId: String,
@@ -63,10 +75,12 @@ data class StorageStats(
     val mangaBytes: Long = 0L,
     val audioBytes: Long = 0L,
     val animeBytes: Long = 0L,
+    val cineBytes: Long = 0L,
     val cacheBytes: Long = 0L,
     val imageCacheBytes: Long = 0L,
     val httpCacheBytes: Long = 0L,
     val updatesCacheBytes: Long = 0L,
+    val otherCacheBytes: Long = 0L,
     val availableDeviceBytes: Long = 0L,
 )
 
@@ -108,8 +122,59 @@ data class ActiveDownloadItem(
     val subtitle: String,
     val coverUrl: String? = null,
     val progressPercent: Int? = null,
+    val statusText: String = "Na fila",
     val startedAtMs: Long = System.currentTimeMillis(),
 )
+
+data class FailedDownloadItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String? = null,
+    val errorReason: String,
+    val failedAtMs: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Pure JVM policy for download queue limits, Wi-Fi protection, disk thresholds, and error mapping.
+ */
+object DownloadQueuePolicy {
+    private const val MIN_VIDEO_FREE_BYTES = 180L * 1024L * 1024L
+    private const val MIN_LIGHT_FREE_BYTES = 25L * 1024L * 1024L
+
+    fun hasMinimumStorage(availableBytes: Long, isVideo: Boolean): Boolean {
+        if (availableBytes <= 0L) return true
+        val req = if (isVideo) MIN_VIDEO_FREE_BYTES else MIN_LIGHT_FREE_BYTES
+        return availableBytes >= req
+    }
+
+    fun shouldBlockForWifiOnly(wifiOnlyEnabled: Boolean, isWifi: Boolean, isOnline: Boolean): Boolean {
+        return wifiOnlyEnabled && isOnline && !isWifi
+    }
+
+    fun userFriendlyError(t: Throwable): String {
+        if (t is HttpException) {
+            return when (t.code) {
+                403 -> "Acesso bloqueado (HTTP 403)"
+                404 -> "Conteúdo não encontrado (404)"
+                429 -> "Muitas requisições (429)"
+                in 500..599 -> "Servidor instável (${t.code})"
+                else -> "Erro HTTP ${t.code}"
+            }
+        }
+        return when (t) {
+            is SocketTimeoutException -> "Tempo limite esgotado"
+            is UnknownHostException, is ConnectException -> "Falha de conexão"
+            else -> t.message?.takeIf { it.isNotBlank() && it.length <= 64 } ?: "Falha no download"
+        }
+    }
+
+    fun isTransientFailure(t: Throwable): Boolean {
+        if (t is HttpException) return t.code in listOf(408, 429, 500, 502, 503, 504)
+        return t is SocketTimeoutException || t is IOException
+    }
+}
 
 /**
  * Pure JVM policy deciding when automatic cache pruning / low-space protection should run.
@@ -198,13 +263,32 @@ class OfflineManager(
     private val _activeDownloads = MutableStateFlow<List<ActiveDownloadItem>>(emptyList())
     val activeDownloads: StateFlow<List<ActiveDownloadItem>> = _activeDownloads.asStateFlow()
 
+    private val _failedDownloads = MutableStateFlow<List<FailedDownloadItem>>(emptyList())
+    val failedDownloads: StateFlow<List<FailedDownloadItem>> = _failedDownloads.asStateFlow()
+
+    private val _downloadNotice = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val downloadNotice: SharedFlow<String> = _downloadNotice.asSharedFlow()
+
     private val activeDownloadsLock = Any()
+    private val videoQueueSem = Semaphore(2)
+    private val audioQueueSem = Semaphore(3)
+    private val mangaQueueSem = Semaphore(2)
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCancelHooks = ConcurrentHashMap<String, () -> Unit>()
+    private val canceledKeys = ConcurrentHashMap.newKeySet<String>()
+    private val retryHooks = ConcurrentHashMap<String, () -> Unit>()
 
     @Volatile
     private var lastServiceSyncAtMs: Long = 0L
 
     @Volatile
     private var lastServiceSyncKey: String = ""
+
+    @Volatile
+    private var lastNoticeText: String = ""
+
+    @Volatile
+    private var lastNoticeAtMs: Long = 0L
 
     private val _storageStats = MutableStateFlow(StorageStats())
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
@@ -271,24 +355,31 @@ class OfflineManager(
     }
 
     private fun computeStorageStats(): StorageStats {
+        val lib = store.library.value
         val mangaBytes = dirSize(mangaRoot)
         val audioBytes = dirSize(audioRoot)
-        val animeBytes = dirSize(animeCacheRoot) + dirSize(animeSubsRoot)
+        val totalVideoCacheBytes = dirSize(animeCacheRoot)
+        val cineMetaBytes = lib.downloadedCine.sumOf { it.sizeBytes }.coerceAtMost(totalVideoCacheBytes)
+        val cineBytes = cineMetaBytes + dirSize(cineSubsRoot)
+        val animeBytes = (totalVideoCacheBytes - cineMetaBytes).coerceAtLeast(0L) + dirSize(animeSubsRoot)
         val imageCacheBytes = dirSize(File(context.cacheDir, "image_cache"))
         val httpCacheBytes = dirSize(File(context.cacheDir, "http_cache"))
         val updatesCacheBytes = dirSize(File(context.cacheDir, "updates"))
         val totalCacheBytes = dirSize(context.cacheDir)
+        val otherCacheBytes = (totalCacheBytes - imageCacheBytes - httpCacheBytes - updatesCacheBytes).coerceAtLeast(0L)
         val stat = runCatching { StatFs(context.filesDir.absolutePath) }.getOrNull()
         val avail = stat?.availableBytes ?: 0L
         return StorageStats(
-            usedBytes = mangaBytes + audioBytes + animeBytes + totalCacheBytes,
+            usedBytes = mangaBytes + audioBytes + animeBytes + cineBytes + totalCacheBytes,
             mangaBytes = mangaBytes,
             audioBytes = audioBytes,
             animeBytes = animeBytes,
+            cineBytes = cineBytes,
             cacheBytes = totalCacheBytes,
             imageCacheBytes = imageCacheBytes,
             httpCacheBytes = httpCacheBytes,
             updatesCacheBytes = updatesCacheBytes,
+            otherCacheBytes = otherCacheBytes,
             availableDeviceBytes = avail,
         )
     }
@@ -327,8 +418,21 @@ class OfflineManager(
         manga: MangaItem? = null,
     ) {
         if (_mangaProgress.value.containsKey(chapter.id)) return
-        val chapNumLabel = chapter.number?.let { "Cap. $it" } ?: "Capítulo"
         val dlKey = "manga:${chapter.id}"
+        if (activeJobs[dlKey]?.isActive == true) return
+        val chapNumLabel = chapter.number?.let { "Cap. $it" } ?: "Capítulo"
+        val preflightError = checkPreflight(isVideo = false)
+        if (preflightError != null) {
+            emitDownloadNotice(preflightError)
+            recordFailure(
+                FailedDownloadItem(dlKey, "MANGÁ", mangaTitle, chapNumLabel, mangaCoverUrl, preflightError),
+                retryAction = { downloadMangaChapter(mangaId, mangaTitle, mangaCoverUrl, chapter, manga) },
+            )
+            return
+        }
+        dismissFailedDownload(dlKey)
+        canceledKeys.remove(dlKey)
+        updateMangaProgress(ChapterDownloadProgress(chapter.id, 0, chapter.pagesCount, indeterminate = true))
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
@@ -337,87 +441,104 @@ class OfflineManager(
                 subtitle = chapNumLabel,
                 coverUrl = mangaCoverUrl,
                 progressPercent = null,
+                statusText = "Na fila",
             ),
         )
-        scope.launch {
-            updateMangaProgress(ChapterDownloadProgress(chapter.id, 0, chapter.pagesCount, indeterminate = true))
+        val job = scope.launch {
             try {
-                val pages = mangaProvider.chapterPages(chapter.id)
-                if (pages.isEmpty()) {
-                    clearMangaProgress(chapter.id)
-                    return@launch
-                }
-                val safeDirName = chapter.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                val dir = File(mangaRoot, safeDirName).apply { mkdirs() }
-                val sem = Semaphore(3)
-                var done = 0
-                var totalBytes = 0L
-                val lock = Any()
+                mangaQueueSem.withPermit {
+                    coroutineContext.ensureActive()
+                    updateActiveDownloadStatus(dlKey, "Buscando páginas...")
+                    val pages = withRetry { mangaProvider.chapterPages(chapter.id) }
+                    if (pages.isEmpty()) throw IllegalStateException("Páginas indisponíveis")
 
-                updateMangaProgress(ChapterDownloadProgress(chapter.id, 0, pages.size, indeterminate = false))
+                    val safeDirName = chapter.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val dir = File(mangaRoot, safeDirName).apply { mkdirs() }
+                    val sem = Semaphore(3)
+                    var done = 0
+                    var totalBytes = 0L
+                    val lock = Any()
 
-                coroutineScope {
-                    pages.mapIndexed { index, url ->
-                        async {
-                            sem.withPermit {
-                                val target = File(dir, "%04d.img".format(index))
-                                val bytes = if (target.exists() && target.length() > 0) {
-                                    target.length()
-                                } else {
-                                    val data = http.getBytes(url, timeoutMs = 12_000L)
-                                    if (data.isNotEmpty()) {
-                                        target.writeBytes(data)
-                                        data.size.toLong()
+                    updateMangaProgress(ChapterDownloadProgress(chapter.id, 0, pages.size, indeterminate = false))
+                    updateActiveDownloadProgress(dlKey, 0, "$chapNumLabel (0/${pages.size} págs)", "Baixando...")
+
+                    coroutineScope {
+                        pages.mapIndexed { index, url ->
+                            async {
+                                sem.withPermit {
+                                    coroutineContext.ensureActive()
+                                    val target = File(dir, "%04d.img".format(index))
+                                    val bytes = if (target.exists() && target.length() > 0) {
+                                        target.length()
                                     } else {
-                                        0L
+                                        val data = withRetry { http.getBytes(url, timeoutMs = 12_000L) }
+                                        if (data.isNotEmpty()) {
+                                            target.writeBytes(data)
+                                            data.size.toLong()
+                                        } else {
+                                            0L
+                                        }
+                                    }
+                                    synchronized(lock) {
+                                        done++
+                                        totalBytes += bytes
+                                        updateMangaProgress(
+                                            ChapterDownloadProgress(chapter.id, done, pages.size, indeterminate = false),
+                                        )
+                                        val pct = if (pages.isNotEmpty()) ((done * 100) / pages.size).coerceIn(0, 99) else 0
+                                        updateActiveDownloadProgress(dlKey, pct, "$chapNumLabel ($done/${pages.size} págs)", "Baixando...")
                                     }
                                 }
-                                synchronized(lock) {
-                                    done++
-                                    totalBytes += bytes
-                                    updateMangaProgress(
-                                        ChapterDownloadProgress(chapter.id, done, pages.size, indeterminate = false),
-                                    )
-                                    val pct = if (pages.isNotEmpty()) ((done * 100) / pages.size).coerceIn(0, 99) else 0
-                                    updateActiveDownloadProgress(dlKey, pct, "$chapNumLabel ($done/${pages.size} págs)")
-                                }
                             }
-                        }
-                    }.awaitAll()
-                }
+                        }.awaitAll()
+                    }
+                    if (totalBytes <= 0L) throw IllegalStateException("Nenhuma página baixada")
 
-                val label = buildString {
-                    append(chapter.number?.let { "Cap. $it" } ?: "Capítulo")
-                    if (!chapter.title.isNullOrBlank()) append(" — ${chapter.title}")
+                    val label = buildString {
+                        append(chapter.number?.let { "Cap. $it" } ?: "Capítulo")
+                        if (!chapter.title.isNullOrBlank()) append(" — ${chapter.title}")
+                    }
+                    store.saveDownloadedChapter(
+                        DownloadedMangaChapter(
+                            chapterId = chapter.id,
+                            mangaId = mangaId,
+                            mangaTitle = mangaTitle,
+                            mangaCoverUrl = mangaCoverUrl,
+                            chapterNumber = chapter.number,
+                            label = label,
+                            lang = chapter.lang,
+                            pageCount = pages.size,
+                            sizeBytes = totalBytes,
+                            downloadedAtMs = System.currentTimeMillis(),
+                            localDir = dir.absolutePath,
+                            altTitlePtBr = manga?.altTitlePtBr,
+                            description = manga?.description,
+                            year = manga?.year,
+                            status = manga?.status,
+                            tags = manga?.tags ?: emptyList(),
+                        ),
+                    )
+                    refreshStorageStats()
                 }
-                store.saveDownloadedChapter(
-                    DownloadedMangaChapter(
-                        chapterId = chapter.id,
-                        mangaId = mangaId,
-                        mangaTitle = mangaTitle,
-                        mangaCoverUrl = mangaCoverUrl,
-                        chapterNumber = chapter.number,
-                        label = label,
-                        lang = chapter.lang,
-                        pageCount = pages.size,
-                        sizeBytes = totalBytes,
-                        downloadedAtMs = System.currentTimeMillis(),
-                        localDir = dir.absolutePath,
-                        altTitlePtBr = manga?.altTitlePtBr,
-                        description = manga?.description,
-                        year = manga?.year,
-                        status = manga?.status,
-                        tags = manga?.tags ?: emptyList(),
-                    ),
-                )
-                refreshStorageStats()
-            } catch (_: Throwable) {
-                // Keep partial pages for resume on retry
+            } catch (t: Throwable) {
+                if (t is CancellationException || canceledKeys.contains(dlKey)) {
+                    // Canceled intentionally by user
+                } else {
+                    val reason = DownloadQueuePolicy.userFriendlyError(t)
+                    recordFailure(
+                        FailedDownloadItem(dlKey, "MANGÁ", mangaTitle, chapNumLabel, mangaCoverUrl, reason),
+                        retryAction = { downloadMangaChapter(mangaId, mangaTitle, mangaCoverUrl, chapter, manga) },
+                    )
+                }
             } finally {
+                activeJobs.remove(dlKey)
+                activeCancelHooks.remove(dlKey)
+                canceledKeys.remove(dlKey)
                 clearMangaProgress(chapter.id)
                 removeActiveDownload(dlKey)
             }
         }
+        activeJobs[dlKey] = job
     }
 
     fun downloadNextChapters(
@@ -467,15 +588,69 @@ class OfflineManager(
     }
 
     @OptIn(UnstableApi::class)
+    private suspend fun downloadVideoToCache(
+        dlKey: String,
+        cand: VideoStreamCandidate,
+        cacheKey: String,
+        referer: String?,
+        onPercent: (Int) -> Unit,
+    ): Long {
+        val cacheDsFactory = animeWriteDataSourceFactory(referer)
+        var cachedBytes = 0L
+        if (cand.isHls) {
+            val mediaItem = MediaItem.Builder().setUri(cand.url).build()
+            val hlsDownloader = HlsDownloader(mediaItem, cacheDsFactory)
+            activeCancelHooks[dlKey] = { runCatching { hlsDownloader.cancel() } }
+            hlsDownloader.download { contentLength, bytesDownloaded, percentDownloaded ->
+                if (canceledKeys.contains(dlKey)) throw CancellationException("Download cancelado")
+                cachedBytes = bytesDownloaded
+                val pct = percentDownloaded.takeIf { !it.isNaN() && it >= 0f }
+                    ?.toInt()?.coerceIn(0, 99)
+                    ?: if (contentLength > 0L) ((bytesDownloaded * 100L) / contentLength).toInt().coerceIn(0, 99) else 0
+                onPercent(pct)
+            }
+        } else {
+            val dataSpec = DataSpec.Builder()
+                .setUri(Uri.parse(cand.url))
+                .setKey(cacheKey)
+                .build()
+            val ds = cacheDsFactory.createDataSource()
+            val writer = CacheWriter(ds, dataSpec, null) { reqLen, bytesCached, _ ->
+                if (canceledKeys.contains(dlKey)) throw CancellationException("Download cancelado")
+                cachedBytes = bytesCached
+                if (reqLen > 0L) {
+                    onPercent(((bytesCached * 100L) / reqLen).toInt().coerceIn(0, 99))
+                }
+            }
+            activeCancelHooks[dlKey] = { runCatching { writer.cancel() } }
+            writer.cache()
+        }
+        return cachedBytes
+    }
+
+    @OptIn(UnstableApi::class)
     fun downloadAnimeEpisode(anime: AnimeItem, episode: AnimeEpisode) {
         if (_animeDownloadingProgress.value.containsKey(episode.id)) return
+        val dlKey = "anime:${episode.id}"
+        if (activeJobs[dlKey]?.isActive == true) return
         val cleanTitle = episode.title?.takeIf { it.isNotBlank() }
         val epLabel = if (cleanTitle != null) {
             "Ep. ${"%02d".format(episode.number)} · $cleanTitle"
         } else {
             "Episódio ${"%02d".format(episode.number)}"
         }
-        val dlKey = "anime:${episode.id}"
+        val preflightError = checkPreflight(isVideo = true)
+        if (preflightError != null) {
+            emitDownloadNotice(preflightError)
+            recordFailure(
+                FailedDownloadItem(dlKey, "ANIME", anime.title, epLabel, anime.posterUrl, preflightError),
+                retryAction = { downloadAnimeEpisode(anime, episode) },
+            )
+            return
+        }
+        dismissFailedDownload(dlKey)
+        canceledKeys.remove(dlKey)
+        _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to 0)
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
@@ -484,97 +659,86 @@ class OfflineManager(
                 subtitle = epLabel,
                 coverUrl = anime.posterUrl,
                 progressPercent = null,
+                statusText = "Na fila",
             ),
         )
-        scope.launch {
-            _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to 0)
+        val job = scope.launch {
+            var cacheKey: String? = null
+            var subPath: String? = null
             try {
-                var streams = animeProvider.resolveEpisodeStreams(anime, episode)
-                if (streams.isEmpty()) {
-                    streams = animeProvider.resolveFailoverStreams(anime, episode)
-                }
-                val cand = AnimeOfflinePolicy.selectDownloadCandidate(
-                    streams = streams,
-                    preferDataSaver = store.settings.value.videoDataSaver,
-                ) ?: return@launch
+                videoQueueSem.withPermit {
+                    coroutineContext.ensureActive()
+                    updateActiveDownloadStatus(dlKey, "Resolvendo stream...")
+                    var streams = withRetry { animeProvider.resolveEpisodeStreams(anime, episode) }
+                    if (streams.isEmpty()) {
+                        streams = withRetry { animeProvider.resolveFailoverStreams(anime, episode) }
+                    }
+                    val cand = AnimeOfflinePolicy.selectDownloadCandidate(
+                        streams = streams,
+                        preferDataSaver = store.settings.value.videoDataSaver,
+                    ) ?: throw IllegalStateException("Stream indisponível")
 
-                val cacheKey = AnimeOfflinePolicy.cacheKeyForEpisode(episode.id)
-                val referer = cand.headers["Referer"] ?: cand.headers["referer"]
-                val cacheDsFactory = animeWriteDataSourceFactory(referer)
+                    val key = AnimeOfflinePolicy.cacheKeyForEpisode(episode.id)
+                    cacheKey = key
+                    val referer = cand.headers["Referer"] ?: cand.headers["referer"]
+                    subPath = cand.subtitleVttText?.takeIf { it.isNotBlank() }?.let { vtt ->
+                        val subFile = File(animeSubsRoot, "$key.vtt")
+                        subFile.writeText(vtt, Charsets.UTF_8)
+                        subFile.absolutePath
+                    }
 
-                val subPath = cand.subtitleVttText?.takeIf { it.isNotBlank() }?.let { vtt ->
-                    val subFile = File(animeSubsRoot, "$cacheKey.vtt")
-                    subFile.writeText(vtt, Charsets.UTF_8)
-                    subFile.absolutePath
-                }
-
-                var cachedBytes = 0L
-                if (cand.isHls) {
-                    val mediaItem = MediaItem.Builder()
-                        .setUri(cand.url)
-                        .build()
-                    val hlsDownloader = HlsDownloader(mediaItem, cacheDsFactory)
-                    hlsDownloader.download { contentLength, bytesDownloaded, percentDownloaded ->
-                        cachedBytes = bytesDownloaded
-                        val pct = percentDownloaded.takeIf { !it.isNaN() && it >= 0f }
-                            ?.toInt()?.coerceIn(0, 99)
-                            ?: if (contentLength > 0L) ((bytesDownloaded * 100L) / contentLength).toInt().coerceIn(0, 99) else 0
+                    updateActiveDownloadProgress(dlKey, 0, epLabel, "Baixando...")
+                    val cachedBytes = downloadVideoToCache(dlKey, cand, key, referer) { pct ->
                         _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to pct)
-                        updateActiveDownloadProgress(dlKey, pct)
+                        updateActiveDownloadProgress(dlKey, pct, epLabel, "Baixando...")
                     }
-                } else {
-                    val dataSpec = DataSpec.Builder()
-                        .setUri(Uri.parse(cand.url))
-                        .setKey(cacheKey)
-                        .build()
-                    val ds = cacheDsFactory.createDataSource()
-                    val writer = CacheWriter(ds, dataSpec, null) { reqLen, bytesCached, _ ->
-                        cachedBytes = bytesCached
-                        if (reqLen > 0L) {
-                            val pct = ((bytesCached * 100L) / reqLen).toInt().coerceIn(0, 99)
-                            _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to pct)
-                            updateActiveDownloadProgress(dlKey, pct)
-                        }
-                    }
-                    writer.cache()
-                }
 
-                val animeAudioLabel = if (cleanTitle != null) {
-                    "Ep. ${"%02d".format(episode.number)} · $cleanTitle"
-                } else {
-                    "Episódio ${"%02d".format(episode.number)}"
+                    store.saveDownloadedAnime(
+                        DownloadedAnimeEpisode(
+                            episodeId = episode.id,
+                            animeId = anime.id,
+                            animeTitle = anime.title,
+                            coverUrl = anime.posterUrl,
+                            episodeNumber = episode.number,
+                            label = epLabel,
+                            audioType = episode.audioType ?: anime.audioMix,
+                            streamUrl = cand.url,
+                            isHls = cand.isHls,
+                            referer = referer,
+                            subtitlePath = subPath,
+                            cacheKey = key,
+                            sizeBytes = cachedBytes,
+                            downloadedAtMs = System.currentTimeMillis(),
+                            titleEn = anime.titleEn,
+                            year = anime.year,
+                            status = anime.status,
+                            synopsis = anime.synopsis,
+                            score = anime.score,
+                            genres = anime.genres,
+                        ),
+                    )
+                    refreshStorageStats()
                 }
-                store.saveDownloadedAnime(
-                    DownloadedAnimeEpisode(
-                        episodeId = episode.id,
-                        animeId = anime.id,
-                        animeTitle = anime.title,
-                        coverUrl = anime.posterUrl,
-                        episodeNumber = episode.number,
-                        label = animeAudioLabel,
-                        audioType = episode.audioType ?: anime.audioMix,
-                        streamUrl = cand.url,
-                        isHls = cand.isHls,
-                        referer = referer,
-                        subtitlePath = subPath,
-                        cacheKey = cacheKey,
-                        sizeBytes = cachedBytes,
-                        downloadedAtMs = System.currentTimeMillis(),
-                        titleEn = anime.titleEn,
-                        year = anime.year,
-                        status = anime.status,
-                        synopsis = anime.synopsis,
-                        score = anime.score,
-                        genres = anime.genres,
-                    ),
-                )
-                refreshStorageStats()
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                if (t is CancellationException || canceledKeys.contains(dlKey)) {
+                    cacheKey?.let { k -> runCatching { getAnimeSimpleCache().removeResource(k) } }
+                    subPath?.let { p -> runCatching { File(p).delete() } }
+                } else {
+                    val reason = DownloadQueuePolicy.userFriendlyError(t)
+                    recordFailure(
+                        FailedDownloadItem(dlKey, "ANIME", anime.title, epLabel, anime.posterUrl, reason),
+                        retryAction = { downloadAnimeEpisode(anime, episode) },
+                    )
+                }
             } finally {
+                activeJobs.remove(dlKey)
+                activeCancelHooks.remove(dlKey)
+                canceledKeys.remove(dlKey)
                 _animeDownloadingProgress.value = _animeDownloadingProgress.value - episode.id
                 removeActiveDownload(dlKey)
             }
         }
+        activeJobs[dlKey] = job
     }
 
     @OptIn(UnstableApi::class)
@@ -602,6 +766,8 @@ class OfflineManager(
     fun downloadCineEpisode(item: CineItem, episode: CineEpisode) {
         val provider = cineProvider ?: return
         if (_cineDownloadingProgress.value.containsKey(episode.id)) return
+        val dlKey = "cine:${episode.id}"
+        if (activeJobs[dlKey]?.isActive == true) return
         val cineEpLabel = if (item.isMovie) {
             "Filme Completo"
         } else {
@@ -612,113 +778,121 @@ class OfflineManager(
                 "T${episode.seasonNumber} · Episódio ${"%02d".format(episode.number)}"
             }
         }
-        val dlKey = "cine:${episode.id}"
+        val kindLabel = if (item.isMovie) "CINE · FILME" else "CINE · SÉRIE"
+        val preflightError = checkPreflight(isVideo = true)
+        if (preflightError != null) {
+            emitDownloadNotice(preflightError)
+            recordFailure(
+                FailedDownloadItem(dlKey, kindLabel, item.title, cineEpLabel, item.posterUrl, preflightError),
+                retryAction = { downloadCineEpisode(item, episode) },
+            )
+            return
+        }
+        dismissFailedDownload(dlKey)
+        canceledKeys.remove(dlKey)
+        _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to 0)
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
-                kind = if (item.isMovie) "CINE · FILME" else "CINE · SÉRIE",
+                kind = kindLabel,
                 title = item.title,
                 subtitle = cineEpLabel,
                 coverUrl = item.posterUrl,
                 progressPercent = null,
+                statusText = "Na fila",
             ),
         )
-        scope.launch {
-            _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to 0)
+        val job = scope.launch {
+            var cacheKey: String? = null
+            var subPath: String? = null
             try {
-                val cfg = store.settings.value
-                val streams = provider.resolveStreamCandidates(
-                    pageUrl = episode.pageUrl,
-                    endpointOverride = cfg.redecanaisEndpoint,
-                    audioPref = cfg.animeAudioPref,
-                    imdbId = item.imdbId,
-                    isMovie = item.isMovie,
-                    seasonNumber = episode.seasonNumber,
-                    episodeNumber = episode.number,
-                )
-                val cand = AnimeOfflinePolicy.selectDownloadCandidate(
-                    streams = streams,
-                    preferDataSaver = cfg.videoDataSaver,
-                ) ?: return@launch
+                videoQueueSem.withPermit {
+                    coroutineContext.ensureActive()
+                    updateActiveDownloadStatus(dlKey, "Resolvendo stream...")
+                    val cfg = store.settings.value
+                    val streams = withRetry {
+                        provider.resolveStreamCandidates(
+                            pageUrl = episode.pageUrl,
+                            endpointOverride = cfg.redecanaisEndpoint,
+                            audioPref = cfg.animeAudioPref,
+                            imdbId = item.imdbId,
+                            isMovie = item.isMovie,
+                            seasonNumber = episode.seasonNumber,
+                            episodeNumber = episode.number,
+                        )
+                    }
+                    val cand = AnimeOfflinePolicy.selectDownloadCandidate(
+                        streams = streams,
+                        preferDataSaver = cfg.videoDataSaver,
+                    ) ?: throw IllegalStateException("Stream indisponível")
 
-                val cacheKey = CineOfflinePolicy.cacheKeyForEpisode(episode.id)
-                val referer = cand.headers["Referer"] ?: cand.headers["referer"]
-                val cacheDsFactory = animeWriteDataSourceFactory(referer)
+                    val key = CineOfflinePolicy.cacheKeyForEpisode(episode.id)
+                    cacheKey = key
+                    val referer = cand.headers["Referer"] ?: cand.headers["referer"]
+                    subPath = cand.subtitleVttText?.takeIf { it.isNotBlank() }?.let { vtt ->
+                        val subFile = File(cineSubsRoot, "$key.vtt")
+                        subFile.writeText(vtt, Charsets.UTF_8)
+                        subFile.absolutePath
+                    }
 
-                val subPath = cand.subtitleVttText?.takeIf { it.isNotBlank() }?.let { vtt ->
-                    val subFile = File(cineSubsRoot, "$cacheKey.vtt")
-                    subFile.writeText(vtt, Charsets.UTF_8)
-                    subFile.absolutePath
-                }
-
-                var cachedBytes = 0L
-                if (cand.isHls) {
-                    val mediaItem = MediaItem.Builder()
-                        .setUri(cand.url)
-                        .build()
-                    val hlsDownloader = HlsDownloader(mediaItem, cacheDsFactory)
-                    hlsDownloader.download { contentLength, bytesDownloaded, percentDownloaded ->
-                        cachedBytes = bytesDownloaded
-                        val pct = percentDownloaded.takeIf { !it.isNaN() && it >= 0f }
-                            ?.toInt()?.coerceIn(0, 99)
-                            ?: if (contentLength > 0L) ((bytesDownloaded * 100L) / contentLength).toInt().coerceIn(0, 99) else 0
+                    updateActiveDownloadProgress(dlKey, 0, cineEpLabel, "Baixando...")
+                    val cachedBytes = downloadVideoToCache(dlKey, cand, key, referer) { pct ->
                         _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
-                        updateActiveDownloadProgress(dlKey, pct)
+                        updateActiveDownloadProgress(dlKey, pct, cineEpLabel, "Baixando...")
                     }
-                } else {
-                    val dataSpec = DataSpec.Builder()
-                        .setUri(Uri.parse(cand.url))
-                        .setKey(cacheKey)
-                        .build()
-                    val ds = cacheDsFactory.createDataSource()
-                    val writer = CacheWriter(ds, dataSpec, null) { reqLen, bytesCached, _ ->
-                        cachedBytes = bytesCached
-                        if (reqLen > 0L) {
-                            val pct = ((bytesCached * 100L) / reqLen).toInt().coerceIn(0, 99)
-                            _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
-                            updateActiveDownloadProgress(dlKey, pct)
-                        }
-                    }
-                    writer.cache()
-                }
 
-                store.saveDownloadedCine(
-                    DownloadedCineEpisode(
-                        episodeId = episode.id,
-                        cineId = item.id,
-                        cineTitle = item.title,
-                        coverUrl = item.posterUrl,
-                        isMovie = item.isMovie,
-                        seasonNumber = episode.seasonNumber,
-                        episodeNumber = episode.number,
-                        label = cineEpLabel,
-                        audioType = episode.audioType ?: item.audioLabel,
-                        streamUrl = cand.url,
-                        isHls = cand.isHls,
-                        referer = referer,
-                        subtitlePath = subPath,
-                        cacheKey = cacheKey,
-                        sizeBytes = cachedBytes,
-                        downloadedAtMs = System.currentTimeMillis(),
-                        originalTitle = item.originalTitle,
-                        year = item.year,
-                        quality = item.quality,
-                        runtimeMinutes = item.runtimeMinutes,
-                        rating = item.rating,
-                        synopsis = item.synopsis,
-                        genres = item.genres,
-                        director = item.director,
-                        castSummary = item.castSummary,
-                        imdbId = item.imdbId,
-                    ),
-                )
-                refreshStorageStats()
-            } catch (_: Throwable) {
+                    store.saveDownloadedCine(
+                        DownloadedCineEpisode(
+                            episodeId = episode.id,
+                            cineId = item.id,
+                            cineTitle = item.title,
+                            coverUrl = item.posterUrl,
+                            isMovie = item.isMovie,
+                            seasonNumber = episode.seasonNumber,
+                            episodeNumber = episode.number,
+                            label = cineEpLabel,
+                            audioType = episode.audioType ?: item.audioLabel,
+                            streamUrl = cand.url,
+                            isHls = cand.isHls,
+                            referer = referer,
+                            subtitlePath = subPath,
+                            cacheKey = key,
+                            sizeBytes = cachedBytes,
+                            downloadedAtMs = System.currentTimeMillis(),
+                            originalTitle = item.originalTitle,
+                            year = item.year,
+                            quality = item.quality,
+                            runtimeMinutes = item.runtimeMinutes,
+                            rating = item.rating,
+                            synopsis = item.synopsis,
+                            genres = item.genres,
+                            director = item.director,
+                            castSummary = item.castSummary,
+                            imdbId = item.imdbId,
+                        ),
+                    )
+                    refreshStorageStats()
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException || canceledKeys.contains(dlKey)) {
+                    cacheKey?.let { k -> runCatching { getAnimeSimpleCache().removeResource(k) } }
+                    subPath?.let { p -> runCatching { File(p).delete() } }
+                } else {
+                    val reason = DownloadQueuePolicy.userFriendlyError(t)
+                    recordFailure(
+                        FailedDownloadItem(dlKey, kindLabel, item.title, cineEpLabel, item.posterUrl, reason),
+                        retryAction = { downloadCineEpisode(item, episode) },
+                    )
+                }
             } finally {
+                activeJobs.remove(dlKey)
+                activeCancelHooks.remove(dlKey)
+                canceledKeys.remove(dlKey)
                 _cineDownloadingProgress.value = _cineDownloadingProgress.value - episode.id
                 removeActiveDownload(dlKey)
             }
         }
+        activeJobs[dlKey] = job
     }
 
     @OptIn(UnstableApi::class)
@@ -745,6 +919,19 @@ class OfflineManager(
     fun downloadAudioTrack(track: MusicTrack) {
         if (_audioDownloadingIds.value.contains(track.id)) return
         val dlKey = "audio:${track.id}"
+        if (activeJobs[dlKey]?.isActive == true) return
+        val preflightError = checkPreflight(isVideo = false)
+        if (preflightError != null) {
+            emitDownloadNotice(preflightError)
+            recordFailure(
+                FailedDownloadItem(dlKey, "MÚSICA", track.title, track.artist, track.artworkUrl, preflightError),
+                retryAction = { downloadAudioTrack(track) },
+            )
+            return
+        }
+        dismissFailedDownload(dlKey)
+        canceledKeys.remove(dlKey)
+        _audioDownloadingIds.value = _audioDownloadingIds.value + track.id
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
@@ -753,63 +940,92 @@ class OfflineManager(
                 subtitle = track.artist,
                 coverUrl = track.artworkUrl,
                 progressPercent = null,
+                statusText = "Na fila",
             ),
         )
-        scope.launch {
-            _audioDownloadingIds.value = _audioDownloadingIds.value + track.id
+        val job = scope.launch {
+            var tmpOutFile: File? = null
             try {
-                val cfg = store.settings.value
-                val effectiveQuality = if (cfg.audioQuality == AudioQuality.HIFI && cfg.hifiWifiOnly && !_isWifi.value) {
-                    AudioQuality.HIGH
-                } else {
-                    cfg.audioQuality
+                audioQueueSem.withPermit {
+                    coroutineContext.ensureActive()
+                    updateActiveDownloadStatus(dlKey, "Buscando áudio...")
+                    val cfg = store.settings.value
+                    val effectiveQuality = if (cfg.audioQuality == AudioQuality.HIFI && cfg.hifiWifiOnly && !_isWifi.value) {
+                        AudioQuality.HIGH
+                    } else {
+                        cfg.audioQuality
+                    }
+                    val resolved = if (!track.streamUrl.isNullOrBlank()) {
+                        null
+                    } else {
+                        withRetry {
+                            musicProvider.resolveAudioStream(
+                                trackId = track.id,
+                                customMusicEndpoint = cfg.musicEndpoint,
+                                customYtEndpoint = cfg.youtubeEndpoint,
+                                quality = effectiveQuality,
+                                trackTitle = track.title,
+                                trackArtist = track.artist,
+                                preferSingleFileBts = true,
+                                durationSec = track.durationSec,
+                                jiosaavn320Enabled = cfg.jiosaavn320Enabled,
+                            )
+                        }
+                    }
+                    val url = track.streamUrl ?: resolved?.url ?: throw IllegalStateException("Áudio indisponível")
+                    val headers = resolved?.headers ?: emptyMap()
+                    updateActiveDownloadProgress(dlKey, 0, track.artist, "Baixando...")
+                    val bytes = withRetry {
+                        http.getBytesDirect(url, headers = headers, timeoutMs = 30_000L) { downloaded, total ->
+                            if (total > 0L) {
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
+                                updateActiveDownloadProgress(dlKey, pct, track.artist, "Baixando...")
+                            }
+                        }
+                    }
+                    if (bytes.isEmpty()) throw IllegalStateException("Arquivo de áudio vazio")
+                    val ext = when {
+                        resolved?.mimeType?.contains("flac", ignoreCase = true) == true -> "flac"
+                        resolved?.mimeType?.contains("webm", ignoreCase = true) == true -> "webm"
+                        else -> "m4a"
+                    }
+                    val safeId = track.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val outFile = File(audioRoot, "$safeId.$ext")
+                    tmpOutFile = outFile
+                    outFile.writeBytes(bytes)
+                    store.saveDownloadedAudio(
+                        DownloadedAudioTrack(
+                            trackId = track.id,
+                            title = track.title,
+                            artist = track.artist,
+                            durationText = track.durationText,
+                            artworkUrl = track.artworkUrl,
+                            localFilePath = outFile.absolutePath,
+                            sizeBytes = bytes.size.toLong(),
+                            downloadedAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                    refreshStorageStats()
                 }
-                val resolved = if (!track.streamUrl.isNullOrBlank()) {
-                    null
+            } catch (t: Throwable) {
+                if (t is CancellationException || canceledKeys.contains(dlKey)) {
+                    tmpOutFile?.let { runCatching { it.delete() } }
                 } else {
-                    musicProvider.resolveAudioStream(
-                        trackId = track.id,
-                        customMusicEndpoint = cfg.musicEndpoint,
-                        customYtEndpoint = cfg.youtubeEndpoint,
-                        quality = effectiveQuality,
-                        trackTitle = track.title,
-                        trackArtist = track.artist,
-                        preferSingleFileBts = true,
-                        durationSec = track.durationSec,
-                        jiosaavn320Enabled = cfg.jiosaavn320Enabled,
+                    val reason = DownloadQueuePolicy.userFriendlyError(t)
+                    recordFailure(
+                        FailedDownloadItem(dlKey, "MÚSICA", track.title, track.artist, track.artworkUrl, reason),
+                        retryAction = { downloadAudioTrack(track) },
                     )
                 }
-                val url = track.streamUrl ?: resolved?.url ?: return@launch
-                val headers = resolved?.headers ?: emptyMap()
-                val bytes = http.getBytesDirect(url, headers = headers, timeoutMs = 30_000L)
-                if (bytes.isEmpty()) return@launch
-                val ext = when {
-                    resolved?.mimeType?.contains("flac", ignoreCase = true) == true -> "flac"
-                    resolved?.mimeType?.contains("webm", ignoreCase = true) == true -> "webm"
-                    else -> "m4a"
-                }
-                val safeId = track.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                val outFile = File(audioRoot, "$safeId.$ext")
-                outFile.writeBytes(bytes)
-                store.saveDownloadedAudio(
-                    DownloadedAudioTrack(
-                        trackId = track.id,
-                        title = track.title,
-                        artist = track.artist,
-                        durationText = track.durationText,
-                        artworkUrl = track.artworkUrl,
-                        localFilePath = outFile.absolutePath,
-                        sizeBytes = bytes.size.toLong(),
-                        downloadedAtMs = System.currentTimeMillis(),
-                    ),
-                )
-                refreshStorageStats()
-            } catch (_: Throwable) {
             } finally {
+                activeJobs.remove(dlKey)
+                activeCancelHooks.remove(dlKey)
+                canceledKeys.remove(dlKey)
                 _audioDownloadingIds.value = _audioDownloadingIds.value - track.id
                 removeActiveDownload(dlKey)
             }
         }
+        activeJobs[dlKey] = job
     }
 
     fun deleteAudioTrack(trackId: String) {
@@ -823,14 +1039,21 @@ class OfflineManager(
      * Limpeza e manutenção inteligente de cache sem corromper journals ativos do OkHttp/Coil:
      * usa as APIs oficiais de evicção em memória/disco e remove apenas temporários órfãos.
      */
-    fun runSmartCacheMaintenance(force: Boolean = false) {
+    fun runSmartCacheMaintenance(force: Boolean = false, onComplete: ((freedBytes: Long) -> Unit)? = null) {
         scope.launch {
+            val before = computeStorageStats()
             val now = System.currentTimeMillis()
             cleanStaleTempFiles(now, removeAllUpdates = false)
+            if (force || store.settings.value.autoSmartCacheClean) {
+                cleanOrphanOfflineFiles(now)
+            }
 
             val stats = computeStorageStats()
             val cfg = store.settings.value
             val nonUpdateCacheBytes = (stats.cacheBytes - stats.updatesCacheBytes).coerceAtLeast(0L)
+            val lowDisk = stats.availableDeviceBytes in 1L until SmartCachePolicy.LOW_DEVICE_FREE_BYTES
+            val imageSoftLimit = (cfg.cachePreset.imageMaxMb.toLong() * 1024L * 1024L * 1.4).toLong()
+            val httpLimit = cfg.cachePreset.httpMaxMb.toLong() * 1024L * 1024L
             if (force || SmartCachePolicy.shouldAutoPrune(
                     cacheBytes = nonUpdateCacheBytes,
                     availableDeviceBytes = stats.availableDeviceBytes,
@@ -838,28 +1061,117 @@ class OfflineManager(
                     autoCleanEnabled = cfg.autoSmartCacheClean,
                 )
             ) {
-                evictManagedCaches(clearCoilDisk = force || stats.imageCacheBytes > cfg.cachePreset.imageMaxMb.toLong() * 1024L * 1024L)
+                val protected = KairoBehaviorPolicy.protectedCachePrefixes(store.library.value)
+                evictManagedCaches(
+                    clearAllMemory = false,
+                    protectedPrefixes = protected,
+                    clearOkHttpDisk = force || stats.httpCacheBytes > httpLimit || lowDisk,
+                    clearCoilDisk = lowDisk || stats.imageCacheBytes > imageSoftLimit,
+                )
             }
-            _storageStats.value = computeStorageStats()
+            val after = computeStorageStats()
+            _storageStats.value = after
+            onComplete?.invoke((before.usedBytes - after.usedBytes).coerceAtLeast(0L))
         }
     }
 
-    fun clearHttpAndImageCaches() {
+    fun clearHttpAndImageCaches(onComplete: (() -> Unit)? = null) {
         scope.launch {
-            evictManagedCaches(clearCoilDisk = true)
+            evictManagedCaches(
+                clearAllMemory = true,
+                protectedPrefixes = emptySet(),
+                clearOkHttpDisk = true,
+                clearCoilDisk = true,
+            )
             cleanStaleTempFiles(System.currentTimeMillis(), removeAllUpdates = true)
             _storageStats.value = computeStorageStats()
+            onComplete?.invoke()
         }
     }
 
-    private fun evictManagedCaches(clearCoilDisk: Boolean) {
-        http.cache.clear()
-        runCatching { http.okHttp.cache?.evictAll() }
+    private fun evictManagedCaches(
+        clearAllMemory: Boolean,
+        protectedPrefixes: Set<String>,
+        clearOkHttpDisk: Boolean,
+        clearCoilDisk: Boolean,
+    ) {
+        if (clearAllMemory) {
+            http.cache.clear()
+        } else {
+            http.cache.evictColdEntries(protectedPrefixes)
+        }
+        if (clearOkHttpDisk) {
+            runCatching { http.okHttp.cache?.evictAll() }
+        }
         runCatching {
             val loader = SingletonImageLoader.get(context)
-            loader.memoryCache?.clear()
+            if (clearAllMemory || clearCoilDisk) {
+                loader.memoryCache?.clear()
+            }
             if (clearCoilDisk) {
                 loader.diskCache?.clear()
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun cleanOrphanOfflineFiles(nowMs: Long) {
+        val minAgeMs = 60 * 60_000L
+        val lib = store.library.value
+
+        val validMangaDirs = lib.downloadedChapters.map { File(it.localDir).name }.toSet()
+        val activeMangaDirs = _mangaProgress.value.keys.map { it.replace(Regex("[^a-zA-Z0-9._-]"), "_") }.toSet()
+        mangaRoot.listFiles()?.forEach { f ->
+            if (f.isDirectory && f.name !in validMangaDirs && f.name !in activeMangaDirs && (nowMs - f.lastModified() > minAgeMs)) {
+                f.deleteRecursively()
+            }
+        }
+
+        val validAudioFiles = lib.downloadedAudio.map { File(it.localFilePath).name }.toSet()
+        val activeAudioPrefixes = _audioDownloadingIds.value.map { it.replace(Regex("[^a-zA-Z0-9._-]"), "_") }.toSet()
+        audioRoot.listFiles()?.forEach { f ->
+            val active = activeAudioPrefixes.any { f.name.startsWith("$it.") }
+            if (f.isFile && f.name !in validAudioFiles && !active && (nowMs - f.lastModified() > minAgeMs)) {
+                f.delete()
+            }
+        }
+
+        val validAnimeSubs = buildSet {
+            lib.downloadedAnimes.mapNotNullTo(this) { it.subtitlePath?.let { p -> File(p).name } }
+            _animeDownloadingProgress.value.keys.forEach { add("${AnimeOfflinePolicy.cacheKeyForEpisode(it)}.vtt") }
+        }
+        animeSubsRoot.listFiles()?.forEach { f ->
+            if (f.isFile && f.name !in validAnimeSubs && (nowMs - f.lastModified() > minAgeMs)) {
+                f.delete()
+            }
+        }
+
+        val validCineSubs = buildSet {
+            lib.downloadedCine.mapNotNullTo(this) { it.subtitlePath?.let { p -> File(p).name } }
+            _cineDownloadingProgress.value.keys.forEach { add("${CineOfflinePolicy.cacheKeyForEpisode(it)}.vtt") }
+        }
+        cineSubsRoot.listFiles()?.forEach { f ->
+            if (f.isFile && f.name !in validCineSubs && (nowMs - f.lastModified() > minAgeMs)) {
+                f.delete()
+            }
+        }
+
+        // Remove only orphaned progressive MP4 cache keys (preserve HLS segment URLs)
+        if ((animeCacheRoot.listFiles()?.isNotEmpty() == true)) {
+            val validKeys = buildSet {
+                lib.downloadedAnimes.forEach { add(it.cacheKey) }
+                lib.downloadedCine.forEach { add(it.cacheKey) }
+                _animeDownloadingProgress.value.keys.forEach { add(AnimeOfflinePolicy.cacheKeyForEpisode(it)) }
+                _cineDownloadingProgress.value.keys.forEach { add(CineOfflinePolicy.cacheKeyForEpisode(it)) }
+            }
+            runCatching {
+                val cache = getAnimeSimpleCache()
+                cache.keys.toList().forEach { key ->
+                    val isManagedProgressive = key.startsWith("kairo_ep_") || key.startsWith("cine_")
+                    if (isManagedProgressive && key !in validKeys) {
+                        cache.removeResource(key)
+                    }
+                }
             }
         }
     }
@@ -890,7 +1202,17 @@ class OfflineManager(
         }
     }
 
+    private fun cancelDownloadsByPrefix(prefix: String) {
+        val keys = (_activeDownloads.value.map { it.id } + activeJobs.keys.toList())
+            .filter { it.startsWith(prefix) }
+            .distinct()
+        keys.forEach { cancelDownload(it) }
+        _failedDownloads.value = _failedDownloads.value.filterNot { it.id.startsWith(prefix) }
+        retryHooks.keys.filter { it.startsWith(prefix) }.forEach { retryHooks.remove(it) }
+    }
+
     fun clearMangaDownloads() {
+        cancelDownloadsByPrefix("manga:")
         scope.launch {
             mangaRoot.deleteRecursively()
             mangaRoot.mkdirs()
@@ -900,6 +1222,7 @@ class OfflineManager(
     }
 
     fun clearAudioDownloads() {
+        cancelDownloadsByPrefix("audio:")
         scope.launch {
             audioRoot.deleteRecursively()
             audioRoot.mkdirs()
@@ -910,6 +1233,7 @@ class OfflineManager(
 
     @OptIn(UnstableApi::class)
     fun clearAnimeDownloads() {
+        cancelDownloadsByPrefix("anime:")
         scope.launch {
             val entries = store.library.value.downloadedAnimes
             entries.forEach { entry ->
@@ -933,6 +1257,7 @@ class OfflineManager(
 
     @OptIn(UnstableApi::class)
     fun clearCineDownloads() {
+        cancelDownloadsByPrefix("cine:")
         scope.launch {
             val entries = store.library.value.downloadedCine
             entries.forEach { entry ->
@@ -956,6 +1281,9 @@ class OfflineManager(
 
     @OptIn(UnstableApi::class)
     fun clearAllDownloads() {
+        cancelAllDownloads()
+        _failedDownloads.value = emptyList()
+        retryHooks.clear()
         scope.launch {
             mangaRoot.deleteRecursively()
             audioRoot.deleteRecursively()
@@ -1004,6 +1332,81 @@ class OfflineManager(
         _mangaProgress.value = _mangaProgress.value - chapterId
     }
 
+    fun cancelDownload(dlKey: String) {
+        canceledKeys.add(dlKey)
+        activeCancelHooks.remove(dlKey)?.invoke()
+        activeJobs.remove(dlKey)?.cancel()
+        removeActiveDownload(dlKey)
+        when {
+            dlKey.startsWith("manga:") -> clearMangaProgress(dlKey.removePrefix("manga:"))
+            dlKey.startsWith("anime:") -> _animeDownloadingProgress.value = _animeDownloadingProgress.value - dlKey.removePrefix("anime:")
+            dlKey.startsWith("cine:") -> _cineDownloadingProgress.value = _cineDownloadingProgress.value - dlKey.removePrefix("cine:")
+            dlKey.startsWith("audio:") -> _audioDownloadingIds.value = _audioDownloadingIds.value - dlKey.removePrefix("audio:")
+        }
+    }
+
+    fun cancelAllDownloads() {
+        val keys = _activeDownloads.value.map { it.id } + activeJobs.keys.toList()
+        keys.distinct().forEach { cancelDownload(it) }
+        emitDownloadNotice("Downloads cancelados")
+    }
+
+    fun retryFailedDownload(dlKey: String) {
+        _failedDownloads.value = _failedDownloads.value.filterNot { it.id == dlKey }
+        retryHooks.remove(dlKey)?.invoke()
+    }
+
+    fun dismissFailedDownload(dlKey: String) {
+        _failedDownloads.value = _failedDownloads.value.filterNot { it.id == dlKey }
+        retryHooks.remove(dlKey)
+    }
+
+    private fun checkPreflight(isVideo: Boolean): String? {
+        if (!_isOnline.value) return "Sem conexão com a internet"
+        if (isVideo && DownloadQueuePolicy.shouldBlockForWifiOnly(
+                wifiOnlyEnabled = store.settings.value.videoDownloadsWifiOnly,
+                isWifi = _isWifi.value,
+                isOnline = _isOnline.value,
+            )
+        ) {
+            return "Downloads de vídeo só no Wi-Fi (ative nas Configurações)"
+        }
+        val avail = runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(0L)
+        if (!DownloadQueuePolicy.hasMinimumStorage(avail, isVideo)) {
+            return "Espaço livre insuficiente para download"
+        }
+        return null
+    }
+
+    private suspend fun <T> withRetry(retries: Int = 1, block: suspend () -> T): T {
+        var attempt = 0
+        while (true) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            try {
+                return block()
+            } catch (t: Throwable) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (t is CancellationException) throw t
+                if (attempt >= retries || !DownloadQueuePolicy.isTransientFailure(t)) throw t
+                attempt++
+                delay(900L)
+            }
+        }
+    }
+
+    private fun emitDownloadNotice(msg: String) {
+        val now = System.currentTimeMillis()
+        if (msg == lastNoticeText && (now - lastNoticeAtMs) < 2_500L) return
+        lastNoticeText = msg
+        lastNoticeAtMs = now
+        _downloadNotice.tryEmit(msg)
+    }
+
+    private fun recordFailure(item: FailedDownloadItem, retryAction: () -> Unit) {
+        retryHooks[item.id] = retryAction
+        _failedDownloads.value = (listOf(item) + _failedDownloads.value.filterNot { it.id == item.id }).take(15)
+    }
+
     private fun upsertActiveDownload(item: ActiveDownloadItem) {
         val (wasEmpty, next) = synchronized(activeDownloadsLock) {
             val existing = _activeDownloads.value
@@ -1019,16 +1422,42 @@ class OfflineManager(
         syncServiceThrottled(next, force = wasEmpty)
     }
 
-    private fun updateActiveDownloadProgress(id: String, pct: Int, subtitle: String? = null) {
+    private fun updateActiveDownloadStatus(id: String, statusText: String) {
+        val next = synchronized(activeDownloadsLock) {
+            val existing = _activeDownloads.value
+            val idx = existing.indexOfFirst { it.id == id }
+            if (idx < 0) return
+            val cur = existing[idx]
+            if (cur.statusText == statusText) return
+            val updated = existing.toMutableList().apply { set(idx, cur.copy(statusText = statusText)) }
+            _activeDownloads.value = updated
+            updated
+        }
+        syncServiceThrottled(next, force = false)
+    }
+
+    private fun updateActiveDownloadProgress(id: String, pct: Int, subtitle: String? = null, statusText: String? = null) {
         val next = synchronized(activeDownloadsLock) {
             val existing = _activeDownloads.value
             val idx = existing.indexOfFirst { it.id == id }
             if (idx < 0) return
             val cur = existing[idx]
             val cleanPct = pct.coerceIn(0, 100)
-            if (cur.progressPercent == cleanPct && (subtitle == null || cur.subtitle == subtitle)) return
+            if (cur.progressPercent == cleanPct &&
+                (subtitle == null || cur.subtitle == subtitle) &&
+                (statusText == null || cur.statusText == statusText)
+            ) {
+                return
+            }
             val updated = existing.toMutableList().apply {
-                set(idx, cur.copy(progressPercent = cleanPct, subtitle = subtitle ?: cur.subtitle))
+                set(
+                    idx,
+                    cur.copy(
+                        progressPercent = cleanPct,
+                        subtitle = subtitle ?: cur.subtitle,
+                        statusText = statusText ?: cur.statusText,
+                    ),
+                )
             }
             _activeDownloads.value = updated
             updated

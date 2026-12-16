@@ -72,9 +72,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.kairo.app.core.ActiveDownloadItem
 import com.kairo.app.core.AudioSessionState
+import com.kairo.app.core.FailedDownloadItem
+import com.kairo.app.core.FavoritePolicy
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.ContinueItem
@@ -94,6 +98,7 @@ import com.kairo.app.providers.AnimeCategory
 import com.kairo.app.providers.MangaFilter
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
+import com.kairo.app.ui.components.KairoConfirmDialog
 import com.kairo.app.ui.components.KairoProgressBar
 import com.kairo.app.ui.components.KairoPullRefreshContainer
 import com.kairo.app.ui.components.KairoSectionHeader
@@ -118,8 +123,15 @@ fun HomeTabView(
     library: KairoLibrarySnapshot,
     offlineMode: Boolean,
     activeDownloads: List<ActiveDownloadItem> = emptyList(),
+    failedDownloads: List<FailedDownloadItem> = emptyList(),
     audioState: AudioSessionState,
+    onCancelDownload: (String) -> Unit = {},
+    onCancelAllDownloads: () -> Unit = {},
+    onRetryFailedDownload: (String) -> Unit = {},
+    onDismissFailedDownload: (String) -> Unit = {},
     onResumeContinue: (ContinueItem) -> Unit,
+    onRemoveContinue: (String) -> Unit = {},
+    onClearContinueHistory: () -> Unit = {},
     onOpenOfflineManga: (DownloadedMangaChapter) -> Unit,
     onOpenOfflineAnime: (DownloadedAnimeEpisode) -> Unit = {},
     onOpenOfflineCine: (DownloadedCineEpisode) -> Unit = {},
@@ -128,6 +140,7 @@ fun HomeTabView(
     onDeleteOfflineCine: (String) -> Unit = {},
     onPlayTrack: (List<MusicTrack>, Int) -> Unit,
     onOpenFavorite: (FavoriteItem) -> Unit,
+    onRemoveFavorite: (String) -> Unit = {},
     bottomPaddingDp: Int,
     onExploreOtaku: () -> Unit = {},
     onExploreMusic: () -> Unit = {},
@@ -135,6 +148,25 @@ fun HomeTabView(
 ) {
     val accent = LocalKairoAccent.current
     val accentText = LocalKairoAccentText.current
+    var confirmClearContinue by remember { mutableStateOf(false) }
+    var favTypeFilter by rememberSaveable { mutableStateOf<ContinueMediaType?>(null) }
+    var showAllFavorites by rememberSaveable { mutableStateOf(false) }
+    val visibleFavoritesPool = remember(
+        library.favorites,
+        library.downloadedChapters,
+        library.downloadedAnimes,
+        library.downloadedCine,
+        offlineMode,
+    ) {
+        FavoritePolicy.filterFavorites(library, filterType = null, offlineMode = offlineMode)
+    }
+    val activeFavFilter = favTypeFilter?.takeIf { type ->
+        visibleFavoritesPool.any { it.mediaType == type }
+    }
+    val filteredFavorites = remember(visibleFavoritesPool, activeFavFilter) {
+        if (activeFavFilter == null) visibleFavoritesPool
+        else visibleFavoritesPool.filter { it.mediaType == activeFavFilter }
+    }
     val downloadedMangaMap = remember(library.downloadedChapters) {
         library.downloadedChapters.groupBy { it.mangaId }
     }
@@ -180,102 +212,199 @@ fun HomeTabView(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (activeDownloads.isNotEmpty()) {
-            item(key = "active_downloads_preview") {
+            item(key = "active_downloads_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        KairoSectionHeader(
+                            title = "Baixando Agora",
+                            meta = "${activeDownloads.size} em segundo plano",
+                        )
+                    }
+                    if (activeDownloads.size >= 2) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        KairoActionChip("CANCELAR TODOS", onClick = onCancelAllDownloads)
+                    }
+                }
+            }
+            items(activeDownloads, key = { "act_${it.id}" }, contentType = { "active_download_card" }) { dl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(KairoColors.Surface)
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 48.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(KairoColors.Bg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!dl.coverUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = dl.coverUrl,
+                                contentDescription = dl.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                color = accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            KairoBadge(dl.kind, hot = true)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = dl.progressPercent?.let { "$it%" } ?: dl.statusText,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = accentText,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onCancelDownload(dl.id) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(KairoColors.Bg)
+                                            .border(1.dp, KairoColors.LineStrong, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Cancelar download",
+                                            tint = KairoColors.Muted,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = dl.title,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = KairoColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = dl.subtitle,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = KairoColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val pct = dl.progressPercent
+                        if (pct != null) {
+                            LinearProgressIndicator(
+                                progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                color = accent,
+                                trackColor = KairoColors.Line,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = accent,
+                                trackColor = KairoColors.Line,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (failedDownloads.isNotEmpty()) {
+            item(key = "failed_downloads_preview") {
                 KairoSectionHeader(
-                    title = "Baixando Agora",
-                    meta = "${activeDownloads.size} em segundo plano",
+                    title = "Falha no Download",
+                    meta = "${failedDownloads.size} pendente(s)",
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    activeDownloads.forEach { dl ->
+                    failedDownloads.forEach { f ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(KairoColors.Surface)
-                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFFCF6679).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                                 .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 48.dp, height = 64.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(KairoColors.Bg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (!dl.coverUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = dl.coverUrl,
-                                        contentDescription = dl.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    CircularProgressIndicator(
-                                        color = accent,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    KairoBadge(dl.kind, hot = true)
-                                    Text(
-                                        text = dl.progressPercent?.let { "$it%" } ?: "PREPARANDO...",
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp,
-                                        color = accentText,
-                                    )
-                                }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                KairoBadge(f.kind, hot = false)
                                 Text(
-                                    text = dl.title,
+                                    text = f.title,
                                     fontFamily = InterFamily,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
                                     color = KairoColors.Text,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = dl.subtitle,
+                                    text = "${f.subtitle} · ${f.errorReason}",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 11.sp,
-                                    color = KairoColors.Muted,
-                                    maxLines = 1,
+                                    color = Color(0xFFCF6679),
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                val pct = dl.progressPercent
-                                if (pct != null) {
-                                    LinearProgressIndicator(
-                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
-                                        color = accent,
-                                        trackColor = KairoColors.Line,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp)),
-                                    )
-                                } else {
-                                    LinearProgressIndicator(
-                                        color = accent,
-                                        trackColor = KairoColors.Line,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp)),
-                                    )
-                                }
+                            }
+                            KairoActionChip("TENTAR", onClick = { onRetryFailedDownload(f.id) })
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onDismissFailedDownload(f.id) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Dispensar erro",
+                                    tint = KairoColors.Muted,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     }
@@ -284,10 +413,22 @@ fun HomeTabView(
         }
 
         item {
-            KairoSectionHeader(
-                title = if (offlineMode) "Disponível Offline" else "Continuar de onde parou",
-                meta = if (offlineMode) "armazenamento local" else "${continueVisible.size} recentes",
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    KairoSectionHeader(
+                        title = if (offlineMode) "Disponível Offline" else "Continuar de onde parou",
+                        meta = if (offlineMode) "armazenamento local" else "${continueVisible.size} recentes",
+                    )
+                }
+                if (!offlineMode && continueVisible.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    KairoActionChip("APAGAR TUDO") { confirmClearContinue = true }
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
 
             if (continueVisible.isNotEmpty()) {
@@ -303,6 +444,7 @@ fun HomeTabView(
                             item = item,
                             isOffline = isSavedOffline,
                             onClick = { onResumeContinue(item) },
+                            onRemove = if (!offlineMode) ({ onRemoveContinue(item.id) }) else null,
                         )
                     }
                 }
@@ -595,62 +737,65 @@ fun HomeTabView(
             }
         }
 
-        if (!offlineMode && library.favorites.isNotEmpty()) {
+        if (visibleFavoritesPool.isNotEmpty()) {
             item {
-                KairoSectionHeader(
-                    title = "Favoritos",
-                    meta = "${library.favorites.size} itens",
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        KairoSectionHeader(
+                            title = if (offlineMode) "Favoritos offline" else "Favoritos",
+                            meta = if (filteredFavorites.size != visibleFavoritesPool.size) {
+                                "${filteredFavorites.size}/${visibleFavoritesPool.size} itens"
+                            } else {
+                                "${visibleFavoritesPool.size} itens"
+                            },
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    KairoActionChip("VER TODOS") { showAllFavorites = true }
+                }
+                val animeCount = visibleFavoritesPool.count { it.mediaType == ContinueMediaType.ANIME }
+                val cineCount = visibleFavoritesPool.count { it.mediaType == ContinueMediaType.CINE }
+                val mangaCount = visibleFavoritesPool.count { it.mediaType == ContinueMediaType.MANGA }
+                val availableTypes = listOfNotNull(
+                    ContinueMediaType.ANIME.takeIf { animeCount > 0 }?.let { it to "Animes ($animeCount)" },
+                    ContinueMediaType.CINE.takeIf { cineCount > 0 }?.let { it to "Cine ($cineCount)" },
+                    ContinueMediaType.MANGA.takeIf { mangaCount > 0 }?.let { it to "Mangás ($mangaCount)" },
                 )
+                if (availableTypes.size > 1) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KairoFilterChip(
+                            label = "Todos (${visibleFavoritesPool.size})",
+                            selected = activeFavFilter == null,
+                            onClick = { favTypeFilter = null },
+                        )
+                        availableTypes.forEach { (type, label) ->
+                            KairoFilterChip(
+                                label = label,
+                                selected = activeFavFilter == type,
+                                onClick = { favTypeFilter = if (activeFavFilter == type) null else type },
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(library.favorites.take(10), key = { it.id }, contentType = { "favorite_card" }) { fav ->
-                        Box(
-                            modifier = Modifier
-                                .width(120.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(KairoColors.Surface)
-                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
-                                .clickable { onOpenFavorite(fav) },
-                        ) {
-                            Column {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(3f / 4f)
-                                        .background(KairoColors.Skeleton),
-                                ) {
-                                    if (!fav.coverUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = fav.coverUrl,
-                                            contentDescription = fav.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                    val favBadge = when (fav.mediaType) {
-                                        ContinueMediaType.MANGA -> "MANGÁ"
-                                        ContinueMediaType.ANIME -> "ANIME"
-                                        ContinueMediaType.CINE -> "CINE"
-                                        ContinueMediaType.YOUTUBE -> "YOUTUBE"
-                                    }
-                                    KairoBadge(
-                                        text = favBadge,
-                                        hot = fav.mediaType != ContinueMediaType.YOUTUBE,
-                                        modifier = Modifier.padding(6.dp),
-                                    )
-                                }
-                                Text(
-                                    text = fav.title,
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    color = KairoColors.Text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(8.dp),
-                                )
-                            }
-                        }
+                    items(filteredFavorites, key = { it.id }, contentType = { "favorite_card" }) { fav ->
+                        FavoritePosterCard(
+                            fav = fav,
+                            hasOffline = FavoritePolicy.hasOfflineDownload(fav, library),
+                            progressLabel = FavoritePolicy.continueProgressLabel(fav, library),
+                            onClick = { onOpenFavorite(fav) },
+                            onRemove = { onRemoveFavorite(fav.id) },
+                            modifier = Modifier.width(126.dp),
+                        )
                     }
                 }
             }
@@ -660,6 +805,314 @@ fun HomeTabView(
             Spacer(modifier = Modifier.height(4.dp))
         }
     }
+
+    if (confirmClearContinue) {
+        KairoConfirmDialog(
+            title = "Apagar histórico?",
+            message = "Remover todos os ${continueVisible.size} itens de \"Continuar de onde parou\"?",
+            confirmLabel = "Apagar tudo",
+            onConfirm = {
+                onClearContinueHistory()
+                confirmClearContinue = false
+            },
+            onDismiss = { confirmClearContinue = false },
+        )
+    }
+
+    if (showAllFavorites) {
+        AllFavoritesModal(
+            library = library,
+            offlineMode = offlineMode,
+            initialFilter = activeFavFilter,
+            onDismiss = { showAllFavorites = false },
+            onOpenFavorite = { fav ->
+                showAllFavorites = false
+                onOpenFavorite(fav)
+            },
+            onRemoveFavorite = onRemoveFavorite,
+        )
+    }
+}
+
+@Composable
+private fun FavoritePosterCard(
+    fav: FavoriteItem,
+    hasOffline: Boolean,
+    progressLabel: String?,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val favBadge = when (fav.mediaType) {
+        ContinueMediaType.MANGA -> "MANGÁ"
+        ContinueMediaType.ANIME -> "ANIME"
+        ContinueMediaType.CINE -> "CINE"
+        ContinueMediaType.YOUTUBE -> "YOUTUBE"
+    }
+    val subLabel = progressLabel ?: when {
+        hasOffline -> "Disponível offline"
+        fav.mediaType == ContinueMediaType.CINE -> if (fav.isMovie) "Filme" else "Série"
+        fav.mediaType == ContinueMediaType.ANIME -> "Anime"
+        fav.mediaType == ContinueMediaType.MANGA -> "Mangá"
+        else -> "Favorito"
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(3f / 4f)
+                .background(KairoColors.Skeleton),
+        ) {
+            if (!fav.coverUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = fav.coverUrl,
+                    contentDescription = fav.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            KairoBadge(
+                text = favBadge,
+                hot = fav.mediaType != ContinueMediaType.YOUTUBE,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC0D0E12))
+                        .border(1.dp, KairoColors.LineStrong, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Remover ${fav.title} dos favoritos",
+                        tint = KairoColors.Text,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+            if (hasOffline) {
+                KairoBadge(
+                    text = "OFFLINE",
+                    saved = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = fav.title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = KairoColors.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subLabel,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                color = if (progressLabel != null) KairoColors.Text.copy(alpha = 0.78f) else KairoColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AllFavoritesModal(
+    library: KairoLibrarySnapshot,
+    offlineMode: Boolean,
+    initialFilter: ContinueMediaType?,
+    onDismiss: () -> Unit,
+    onOpenFavorite: (FavoriteItem) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var filterType by rememberSaveable { mutableStateOf(initialFilter) }
+    var offlineOnly by rememberSaveable { mutableStateOf(offlineMode) }
+    val focus = LocalFocusManager.current
+    val hasAnyOfflineFavorite = remember(
+        library.favorites,
+        library.downloadedChapters,
+        library.downloadedAnimes,
+        library.downloadedCine,
+    ) {
+        library.favorites.any { FavoritePolicy.hasOfflineDownload(it, library) }
+    }
+    val effectiveOfflineOnly = offlineOnly && hasAnyOfflineFavorite
+    val basePool = remember(
+        library.favorites,
+        library.downloadedChapters,
+        library.downloadedAnimes,
+        library.downloadedCine,
+        offlineMode,
+        effectiveOfflineOnly,
+    ) {
+        FavoritePolicy.filterFavorites(
+            library = library,
+            filterType = null,
+            query = "",
+            offlineMode = offlineMode || effectiveOfflineOnly,
+        )
+    }
+    val effectiveFilter = filterType?.takeIf { type -> basePool.any { it.mediaType == type } }
+    val displayed = remember(
+        library.favorites,
+        library.downloadedChapters,
+        library.downloadedAnimes,
+        library.downloadedCine,
+        effectiveFilter,
+        query,
+        offlineMode,
+        effectiveOfflineOnly,
+    ) {
+        FavoritePolicy.filterFavorites(
+            library = library,
+            filterType = effectiveFilter,
+            query = query,
+            offlineMode = offlineMode || effectiveOfflineOnly,
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(KairoColors.Bg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    KairoSectionHeader(
+                        title = if (offlineMode) "Favoritos offline" else "Todos os Favoritos",
+                        meta = "${displayed.size} exibidos",
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                KairoActionChip("FECHAR", onClick = onDismiss)
+            }
+
+            KairoSearchBar(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Buscar nos favoritos...",
+                onSubmit = { focus.clearFocus() },
+            )
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                KairoFilterChip(
+                    label = "Todos (${basePool.size})",
+                    selected = effectiveFilter == null,
+                    onClick = { filterType = null },
+                )
+                val animeCount = basePool.count { it.mediaType == ContinueMediaType.ANIME }
+                val cineCount = basePool.count { it.mediaType == ContinueMediaType.CINE }
+                val mangaCount = basePool.count { it.mediaType == ContinueMediaType.MANGA }
+                if (animeCount > 0) {
+                    KairoFilterChip(
+                        label = "Animes ($animeCount)",
+                        selected = effectiveFilter == ContinueMediaType.ANIME,
+                        onClick = {
+                            filterType = if (effectiveFilter == ContinueMediaType.ANIME) null else ContinueMediaType.ANIME
+                        },
+                    )
+                }
+                if (cineCount > 0) {
+                    KairoFilterChip(
+                        label = "Cine ($cineCount)",
+                        selected = effectiveFilter == ContinueMediaType.CINE,
+                        onClick = {
+                            filterType = if (effectiveFilter == ContinueMediaType.CINE) null else ContinueMediaType.CINE
+                        },
+                    )
+                }
+                if (mangaCount > 0) {
+                    KairoFilterChip(
+                        label = "Mangás ($mangaCount)",
+                        selected = effectiveFilter == ContinueMediaType.MANGA,
+                        onClick = {
+                            filterType = if (effectiveFilter == ContinueMediaType.MANGA) null else ContinueMediaType.MANGA
+                        },
+                    )
+                }
+                if (!offlineMode && hasAnyOfflineFavorite) {
+                    KairoFilterChip(
+                        label = "Offline",
+                        selected = effectiveOfflineOnly,
+                        onClick = { offlineOnly = !effectiveOfflineOnly },
+                    )
+                }
+            }
+
+            if (displayed.isEmpty()) {
+                EmptyBox(
+                    when {
+                        query.isNotBlank() -> "Nenhum favorito encontrado para \"$query\"."
+                        offlineMode -> "Nenhum favorito possui episódios ou capítulos salvos offline."
+                        library.favorites.isEmpty() -> "Você ainda não adicionou nenhum favorito."
+                        else -> "Nenhum favorito nessa categoria."
+                    },
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(140.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(displayed, key = { it.id }, contentType = { "favorite_modal_card" }) { fav ->
+                        FavoritePosterCard(
+                            fav = fav,
+                            hasOffline = FavoritePolicy.hasOfflineDownload(fav, library),
+                            progressLabel = FavoritePolicy.continueProgressLabel(fav, library),
+                            onClick = { onOpenFavorite(fav) },
+                            onRemove = { onRemoveFavorite(fav.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -667,6 +1120,7 @@ private fun ContinueResumeCard(
     item: ContinueItem,
     isOffline: Boolean,
     onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     val label = when (item.mediaType) {
         ContinueMediaType.MANGA -> "MANGÁ"
@@ -690,10 +1144,40 @@ private fun ContinueResumeCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             KairoBadge(label, hot = item.mediaType != ContinueMediaType.YOUTUBE)
-            if (isOffline) {
-                KairoBadge("OFFLINE", saved = true)
-            } else {
-                KairoBadge("${item.progressPercent}%")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isOffline) {
+                    KairoBadge("OFFLINE", saved = true)
+                } else {
+                    KairoBadge("${item.progressPercent}%")
+                }
+                if (onRemove != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onRemove),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(KairoColors.Bg)
+                                .border(1.dp, KairoColors.LineStrong, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remover do histórico",
+                                tint = KairoColors.Muted,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
         Column {
@@ -751,6 +1235,8 @@ fun YouTubeTabView(
     onToggleQueue: (YouTubeVideo) -> Unit,
     onRefreshFeed: () -> Unit,
     onPlayVideo: (YouTubeVideo) -> Unit,
+    onRemoveYouTubeHistory: (String) -> Unit = {},
+    onClearYouTubeHistory: () -> Unit = {},
     onConnectGoogle: () -> Unit,
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
@@ -761,12 +1247,17 @@ fun YouTubeTabView(
     }
     val effectiveSubTab = if (subTab == 4 && !googleConnected && accountLikedVideos.isEmpty()) 1 else subTab
     var query by rememberSaveable { mutableStateOf("") }
+    var confirmClearYtHistory by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val accent = LocalKairoAccent.current
     val accentText = LocalKairoAccentText.current
+    var confirmClearContinue by remember { mutableStateOf(false) }
 
-    val combinedHistory = remember(accountHistory, library.youtubeHistory) {
-        (accountHistory + library.youtubeHistory).distinctBy { it.videoId }
+    val combinedHistory = remember(accountHistory, library.youtubeHistory, library.hiddenYtHistoryIds) {
+        val hiddenSet = library.hiddenYtHistoryIds.toSet()
+        (accountHistory + library.youtubeHistory)
+            .filterNot { hiddenSet.contains(it.videoId) }
+            .distinctBy { it.videoId }
     }
     val combinedQueue = remember(library.youtubeQueue, accountWatchLater) {
         (library.youtubeQueue + accountWatchLater).distinctBy { it.videoId }
@@ -1026,6 +1517,21 @@ fun YouTubeTabView(
                         )
                     }
                 } else {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${combinedHistory.size} vídeo(s) no histórico",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                            KairoActionChip("APAGAR TUDO") { confirmClearYtHistory = true }
+                        }
+                    }
                     items(combinedHistory, key = { it.videoId }, contentType = { "yt_video_card" }) { video ->
                         val inQueue = library.youtubeQueue.any { it.videoId == video.videoId }
                         YouTubeVideoCard(
@@ -1034,6 +1540,7 @@ fun YouTubeTabView(
                             onPlay = { onPlayVideo(video) },
                             onToggleQueue = { onToggleQueue(video) },
                             onOpenChannel = { onOpenChannelFromVideo(video) },
+                            onRemove = { onRemoveYouTubeHistory(video.videoId) },
                         )
                     }
                 }
@@ -1186,6 +1693,19 @@ fun YouTubeTabView(
         }
     }
     }
+
+    if (confirmClearYtHistory) {
+        KairoConfirmDialog(
+            title = "Apagar histórico do YouTube?",
+            message = "Remover todos os ${combinedHistory.size} vídeos do histórico?",
+            confirmLabel = "Apagar tudo",
+            onConfirm = {
+                onClearYouTubeHistory()
+                confirmClearYtHistory = false
+            },
+            onDismiss = { confirmClearYtHistory = false },
+        )
+    }
 }
 
 @Composable
@@ -1195,6 +1715,7 @@ private fun YouTubeVideoCard(
     onPlay: () -> Unit,
     onToggleQueue: () -> Unit,
     onOpenChannel: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1220,6 +1741,31 @@ private fun YouTubeVideoCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            if (onRemove != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(44.dp)
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.TopEnd,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Remover do histórico",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
             Row(
                 modifier = Modifier
@@ -1391,9 +1937,12 @@ fun OtakuHubTabView(
     onDeleteDownloadedChapter: (String) -> Unit = {},
     onDeleteDownloadedAnime: (String) -> Unit = {},
     onRecoverAnimeCover: (AnimeItem) -> Unit = {},
+    onToggleFavoriteAnime: (AnimeItem) -> Unit = {},
+    onToggleFavoriteManga: (MangaItem) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
+    val favoriteIds = remember(library.favorites) { library.favorites.map { it.id }.toSet() }
     // 0: Animes, 1: Mangás
     var section by rememberSaveable { mutableIntStateOf(0) }
     val effectiveSection = if (offlineMode) {
@@ -1484,6 +2033,8 @@ fun OtakuHubTabView(
                     onOpenDownloadedAnime = onOpenDownloadedAnime,
                     onDeleteDownloadedAnime = onDeleteDownloadedAnime,
                     onRecoverCover = onRecoverAnimeCover,
+                    favoriteIds = favoriteIds,
+                    onToggleFavorite = onToggleFavoriteAnime,
                     onDisableOffline = onDisableOffline,
                     bottomPaddingDp = bottomPaddingDp,
                 )
@@ -1502,6 +2053,8 @@ fun OtakuHubTabView(
                     onOpenManga = onOpenManga,
                     onOpenDownloadedChapter = onOpenDownloadedChapter,
                     onDeleteDownloadedChapter = onDeleteDownloadedChapter,
+                    favoriteIds = favoriteIds,
+                    onToggleFavorite = onToggleFavoriteManga,
                     onDisableOffline = onDisableOffline,
                     bottomPaddingDp = bottomPaddingDp,
                 )
@@ -1531,6 +2084,8 @@ fun OtakuHubTabView(
                         onOpenDownloadedAnime = onOpenDownloadedAnime,
                         onDeleteDownloadedAnime = onDeleteDownloadedAnime,
                         onRecoverCover = onRecoverAnimeCover,
+                        favoriteIds = favoriteIds,
+                        onToggleFavorite = onToggleFavoriteAnime,
                         onDisableOffline = onDisableOffline,
                         bottomPaddingDp = bottomPaddingDp,
                     )
@@ -1549,6 +2104,8 @@ fun OtakuHubTabView(
                         onOpenManga = onOpenManga,
                         onOpenDownloadedChapter = onOpenDownloadedChapter,
                         onDeleteDownloadedChapter = onDeleteDownloadedChapter,
+                        favoriteIds = favoriteIds,
+                        onToggleFavorite = onToggleFavoriteManga,
                         onDisableOffline = onDisableOffline,
                         bottomPaddingDp = bottomPaddingDp,
                     )
@@ -1577,6 +2134,8 @@ fun AnimesTabView(
     onOpenDownloadedAnime: (DownloadedAnimeEpisode) -> Unit = {},
     onDeleteDownloadedAnime: (String) -> Unit = {},
     onRecoverCover: (AnimeItem) -> Unit = {},
+    favoriteIds: Set<String> = emptySet(),
+    onToggleFavorite: (AnimeItem) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
@@ -1728,7 +2287,9 @@ fun AnimesTabView(
                     topLeftBadge = if (anime.hasNewEpisode) "NOVO EP" else (anime.audioMix ?: "ANIME"),
                     topLeftHot = anime.hasNewEpisode,
                     bottomLeftBadge = anime.score?.let { "★ ${it}%" },
+                    isFavorite = favoriteIds.contains(anime.id),
                     onClick = { onOpenAnime(anime) },
+                    onLongClick = { onToggleFavorite(anime) },
                     onImageError = { onRecoverCover(anime) },
                     modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
@@ -1757,6 +2318,8 @@ fun MangasTabView(
     onOpenManga: (MangaItem) -> Unit,
     onOpenDownloadedChapter: (DownloadedMangaChapter) -> Unit,
     onDeleteDownloadedChapter: (String) -> Unit = {},
+    favoriteIds: Set<String> = emptySet(),
+    onToggleFavorite: (MangaItem) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
@@ -1944,7 +2507,9 @@ fun MangasTabView(
                     topLeftBadge = if (hasOffline) "OFFLINE" else "ONLINE",
                     topLeftSaved = hasOffline,
                     bottomLeftBadge = manga.lastChapter?.let { "CAP $it" },
+                    isFavorite = favoriteIds.contains(manga.id),
                     onClick = { onOpenManga(manga) },
+                    onLongClick = { onToggleFavorite(manga) },
                     modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
             }

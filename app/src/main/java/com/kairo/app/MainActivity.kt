@@ -165,6 +165,7 @@ private fun KairoRootScreen(
     val animeDownloadProgress by viewModel.offlineManager.animeDownloadingProgress.collectAsState()
     val cineDownloadProgress by viewModel.offlineManager.cineDownloadingProgress.collectAsState()
     val activeDownloads by viewModel.offlineManager.activeDownloads.collectAsState()
+    val failedDownloads by viewModel.offlineManager.failedDownloads.collectAsState()
     val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
     val audioState by viewModel.mediaManager.state.collectAsState()
     val appUpdateState by viewModel.appUpdateManager.state.collectAsState()
@@ -301,6 +302,9 @@ private fun KairoRootScreen(
     val youtubeQueueIds = remember(library.youtubeQueue) {
         library.youtubeQueue.map { it.videoId }.toSet()
     }
+    val favoriteIds = remember(library.favorites) {
+        library.favorites.map { it.id }.toSet()
+    }
 
     // Scroll preservation per tab
     val homeListState = rememberLazyListState()
@@ -420,8 +424,15 @@ private fun KairoRootScreen(
                             library = library,
                             offlineMode = offlineMode,
                             activeDownloads = activeDownloads,
+                            failedDownloads = failedDownloads,
                             audioState = audioState,
+                            onCancelDownload = { viewModel.offlineManager.cancelDownload(it) },
+                            onCancelAllDownloads = { viewModel.offlineManager.cancelAllDownloads() },
+                            onRetryFailedDownload = { viewModel.offlineManager.retryFailedDownload(it) },
+                            onDismissFailedDownload = { viewModel.offlineManager.dismissFailedDownload(it) },
                             onResumeContinue = { viewModel.resumeContinueItem(it) },
+                            onRemoveContinue = { viewModel.removeContinueItem(it) },
+                            onClearContinueHistory = { viewModel.clearContinueHistory() },
                             onOpenOfflineManga = { dl -> viewModel.openOfflineMangaDetail(dl) },
                             onOpenOfflineAnime = { ep -> viewModel.openOfflineAnimeDetail(ep) },
                             onOpenOfflineCine = { ep -> viewModel.openOfflineCineDetail(ep) },
@@ -430,6 +441,7 @@ private fun KairoRootScreen(
                             onDeleteOfflineCine = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
                             onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
                             onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
+                            onRemoveFavorite = { id -> viewModel.removeFavorite(id) },
                             bottomPaddingDp = contentBottomPaddingDp,
                             onExploreOtaku = { viewModel.tapNav(KairoTab.OTAKU) },
                             onExploreMusic = { viewModel.tapNav(KairoTab.MUSIC) },
@@ -464,6 +476,8 @@ private fun KairoRootScreen(
                                 else viewModel.refreshYouTubeFeeds()
                             },
                             onPlayVideo = { viewModel.playYouTubeVideo(it) },
+                            onRemoveYouTubeHistory = { viewModel.removeYouTubeHistoryItem(it) },
+                            onClearYouTubeHistory = { viewModel.clearYouTubeHistory() },
                             onConnectGoogle = { viewModel.openGoogleLogin() },
                             onDisableOffline = { viewModel.toggleOfflineMode() },
                             bottomPaddingDp = contentBottomPaddingDp,
@@ -487,7 +501,7 @@ private fun KairoRootScreen(
                             mangaError = mangaError,
                             onRetryMangas = { viewModel.retryMangas() },
                             onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
-                            onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null) },
+                            onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null, fromUser = true) },
                             onSearchAnimes = { viewModel.searchAnimes(it) },
                             onOpenAnime = { viewModel.openAnimeDetail(it) },
                             onMangaFilterChange = { viewModel.loadMangaCatalog(it) },
@@ -498,6 +512,8 @@ private fun KairoRootScreen(
                             onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
                             onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
                             onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
+                            onToggleFavoriteAnime = { viewModel.toggleFavoriteAnime(it) },
+                            onToggleFavoriteManga = { viewModel.toggleFavoriteManga(it) },
                             onDisableOffline = { viewModel.toggleOfflineMode() },
                             bottomPaddingDp = contentBottomPaddingDp,
                         )
@@ -512,11 +528,13 @@ private fun KairoRootScreen(
                             isLoading = cineLoading,
                             errorMessage = cineError,
                             onRetry = { viewModel.retryCine() },
-                            onSelectCategory = { viewModel.loadCineCatalog(it) },
+                            onSelectCategory = { viewModel.loadCineCatalog(it, fromUser = true) },
                             onSearch = { viewModel.searchCine(it) },
                             onOpenItem = { viewModel.openCineDetail(it) },
                             onOpenDownloadedCine = { ep -> viewModel.openOfflineCineDetail(ep) },
                             onDeleteDownloadedCine = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
+                            favoriteIds = favoriteIds,
+                            onToggleFavorite = { viewModel.toggleFavoriteCine(it) },
                             onDisableOffline = { viewModel.toggleOfflineMode() },
                             bottomPaddingDp = contentBottomPaddingDp,
                         )
@@ -834,6 +852,8 @@ private fun KairoRootScreen(
                 onSetSoftAudioFade = { viewModel.setSoftAudioFade(it) },
                 onSetCachePreset = { viewModel.setCachePreset(it) },
                 onSetAutoSmartCacheClean = { viewModel.setAutoSmartCacheClean(it) },
+                onSetSmartPrefetchEnabled = { viewModel.setSmartPrefetchEnabled(it) },
+                onSetVideoDownloadsWifiOnly = { viewModel.setVideoDownloadsWifiOnly(it) },
                 onOptimizeCache = { viewModel.optimizeCacheNow() },
                 onSetVideoDataSaver = { viewModel.setVideoDataSaver(it) },
                 onSetAutoSkipIntro = { viewModel.setAutoSkipIntro(it) },
@@ -853,7 +873,7 @@ private fun KairoRootScreen(
                 onSetRedeCanaisEndpoint = { viewModel.setRedeCanaisEndpoint(it) },
                 onSetAccent = { viewModel.setAccent(it) },
                 onSetReadingMode = { viewModel.setMangaReadingMode(it) },
-                onClearCache = { viewModel.offlineManager.clearHttpAndImageCaches() },
+                onClearCache = { viewModel.clearHttpAndImageCaches() },
                 onClearDownloads = { viewModel.offlineManager.clearAllDownloads() },
                 onClearMangaDownloads = { viewModel.offlineManager.clearMangaDownloads() },
                 onClearAudioDownloads = { viewModel.offlineManager.clearAudioDownloads() },

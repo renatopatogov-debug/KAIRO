@@ -100,6 +100,8 @@ fun CineTabView(
     onOpenItem: (CineItem) -> Unit,
     onOpenDownloadedCine: (DownloadedCineEpisode) -> Unit = {},
     onDeleteDownloadedCine: (String) -> Unit = {},
+    favoriteIds: Set<String> = emptySet(),
+    onToggleFavorite: (CineItem) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
@@ -241,7 +243,9 @@ fun CineTabView(
                     topLeftBadge = item.audioLabel,
                     topLeftHot = false,
                     bottomLeftBadge = item.quality,
+                    isFavorite = favoriteIds.contains(item.id),
                     onClick = { onOpenItem(item) },
+                    onLongClick = { onToggleFavorite(item) },
                     modifier = if (lowPower) Modifier else Modifier.animateItem(),
                 )
             }

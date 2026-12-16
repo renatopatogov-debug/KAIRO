@@ -12,9 +12,11 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -79,8 +82,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -915,6 +920,7 @@ private fun tabIcon(tab: KairoTab, isActive: Boolean): ImageVector = when (tab) 
     KairoTab.MUSIC -> if (isActive) Icons.Filled.MusicNote else Icons.Outlined.MusicNote
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterArtCard(
     title: String,
@@ -924,11 +930,14 @@ fun PosterArtCard(
     topLeftHot: Boolean = false,
     topLeftSaved: Boolean = false,
     bottomLeftBadge: String? = null,
+    isFavorite: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onImageError: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val lowPower = LocalKairoLowPower.current
     val imageRequest = remember(imageUrl, lowPower, context) {
         imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
@@ -945,7 +954,19 @@ fun PosterArtCard(
             .background(KairoColors.Surface)
             .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
             .kairoFocusRing(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                    )
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                },
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -1010,6 +1031,24 @@ fun PosterArtCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp),
                 )
+            }
+            if (isFavorite) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = "Favorito",
+                        tint = LocalKairoAccent.current,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
             }
         }
         Column(modifier = Modifier.padding(10.dp)) {

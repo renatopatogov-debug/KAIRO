@@ -59,7 +59,13 @@ data class CineExternalMetadata(
 )
 
 object RedeCanaisParser {
-    const val DEFAULT_BASE_URL = "https://www.redecanais.is"
+    const val DEFAULT_BASE_URL = "https://www.redecanais.ca"
+
+    val MIRROR_BASE_URLS = listOf(
+        "https://www.redecanais.ca",
+        "https://agenda-cultural-sul.pages.dev",
+        "https://www.redecanais.is",
+    )
 
     val CATEGORIES = listOf(
         CineCategory("all", "Destaques", "/"),
@@ -161,6 +167,17 @@ object RedeCanaisParser {
             val u = URI(withScheme)
             if (u.host.isNullOrBlank()) DEFAULT_BASE_URL else "${u.scheme}://${u.authority}".trimEnd('/')
         }.getOrDefault(DEFAULT_BASE_URL)
+    }
+
+    fun extractOrigin(rawUrl: String?): String? {
+        val clean = rawUrl?.trim().orEmpty()
+        if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) {
+            return null
+        }
+        return runCatching {
+            val u = URI(clean)
+            if (u.host.isNullOrBlank()) null else "${u.scheme}://${u.authority}".trimEnd('/')
+        }.getOrNull()
     }
 
     /** Rewrites `pageUrl` to use the currently configured base domain if the user updated mirrors in Settings. */
@@ -869,8 +886,12 @@ object RedeCanaisParser {
 
 class CineProvider(private val http: KairoHttpClient) {
 
-    /** Isolated cookie storage solely for RedeCanais `/x/v/` -> `rc_s` -> `/x/api/play/` resolution. */
+    /** Isolated cookie storage solely for RedeCanais session & `/x/v/` -> `rc_s` -> `/x/api/play/` resolution. */
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+    private val catalogSem = Semaphore(2)
+    @Volatile
+    private var discoveredLiveBaseUrl: String? = null
+
     private val rcOkHttp = http.okHttp.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -901,43 +922,135 @@ class CineProvider(private val http: KairoHttpClient) {
 
     fun categories(): List<CineCategory> = RedeCanaisParser.CATEGORIES
 
+    fun resetSessionHost() {
+        discoveredLiveBaseUrl = null
+        cookieStore.clear()
+    }
+
+    private fun candidateBases(endpointOverride: String): List<String> {
+        val list = mutableListOf<String>()
+        if (endpointOverride.isNotBlank()) {
+            list += RedeCanaisParser.normalizeBaseUrl(endpointOverride)
+        }
+        discoveredLiveBaseUrl?.let { list += it }
+        list += RedeCanaisParser.DEFAULT_BASE_URL
+        list += RedeCanaisParser.MIRROR_BASE_URLS
+        return list.distinct()
+    }
+
+    private fun rememberLiveHost(finalUrl: String) {
+        val origin = RedeCanaisParser.extractOrigin(finalUrl) ?: return
+        val lower = origin.lowercase()
+        if (!lower.contains("pages.dev") && !lower.contains("challenges.cloudflare.com")) {
+            discoveredLiveBaseUrl = origin
+        }
+    }
+
+    private suspend fun rcGetTextWithFinalUrl(
+        url: String,
+        referer: String? = null,
+        timeoutMs: Long = 9_500L,
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
+        val client = if (timeoutMs != 15_000L) {
+            rcOkHttp.newBuilder()
+                .connectTimeout(timeoutMs.coerceAtMost(8_000L), TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            rcOkHttp
+        }
+        val rb = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", KairoHttpClient.BROWSER_UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        if (!referer.isNullOrBlank()) rb.header("Referer", referer)
+        client.newCall(rb.build()).execute().use { res ->
+            val finalUrl = res.request.url.toString()
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val isCfChallenge = res.header("Cf-Mitigated")?.contains("challenge", ignoreCase = true) == true ||
+                    body.contains("Just a moment...", ignoreCase = true)
+                val msg = if (isCfChallenge) {
+                    "Cloudflare challenge (${res.code}) em $url"
+                } else {
+                    "HTTP ${res.code} em $url"
+                }
+                KairoDiagnosticLog.record(
+                    "CINE",
+                    "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}${if (isCfChallenge) " [CF-Challenge]" else ""}",
+                )
+                throw HttpException(res.code, msg, body)
+            }
+            rememberLiveHost(finalUrl)
+            finalUrl to body
+        }
+    }
+
+    private suspend fun <T> withMirrorFailover(
+        endpointOverride: String,
+        block: suspend (base: String) -> T,
+    ): T {
+        val candidates = candidateBases(endpointOverride)
+        var firstErr: Throwable? = null
+        for (base in candidates) {
+            val res = runCatching { block(base) }
+            if (res.isSuccess) return res.getOrThrow()
+            val err = res.exceptionOrNull()
+            if (firstErr == null && err != null) firstErr = err
+        }
+        throw (firstErr ?: IllegalStateException("Nenhum espelho do RedeCanais respondeu."))
+    }
+
     suspend fun loadCatalog(
         category: CineCategory,
         endpointOverride: String,
     ): List<CineItem> {
-        val base = RedeCanaisParser.normalizeBaseUrl(endpointOverride)
-        val cacheKey = "cine:cat:$base:${category.id}"
+        val normalizedKeyBase = if (endpointOverride.isBlank()) "auto" else RedeCanaisParser.normalizeBaseUrl(endpointOverride)
+        val cacheKey = "cine:cat:$normalizedKeyBase:${category.id}"
         return http.cached(cacheKey, 6 * 60_000L) {
             val rawItems = if (category.id == "all") {
-                coroutineScope {
-                    val paths = listOf(
-                        "/browse-filmes-lancamentos-videos-1-date.html",
-                        "/browse-filmes-de-2026-videos-1-date.html",
-                        "/browse-doramas-videos-1-date.html",
-                        "/browse-desenhos-videos-1-date.html",
-                        "/",
-                    )
-                    paths.map { p ->
+                val (activeBase, firstCards) = withMirrorFailover(endpointOverride) { base ->
+                    val (finalUrl, html) = rcGetTextWithFinalUrl("$base/browse-filmes-lancamentos-videos-1-date.html", referer = "$base/")
+                    val liveBase = RedeCanaisParser.extractOrigin(finalUrl) ?: base
+                    liveBase to RedeCanaisParser.parseCards(html, liveBase)
+                }
+                val complementary = listOf(
+                    "/browse-filmes-de-2026-videos-1-date.html",
+                    "/browse-doramas-videos-1-date.html",
+                    "/browse-desenhos-videos-1-date.html",
+                    "/",
+                )
+                val extraCards = coroutineScope {
+                    complementary.map { path ->
                         async {
-                            runCatching {
-                                RedeCanaisParser.parseCards(http.getText("$base$p"), base)
-                            }.getOrDefault(emptyList())
+                            catalogSem.withPermit {
+                                runCatching {
+                                    val (finalUrl, html) = rcGetTextWithFinalUrl("$activeBase$path", referer = "$activeBase/")
+                                    val cardBase = RedeCanaisParser.extractOrigin(finalUrl) ?: activeBase
+                                    RedeCanaisParser.parseCards(html, cardBase)
+                                }.getOrDefault(emptyList())
+                            }
                         }
-                    }.awaitAll().flatten().distinctBy { it.id }.take(24)
+                    }.awaitAll().flatten()
                 }
+                (firstCards + extraCards).distinctBy { it.id }.take(24)
             } else {
-                val p1Url = "$base${category.path}"
-                val p2Path = category.path.replace("-1-date.html", "-2-date.html")
-                coroutineScope {
-                    val t1 = async { RedeCanaisParser.parseCards(http.getText(p1Url), base) }
-                    val t2 = async {
-                        if (p2Path != category.path) {
-                            runCatching { RedeCanaisParser.parseCards(http.getText("$base$p2Path"), base) }
-                                .getOrDefault(emptyList())
-                        } else emptyList()
-                    }
-                    (t1.await() + t2.await()).distinctBy { it.id }.take(20)
+                val (activeBase, p1Cards) = withMirrorFailover(endpointOverride) { base ->
+                    val (finalUrl, html) = rcGetTextWithFinalUrl("$base${category.path}", referer = "$base/")
+                    val liveBase = RedeCanaisParser.extractOrigin(finalUrl) ?: base
+                    liveBase to RedeCanaisParser.parseCards(html, liveBase)
                 }
+                val p2Path = category.path.replace("-1-date.html", "-2-date.html")
+                val p2Cards = if (p2Path != category.path) {
+                    runCatching {
+                        val (finalUrl, html) = rcGetTextWithFinalUrl("$activeBase$p2Path", referer = "$activeBase/")
+                        val cardBase = RedeCanaisParser.extractOrigin(finalUrl) ?: activeBase
+                        RedeCanaisParser.parseCards(html, cardBase)
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+                (p1Cards + p2Cards).distinctBy { it.id }.take(20)
             }
             filterOutAnimesFast(rawItems)
         }.orEmpty()
@@ -950,12 +1063,15 @@ class CineProvider(private val http: KairoHttpClient) {
     ): List<CineItem> {
         val q = query.trim()
         if (q.isBlank()) return emptyList()
-        val base = RedeCanaisParser.normalizeBaseUrl(endpointOverride)
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(q, "UTF-8") }
-        val cacheKey = "cine:search:$base:${q.lowercase()}"
+        val normalizedKeyBase = if (endpointOverride.isBlank()) "auto" else RedeCanaisParser.normalizeBaseUrl(endpointOverride)
+        val cacheKey = "cine:search:$normalizedKeyBase:${q.lowercase()}"
         return http.cached(cacheKey, 4 * 60_000L) {
-            val html = http.getText("$base/search.php?keywords=$encoded")
-            val cards = RedeCanaisParser.parseCards(html, base)
+            val cards = withMirrorFailover(endpointOverride) { base ->
+                val (finalUrl, html) = rcGetTextWithFinalUrl("$base/search.php?keywords=$encoded", referer = "$base/")
+                val liveBase = RedeCanaisParser.extractOrigin(finalUrl) ?: base
+                RedeCanaisParser.parseCards(html, liveBase)
+            }
             filterOutAnimesFast(cards).take(limit)
         }.orEmpty()
     }
@@ -965,15 +1081,18 @@ class CineProvider(private val http: KairoHttpClient) {
         endpointOverride: String,
         enrichMetadata: Boolean = false,
     ): CineDetailData {
-        val base = RedeCanaisParser.normalizeBaseUrl(endpointOverride)
-        val targetUrl = RedeCanaisParser.rebaseToActiveHost(item.pageUrl, base)
-        val cacheKey = "cine:detail:$base:${item.id}"
+        val normalizedKeyBase = if (endpointOverride.isBlank()) "auto" else RedeCanaisParser.normalizeBaseUrl(endpointOverride)
+        val cacheKey = "cine:detail:$normalizedKeyBase:${item.id}"
         val cached = http.cache.get<CineDetailData>(cacheKey)
         val parsed = if (cached != null) {
             cached
         } else {
-            val html = http.getText(targetUrl)
-            RedeCanaisParser.parseDetail(html, base, item.copy(pageUrl = targetUrl)).also {
+            withMirrorFailover(endpointOverride) { base ->
+                val targetUrl = RedeCanaisParser.rebaseToActiveHost(item.pageUrl, base)
+                val (finalUrl, html) = rcGetTextWithFinalUrl(targetUrl, referer = "$base/")
+                val liveBase = RedeCanaisParser.extractOrigin(finalUrl) ?: base
+                RedeCanaisParser.parseDetail(html, liveBase, item.copy(pageUrl = finalUrl))
+            }.also {
                 http.cache.put(cacheKey, it, 12 * 60_000L)
             }
         }
@@ -1161,20 +1280,20 @@ class CineProvider(private val http: KairoHttpClient) {
         pageUrl: String,
         endpointOverride: String,
         audioPref: AnimeAudioPref,
-    ): List<VideoStreamCandidate> {
-        val base = RedeCanaisParser.normalizeBaseUrl(endpointOverride)
+    ): List<VideoStreamCandidate> = withMirrorFailover(endpointOverride) { base ->
         val normalizedPage = RedeCanaisParser.rebaseToActiveHost(pageUrl, base)
 
-        val pageHtml = http.getText(normalizedPage, headers = mapOf("Referer" to "$base/"))
+        val (livePageUrl, pageHtml) = rcGetTextWithFinalUrl(normalizedPage, referer = "$base/")
+        val activePageBase = RedeCanaisParser.extractOrigin(livePageUrl) ?: base
         val iframePath = RedeCanaisParser.extractIframePath(pageHtml)
             ?: throw IllegalStateException("Player /x/v/ não encontrado nesta página.")
-        val xvUrl = RedeCanaisParser.resolveUrl(base, iframePath)
+        val xvUrl = RedeCanaisParser.resolveUrl(activePageBase, iframePath)
 
         val xvReq = Request.Builder()
             .url(xvUrl)
             .get()
             .header("User-Agent", KairoHttpClient.BROWSER_UA)
-            .header("Referer", normalizedPage)
+            .header("Referer", livePageUrl)
             .header("Sec-Fetch-Dest", "iframe")
             .header("Sec-Fetch-Mode", "navigate")
             .header("Sec-Fetch-Site", "same-origin")
@@ -1194,7 +1313,8 @@ class CineProvider(private val http: KairoHttpClient) {
         val tokenP = RedeCanaisParser.extractPlayTokenP(finalPlayerUrl)
             ?: throw IllegalStateException("Token de vídeo (?p=) ausente após redirect do player.")
         val encodedP = URLEncoder.encode(tokenP, "UTF-8").replace("+", "%20")
-        val playApiUrl = "$base/x/api/play/$encodedP"
+        val playOrigin = RedeCanaisParser.extractOrigin(finalPlayerUrl) ?: activePageBase
+        val playApiUrl = "$playOrigin/x/api/play/$encodedP"
 
         val playReq = Request.Builder()
             .url(playApiUrl)
@@ -1216,7 +1336,7 @@ class CineProvider(private val http: KairoHttpClient) {
             body
         }
 
-        return RedeCanaisParser.parsePlayApiJson(jsonBody, audioPref)
+        RedeCanaisParser.parsePlayApiJson(jsonBody, audioPref)
     }
 
     private fun resolveViaPlenoflu(
@@ -1240,7 +1360,7 @@ class CineProvider(private val http: KairoHttpClient) {
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
             .build()
-        val plenoHtml = http.directOkHttp.newCall(plenoReq).execute().use { res ->
+        val plenoHtml = http.okHttp.newCall(plenoReq).execute().use { res ->
             if (!res.isSuccessful) return emptyList()
             res.body?.string().orEmpty()
         }
@@ -1261,7 +1381,7 @@ class CineProvider(private val http: KairoHttpClient) {
                 .header("Referer", plenoUrl)
                 .header("Accept", "application/json, text/plain, */*")
                 .build()
-            val apiJson = http.directOkHttp.newCall(apiReq).execute().use { res ->
+            val apiJson = http.okHttp.newCall(apiReq).execute().use { res ->
                 if (!res.isSuccessful) "" else res.body?.string().orEmpty()
             }
             val apiObj = runCatching { KairoJson.parseToJsonElement(apiJson) as? JsonObject }.getOrNull() ?: continue
@@ -1275,7 +1395,7 @@ class CineProvider(private val http: KairoHttpClient) {
                 .header("User-Agent", KairoHttpClient.BROWSER_UA)
                 .header("Referer", "https://plenoflu.com/")
                 .build()
-            val embedHtml = http.directOkHttp.newCall(embedReq).execute().use { res ->
+            val embedHtml = http.okHttp.newCall(embedReq).execute().use { res ->
                 if (!res.isSuccessful) "" else res.body?.string().orEmpty()
             }
             val fpHash = RedeCanaisParser.extractFirePlayerHash(embedHtml) ?: continue
@@ -1293,7 +1413,7 @@ class CineProvider(private val http: KairoHttpClient) {
                 .header("Referer", embedUrl)
                 .header("Origin", embedHost)
                 .build()
-            val videoJson = http.directOkHttp.newCall(getVideoReq).execute().use { res ->
+            val videoJson = http.okHttp.newCall(getVideoReq).execute().use { res ->
                 if (!res.isSuccessful) "" else res.body?.string().orEmpty()
             }
             val candidate = RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson)

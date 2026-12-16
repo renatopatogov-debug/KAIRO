@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kairo.app.BuildConfig
 import com.kairo.app.KairoApplication
+import com.kairo.app.core.HttpException
 import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.KairoReleaseMonitor
 import com.kairo.app.core.OfflineTabPolicy
@@ -48,6 +49,7 @@ import com.kairo.app.providers.AnimeDetailData
 import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
+import com.kairo.app.providers.TomatoParser
 import com.kairo.app.providers.MangaFilter
 import com.kairo.app.providers.RedeCanaisParser
 import com.kairo.app.providers.WpMangaHelper
@@ -369,6 +371,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     offlineAnimeCount = lib.downloadedAnimes.map { it.animeId }.distinct().size,
                     offlineMangaCount = lib.downloadedChapters.map { it.mangaId }.distinct().size,
                     offlineMusicCount = lib.downloadedAudio.size,
+                    offlineCineCount = lib.downloadedCine.map { it.cineId }.distinct().size,
                 )
                 counts to isOffline
             }.collect { (counts, isOffline) ->
@@ -389,6 +392,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 if (prevOffline == true && !isOffline) {
                     loadInitialCatalogs()
                 }
+            }
+        }
+        viewModelScope.launch {
+            offlineManager.downloadNotice.collect { msg ->
+                showToast(msg)
             }
         }
         loadInitialCatalogs()
@@ -423,6 +431,60 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
             delay(1_200L)
             checkFavoriteReleases(manual = false)
+
+            delay(400L)
+            triggerSmartBehaviorWarmup()
+        }
+    }
+
+    private fun triggerSmartBehaviorWarmup() {
+        val cfg = store.settings.value
+        val lib = store.library.value
+        val isOffline = offlineManager.offlineMode.value
+        val isWifi = offlineManager.isWifi.value
+        app.smartPrefetcher.prefetchCovers(
+            continueCovers = lib.continueItems.map { it.coverUrl },
+            favoriteCovers = lib.favorites.map { it.coverUrl },
+            catalogCovers = _cineCatalog.value.take(12).map { it.posterUrl } + _animeCatalog.value.take(12).map { it.posterUrl },
+            settings = cfg,
+            offlineMode = isOffline,
+            isWifi = isWifi,
+        )
+        app.smartPrefetcher.warmupContinueDetails(
+            library = lib,
+            settings = cfg,
+            offlineMode = isOffline,
+            isWifi = isWifi,
+        )
+        app.smartPrefetcher.warmupPredictedHabitTab(
+            settings = cfg,
+            offlineMode = isOffline,
+            isWifi = isWifi,
+        ) { topTab, prefCat ->
+            when (topTab) {
+                KairoTab.CINE -> if (!prefCat.isNullOrBlank() && prefCat != _selectedCineCategoryId.value) {
+                    val catObj = cineCategories.firstOrNull { it.id == prefCat }
+                    if (catObj != null) {
+                        val items = app.cineProvider.loadCatalog(catObj, cfg.redecanaisEndpoint)
+                        app.smartPrefetcher.prefetchCovers(
+                            catalogCovers = items.map { it.posterUrl },
+                            settings = store.settings.value,
+                            offlineMode = offlineManager.offlineMode.value,
+                            isWifi = offlineManager.isWifi.value,
+                        )
+                    }
+                }
+                KairoTab.OTAKU -> if (!prefCat.isNullOrBlank() && prefCat != _selectedAnimeCategoryId.value) {
+                    val items = app.animeProvider.fetchByCategory(prefCat, 0, 24, cfg.animeAudioPref)
+                    app.smartPrefetcher.prefetchCovers(
+                        catalogCovers = items.map { it.posterUrl },
+                        settings = store.settings.value,
+                        offlineMode = offlineManager.offlineMode.value,
+                        isWifi = offlineManager.isWifi.value,
+                    )
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -430,6 +492,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tapNav(tab: KairoTab) {
         _activeTab.value = tab
+        if (tab != KairoTab.HOME) {
+            store.recordTabHabit(tab, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+        }
         if (offlineManager.offlineMode.value) return
         when (tab) {
             KairoTab.OTAKU -> {
@@ -856,10 +921,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadAnimeCatalog(categoryId: String? = _selectedAnimeCategoryId.value, resetCategory: Boolean = false) {
+    fun loadAnimeCatalog(
+        categoryId: String? = _selectedAnimeCategoryId.value,
+        resetCategory: Boolean = false,
+        fromUser: Boolean = false,
+    ) {
         if (offlineManager.offlineMode.value) return
         val cat = if (resetCategory) null else categoryId
         _selectedAnimeCategoryId.value = cat
+        if (fromUser && !cat.isNullOrBlank()) {
+            store.recordCategoryHabit("anime", cat)
+        }
         lastAnimeSearchQuery = ""
         viewModelScope.launch {
             _animeLoading.value = true
@@ -877,6 +949,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 "Não foi possível carregar animes agora. Toque para tentar novamente."
             } else null
             _animeLoading.value = false
+            app.smartPrefetcher.prefetchCovers(
+                catalogCovers = list.map { it.posterUrl },
+                settings = store.settings.value,
+                offlineMode = offlineManager.offlineMode.value,
+                isWifi = offlineManager.isWifi.value,
+            )
         }
     }
 
@@ -957,8 +1035,24 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     audioType = d.audioType,
                 )
             }
+        val id = entry.animeId
+        val inferredSource = when {
+            id.startsWith("sfhd_") -> "sfhd"
+            id.startsWith("af_") -> "animefire"
+            id.startsWith("atvs_") -> "animestvs"
+            TomatoParser.isTomatoAnimeId(id) -> "tomato"
+            else -> "otakulogia"
+        }
+        val inferredCid = if (inferredSource == "otakulogia") {
+            id.removePrefix("otk_").toIntOrNull() ?: 0
+        } else {
+            0
+        }
         val anime = AnimeItem(
-            id = entry.animeId,
+            id = id,
+            source = inferredSource,
+            upstreamCid = inferredCid,
+            sfhdSeriesId = AnimeProvider.restoreSeriesId(id, inferredSource),
             title = entry.animeTitle,
             titleEn = entry.titleEn,
             year = entry.year,
@@ -1018,6 +1112,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 val enriched = runCatching { app.animeProvider.fetchAnimeDetailExtras(detail) }.getOrNull()
                 if (enriched != null && _selectedAnime.value?.anime?.id == detail.anime.id) {
                     _selectedAnime.value = enriched
+                    app.smartPrefetcher.prefetchCovers(
+                        catalogCovers = enriched.recommendations.map { it.posterUrl },
+                        settings = store.settings.value,
+                        offlineMode = offlineManager.offlineMode.value,
+                        isWifi = offlineManager.isWifi.value,
+                    )
                 }
             }
         }
@@ -1377,6 +1477,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 "Falha ao carregar catálogo de mangás. Toque para tentar novamente."
             } else null
             _mangaLoading.value = false
+            app.smartPrefetcher.prefetchCovers(
+                catalogCovers = list.map { it.coverUrl },
+                settings = store.settings.value,
+                offlineMode = offlineManager.offlineMode.value,
+                isWifi = offlineManager.isWifi.value,
+            )
         }
     }
 
@@ -1477,6 +1583,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 val enriched = runCatching { app.mangaProvider.fetchMangaDetailExtras(detail) }.getOrNull()
                 if (enriched != null && _selectedManga.value?.manga?.id == detail.manga.id) {
                     _selectedManga.value = enriched
+                    app.smartPrefetcher.prefetchCovers(
+                        catalogCovers = enriched.recommendations.map { it.coverUrl },
+                        settings = store.settings.value,
+                        offlineMode = offlineManager.offlineMode.value,
+                        isWifi = offlineManager.isWifi.value,
+                    )
                 }
             }
         }
@@ -1843,29 +1955,79 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         mediaManager.playTracks(episodes.map { it.toMusicTrack() }, startIndex)
     }
 
+    private fun isWebDetailUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val path = url.trim().lowercase().substringBefore('?')
+        return path.startsWith("http") &&
+            !path.endsWith(".mp4") &&
+            !path.endsWith(".m3u8") &&
+            !path.endsWith(".mkv")
+    }
+
     fun openFavoriteItem(fav: FavoriteItem) {
+        val offline = offlineManager.offlineMode.value
+        val lib = store.library.value
         when (fav.mediaType) {
-            ContinueMediaType.MANGA -> openMangaDetail(
-                MangaItem(id = fav.id, title = fav.title, coverUrl = fav.coverUrl),
-            )
-            ContinueMediaType.ANIME -> openAnimeDetail(
-                AnimeItem(
-                    id = fav.id,
-                    source = fav.source ?: "otakulogia",
-                    upstreamCid = fav.numericCid ?: 0,
-                    sfhdSeriesId = AnimeProvider.restoreSeriesId(fav.id, fav.source),
-                    title = fav.title,
-                    posterUrl = fav.coverUrl,
-                ),
-            )
+            ContinueMediaType.MANGA -> {
+                if (offline) {
+                    val dl = lib.downloadedChapters.firstOrNull { it.mangaId == fav.id }
+                    if (dl != null) {
+                        openOfflineMangaDetail(dl)
+                    } else {
+                        showToast("Nenhum capítulo offline salvo para este título.")
+                    }
+                    return
+                }
+                openMangaDetail(MangaItem(id = fav.id, title = fav.title, coverUrl = fav.coverUrl))
+            }
+            ContinueMediaType.ANIME -> {
+                if (offline) {
+                    val ep = lib.downloadedAnimes.firstOrNull { it.animeId == fav.id }
+                    if (ep != null) {
+                        openOfflineAnimeDetail(ep)
+                    } else {
+                        showToast("Nenhum episódio offline salvo para este anime.")
+                    }
+                    return
+                }
+                openAnimeDetail(
+                    AnimeItem(
+                        id = fav.id,
+                        source = fav.source ?: "otakulogia",
+                        upstreamCid = fav.numericCid ?: 0,
+                        sfhdSeriesId = AnimeProvider.restoreSeriesId(fav.id, fav.source),
+                        title = fav.title,
+                        posterUrl = fav.coverUrl,
+                    ),
+                )
+            }
             ContinueMediaType.CINE -> {
-                val url = fav.pageUrl ?: return
+                val offlineEp = lib.downloadedCine.firstOrNull { it.cineId == fav.id }
+                if (offline) {
+                    if (offlineEp != null) {
+                        openOfflineCineDetail(offlineEp)
+                    } else {
+                        showToast("Nenhum arquivo offline salvo para este título.")
+                    }
+                    return
+                }
+                val url = fav.pageUrl?.takeIf(::isWebDetailUrl)
+                    ?: lib.continueItems.firstOrNull { it.cineId == fav.id }?.cinePageUrl?.takeIf(::isWebDetailUrl)
+                if (url.isNullOrBlank()) {
+                    if (offlineEp != null) {
+                        openOfflineCineDetail(offlineEp)
+                    } else {
+                        showToast("Abra este título pela aba Cine para atualizar o link.")
+                    }
+                    return
+                }
                 openCineDetail(
                     CineItem(
                         id = fav.id,
                         title = fav.title,
                         pageUrl = url,
                         posterUrl = fav.coverUrl,
+                        isMovie = fav.isMovie,
                     ),
                 )
             }
@@ -1873,7 +2035,33 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun removeFavorite(id: String) {
+        store.removeFavorite(id)
+        showToast("Removido dos Favoritos")
+    }
+
     /* ==================== Resume From Home ==================== */
+
+    fun removeContinueItem(id: String) {
+        store.removeContinue(id)
+    }
+
+    fun clearContinueHistory() {
+        store.clearContinueHistory()
+        showToast("Histórico limpo")
+    }
+
+    fun removeYouTubeHistoryItem(videoId: String) {
+        store.removeYouTubeHistory(videoId)
+        _ytAccountHistory.value = _ytAccountHistory.value.filterNot { it.videoId == videoId }
+    }
+
+    fun clearYouTubeHistory() {
+        val visibleAccountIds = _ytAccountHistory.value.map { it.videoId }
+        store.clearYouTubeHistory(visibleAccountIds)
+        _ytAccountHistory.value = emptyList()
+        showToast("Histórico do YouTube limpo")
+    }
 
     fun resumeContinueItem(item: ContinueItem) {
         when (item.mediaType) {
@@ -2040,7 +2228,25 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAutoSmartCacheClean(enabled: Boolean) = store.updateSettings { it.copy(autoSmartCacheClean = enabled) }
-    fun optimizeCacheNow() = offlineManager.runSmartCacheMaintenance(force = true)
+    fun setSmartPrefetchEnabled(enabled: Boolean) {
+        store.updateSettings { it.copy(smartPrefetchEnabled = enabled) }
+        if (!enabled) app.smartPrefetcher.invalidateSession()
+    }
+    fun setVideoDownloadsWifiOnly(enabled: Boolean) = store.updateSettings { it.copy(videoDownloadsWifiOnly = enabled) }
+    fun optimizeCacheNow() {
+        offlineManager.runSmartCacheMaintenance(force = true) { freedBytes ->
+            viewModelScope.launch {
+                val mb = freedBytes / (1024L * 1024L)
+                showToast(if (mb >= 1L) "Cache otimizado · $mb MB liberados" else "Cache otimizado")
+            }
+        }
+    }
+    fun clearHttpAndImageCaches() {
+        offlineManager.clearHttpAndImageCaches {
+            app.smartPrefetcher.invalidateSession()
+            viewModelScope.launch { showToast("Cache temporário limpo") }
+        }
+    }
     fun setNormalizeAudio(enabled: Boolean) = store.updateSettings { it.copy(normalizeAudio = enabled) }
     fun setSoftAudioFade(enabled: Boolean) = store.updateSettings { it.copy(softAudioFade = enabled) }
     fun setLowPowerMode(enabled: Boolean) = store.updateSettings { it.copy(lowPowerMode = enabled) }
@@ -2054,25 +2260,51 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
-    fun setUseDoh(enabled: Boolean) = store.updateSettings { it.copy(useDoh = enabled) }
-    fun setPreferIpv4(enabled: Boolean) = store.updateSettings { it.copy(preferIpv4 = enabled) }
+    fun setUseDoh(enabled: Boolean) {
+        store.updateSettings { it.copy(useDoh = enabled) }
+        httpClient.clearDnsCache()
+        app.cineProvider.resetSessionHost()
+    }
+
+    fun setPreferIpv4(enabled: Boolean) {
+        store.updateSettings { it.copy(preferIpv4 = enabled) }
+        httpClient.clearDnsCache()
+    }
+
     fun setRedeCanaisEndpoint(endpoint: String) {
         val cleaned = endpoint.trim()
         val normalized = if (cleaned.isBlank()) "" else RedeCanaisParser.normalizeBaseUrl(cleaned)
         store.updateSettings { it.copy(redecanaisEndpoint = normalized) }
         httpClient.cache.clear()
+        app.cineProvider.resetSessionHost()
         showToast(if (normalized.isBlank()) "Domínio RedeCanais padrão restaurado" else "Domínio RedeCanais salvo: $normalized")
         if (_activeTab.value == KairoTab.CINE || _cineCatalog.value.isNotEmpty()) {
             loadCineCatalog()
         }
     }
 
+    private fun cineFailureMessage(err: Throwable?, fallback: String): String {
+        val root = generateSequence(err) { it.cause }.lastOrNull() ?: err
+        return when {
+            root is java.net.UnknownHostException ->
+                "Domínio do RedeCanais bloqueado ou indisponível no DNS atual. Ative o DNS Cloudflare (DoH) nos Ajustes ou informe um espelho."
+            err is HttpException && (err.code == 403 || err.code == 503) ->
+                "O RedeCanais bloqueou temporariamente o acesso (HTTP ${err.code} / Cloudflare). Aguarde um instante, troque de rede ou configure outro espelho nos Ajustes."
+            root is java.net.SocketTimeoutException ->
+                "O RedeCanais demorou para responder (timeout). Toque em Tentar Novamente."
+            else -> fallback
+        }
+    }
+
     /* ==================== Cine (Filmes & Séries · RedeCanais) ==================== */
 
-    fun loadCineCatalog(categoryId: String = _selectedCineCategoryId.value) {
+    fun loadCineCatalog(categoryId: String = _selectedCineCategoryId.value, fromUser: Boolean = false) {
         if (offlineManager.offlineMode.value) return
         val cat = cineCategories.firstOrNull { it.id == categoryId } ?: cineCategories.first()
         _selectedCineCategoryId.value = cat.id
+        if (fromUser) {
+            store.recordCategoryHabit("cine", cat.id)
+        }
         lastCineSearchQuery = ""
         viewModelScope.launch {
             _cineLoading.value = true
@@ -2083,9 +2315,15 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val list = res.getOrDefault(emptyList())
             _cineCatalog.value = list
             _cineError.value = if (res.isFailure || list.isEmpty()) {
-                "Não foi possível carregar o catálogo do RedeCanais agora."
+                cineFailureMessage(res.exceptionOrNull(), "Não foi possível carregar o catálogo do RedeCanais agora.")
             } else null
             _cineLoading.value = false
+            app.smartPrefetcher.prefetchCovers(
+                catalogCovers = list.map { it.posterUrl },
+                settings = store.settings.value,
+                offlineMode = offlineManager.offlineMode.value,
+                isWifi = offlineManager.isWifi.value,
+            )
         }
     }
 
@@ -2104,7 +2342,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro busca '$query'", t) }
             val list = res.getOrDefault(emptyList())
             _cineCatalog.value = list
-            _cineError.value = if (res.isFailure) "Falha ao buscar títulos no RedeCanais. Tente novamente." else null
+            _cineError.value = if (res.isFailure) {
+                cineFailureMessage(res.exceptionOrNull(), "Falha ao buscar títulos no RedeCanais. Tente novamente.")
+            } else null
             _cineLoading.value = false
         }
     }
@@ -2133,11 +2373,18 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             .distinct()
             .sorted()
             .map { s -> com.kairo.app.model.CineSeason(number = s, name = "Temporada $s") }
+        val lib = store.library.value
+        val knownPageUrl = lib.continueItems
+            .firstOrNull { it.cineId == entry.cineId }
+            ?.cinePageUrl
+            ?.takeIf(::isWebDetailUrl)
+            ?: lib.favorites.firstOrNull { it.id == entry.cineId }?.pageUrl?.takeIf(::isWebDetailUrl)
+            ?: entry.streamUrl
         val cineItem = CineItem(
             id = entry.cineId,
             title = entry.cineTitle,
             originalTitle = entry.originalTitle,
-            pageUrl = entry.streamUrl,
+            pageUrl = knownPageUrl,
             posterUrl = entry.coverUrl,
             isMovie = entry.isMovie,
             year = entry.year,
@@ -2191,9 +2438,15 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     _cineDetailError.value = if (detail.episodes.isEmpty()) {
                         "Nenhum vídeo ou episódio encontrado nesta página."
                     } else null
+                    app.smartPrefetcher.prefetchCovers(
+                        catalogCovers = detail.recommendations.map { it.posterUrl },
+                        settings = store.settings.value,
+                        offlineMode = offlineManager.offlineMode.value,
+                        isWifi = offlineManager.isWifi.value,
+                    )
                 }
             } else {
-                _cineDetailError.value = "Falha ao carregar detalhes do RedeCanais."
+                _cineDetailError.value = cineFailureMessage(res.exceptionOrNull(), "Falha ao carregar detalhes do RedeCanais.")
             }
             _cineDetailLoading.value = false
         }
@@ -2328,7 +2581,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavoriteCine(item: CineItem) {
-        store.toggleFavorite(
+        val lib = store.library.value
+        val cleanPageUrl = item.pageUrl.takeIf(::isWebDetailUrl)
+            ?: lib.continueItems.firstOrNull { it.cineId == item.id }?.cinePageUrl?.takeIf(::isWebDetailUrl)
+            ?: lib.favorites.firstOrNull { it.id == item.id }?.pageUrl?.takeIf(::isWebDetailUrl)
+            ?: item.pageUrl
+        val added = store.toggleFavorite(
             FavoriteItem(
                 id = item.id,
                 mediaType = ContinueMediaType.CINE,
@@ -2340,9 +2598,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 ).joinToString(" · "),
                 coverUrl = item.posterUrl,
                 source = "redecanais",
-                pageUrl = item.pageUrl,
+                pageUrl = cleanPageUrl,
+                isMovie = item.isMovie,
             ),
         )
+        showToast(if (added) "Adicionado aos Favoritos" else "Removido dos Favoritos")
     }
     fun setNotifyNewReleases(enabled: Boolean) {
         store.updateSettings { it.copy(notifyNewReleases = enabled) }
@@ -2386,7 +2646,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavoriteAnime(anime: AnimeItem) {
-        store.toggleFavorite(
+        val added = store.toggleFavorite(
             FavoriteItem(
                 id = anime.id,
                 mediaType = ContinueMediaType.ANIME,
@@ -2397,10 +2657,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 numericCid = anime.upstreamCid,
             ),
         )
+        showToast(if (added) "Adicionado aos Favoritos" else "Removido dos Favoritos")
     }
 
     fun toggleFavoriteManga(manga: MangaItem) {
-        store.toggleFavorite(
+        val added = store.toggleFavorite(
             FavoriteItem(
                 id = manga.id,
                 mediaType = ContinueMediaType.MANGA,
@@ -2412,5 +2673,6 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     ?: "mangadex",
             ),
         )
+        showToast(if (added) "Adicionado aos Favoritos" else "Removido dos Favoritos")
     }
 }

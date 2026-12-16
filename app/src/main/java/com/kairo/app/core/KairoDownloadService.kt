@@ -14,6 +14,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.kairo.app.KairoApplication
 import com.kairo.app.MainActivity
 import com.kairo.app.R
 
@@ -58,6 +59,7 @@ class KairoDownloadService : Service() {
         private const val CHANNEL_ID = "kairo_downloads"
         private const val NOTIFICATION_ID = 4091
         private const val ACTION_STOP = "com.kairo.app.action.STOP_DOWNLOADS"
+        private const val ACTION_CANCEL_ALL = "com.kairo.app.action.CANCEL_ALL_DOWNLOADS"
 
         @Volatile
         private var currentItems: List<ActiveDownloadItem> = emptyList()
@@ -113,6 +115,13 @@ class KairoDownloadService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        if (intent?.action == ACTION_CANCEL_ALL) {
+            isRunning = false
+            runCatching { (application as? KairoApplication)?.offlineManager?.cancelAllDownloads() }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP || snapshot.isEmpty()) {
             isRunning = false
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -156,6 +165,15 @@ class KairoDownloadService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val cancelIntent = Intent(this, KairoDownloadService::class.java).apply {
+            action = ACTION_CANCEL_ALL
+        }
+        val cancelPending = PendingIntent.getService(
+            this,
+            NOTIFICATION_ID + 1,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val pct = summary.progressPercent
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -167,6 +185,7 @@ class KairoDownloadService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setProgress(100, pct ?: 0, pct == null)
             .setContentIntent(pending)
+            .addAction(0, "Cancelar", cancelPending)
             .build()
     }
 }

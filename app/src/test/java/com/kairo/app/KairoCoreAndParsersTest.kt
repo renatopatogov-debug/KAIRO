@@ -4,6 +4,10 @@ import com.kairo.app.core.ActiveDownloadItem
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.CineOfflinePolicy
 import com.kairo.app.core.DownloadNotificationFormatter
+import com.kairo.app.core.DownloadQueuePolicy
+import com.kairo.app.core.FavoritePolicy
+import com.kairo.app.core.HttpException
+import com.kairo.app.core.KairoBehaviorPolicy
 import com.kairo.app.core.KairoDnsPolicy
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.MediaSessionCoordinator
@@ -19,6 +23,14 @@ import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AnimeSeason
 import com.kairo.app.model.CineItem
+import com.kairo.app.model.ContinueItem
+import com.kairo.app.model.ContinueMediaType
+import com.kairo.app.model.DownloadedAnimeEpisode
+import com.kairo.app.model.DownloadedCineEpisode
+import com.kairo.app.model.DownloadedMangaChapter
+import com.kairo.app.model.FavoriteItem
+import com.kairo.app.model.KairoBehaviorProfile
+import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
@@ -180,12 +192,18 @@ class KairoCoreAndParsersTest {
     }
 
     @Test
-    fun `KairoDnsPolicy isolates DoH strictly to MangaDex and keeps YouTube and Animes direct`() {
-        // MangaDex uses DoH when enabled
+    fun `KairoDnsPolicy covers ISP-blocked MangaDex and Cine hosts while keeping YouTube direct`() {
+        // MangaDex & RedeCanais/Cine use DoH when enabled
         assertTrue(KairoDnsPolicy.shouldUseDoh("api.mangadex.org", dohEnabled = true))
         assertTrue(KairoDnsPolicy.shouldUseDoh("uploads.mangadex.org", dohEnabled = true))
         assertTrue(KairoDnsPolicy.shouldUseDoh("cmdxd98sb0x3yprd.mangadex.network", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("www.redecanais.ca", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("www.redecanais.is", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("agenda-cultural-sul.pages.dev", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("plenoflu.com", dohEnabled = true))
+        assertTrue(KairoDnsPolicy.shouldUseDoh("vaiquecol.com", dohEnabled = true))
         assertFalse(KairoDnsPolicy.shouldUseDoh("api.mangadex.org", dohEnabled = false))
+        assertFalse(KairoDnsPolicy.shouldUseDoh("www.redecanais.ca", dohEnabled = false))
 
         // YouTube / Music / googlevideo MUST ALWAYS be direct
         assertTrue(KairoDnsPolicy.isStrictDirectHost("music.youtube.com"))
@@ -400,11 +418,15 @@ class KairoCoreAndParsersTest {
 
     @Test
     fun `RedeCanaisParser excludes animes accurately and parses cards, episodes, and stream JSON`() {
-        assertEquals("https://www.redecanais.is", RedeCanaisParser.normalizeBaseUrl(""))
+        assertEquals("https://www.redecanais.ca", RedeCanaisParser.normalizeBaseUrl(""))
         assertEquals("https://redecanais.my", RedeCanaisParser.normalizeBaseUrl("redecanais.my/"))
         assertEquals(
+            "https://www.redecanais.ca",
+            RedeCanaisParser.extractOrigin("https://www.redecanais.ca/browse-filmes-lancamentos-videos-1-date.html"),
+        )
+        assertEquals(
             "https://redecanais.my/batman_123.html",
-            RedeCanaisParser.rebaseToActiveHost("https://www.redecanais.is/batman_123.html", "https://redecanais.my"),
+            RedeCanaisParser.rebaseToActiveHost("https://www.redecanais.ca/batman_123.html", "https://redecanais.my"),
         )
 
         // Exact token match for anime category (36/76), never substring match on 376
@@ -854,5 +876,194 @@ class KairoCoreAndParsersTest {
         )
         assertEquals("Baixando 2 itens em segundo plano", multi.title)
         assertEquals(50, multi.progressPercent)
+    }
+
+    @Test
+    fun `KairoBehaviorPolicy ranks tabs by habit, prioritizes covers, and respects guards`() {
+        var profile = KairoBehaviorProfile()
+        val now = 1_700_000_000_000L
+        repeat(4) { profile = KairoBehaviorPolicy.recordTabOpen(profile, KairoTab.CINE, hour24 = 21, nowMs = now) }
+        profile = KairoBehaviorPolicy.recordTabOpen(profile, KairoTab.OTAKU, hour24 = 10, nowMs = now - 86_400_000L)
+        profile = KairoBehaviorPolicy.recordCategoryOpen(profile, "cine", "lancamentos", now)
+        profile = KairoBehaviorPolicy.recordCategoryOpen(profile, "cine", "lancamentos", now)
+        profile = KairoBehaviorPolicy.recordCategoryOpen(profile, "cine", "doramas", now)
+
+        val rankedNight = KairoBehaviorPolicy.rankTabsByAffinity(profile, hour24 = 21, nowMs = now)
+        assertEquals(KairoTab.CINE, rankedNight.first())
+        assertEquals("lancamentos", KairoBehaviorPolicy.preferredCategory(profile, "cine"))
+
+        assertTrue(
+            KairoBehaviorPolicy.shouldRunPrefetch(
+                smartPrefetchEnabled = true,
+                offlineMode = false,
+                isWifi = true,
+                videoDataSaver = false,
+                lowPowerMode = false,
+            ),
+        )
+        assertTrue(
+            !KairoBehaviorPolicy.shouldRunPrefetch(
+                smartPrefetchEnabled = true,
+                offlineMode = false,
+                isWifi = false,
+                videoDataSaver = false,
+                lowPowerMode = false,
+                requireWifi = true,
+            ),
+        )
+        assertTrue(
+            !KairoBehaviorPolicy.shouldRunPrefetch(
+                smartPrefetchEnabled = true,
+                offlineMode = false,
+                isWifi = true,
+                videoDataSaver = true,
+                lowPowerMode = false,
+            ),
+        )
+
+        val covers = KairoBehaviorPolicy.prioritizeCoverUrls(
+            continueCovers = listOf("https://example.com/cont.jpg", " ", null),
+            favoriteCovers = listOf("https://example.com/fav.jpg", "https://example.com/cont.jpg"),
+            catalogCovers = listOf("https://example.com/cat1.jpg"),
+        )
+        assertEquals(
+            listOf(
+                "https://example.com/cont.jpg",
+                "https://example.com/fav.jpg",
+                "https://example.com/cat1.jpg",
+            ),
+            covers,
+        )
+
+        val mem = TtlMemoryCache()
+        mem.put("md:item:manga-1", "keep-manga", 60_000L)
+        mem.put("otk:detail:42:0", "keep-anime", 60_000L)
+        mem.put("cine:detail:https://site/cine-7", "keep-cine", 60_000L)
+        mem.put("otk:detail:999:0", "drop-cold-anime", 60_000L)
+        mem.put("cine:detail:https://site/old", "drop-cold-cine", 60_000L)
+        mem.put("random:cold:1", "drop", 60_000L)
+        val snap = KairoLibrarySnapshot(
+            continueItems = listOf(
+                ContinueItem(
+                    id = "c1",
+                    mediaType = ContinueMediaType.MANGA,
+                    title = "Manga 1",
+                    subtitle = "Cap 1",
+                    mangaId = "manga-1",
+                ),
+                ContinueItem(
+                    id = "c2",
+                    mediaType = ContinueMediaType.ANIME,
+                    title = "Anime 42",
+                    subtitle = "Ep 1",
+                    animeId = "otk:42",
+                    animeCid = 42,
+                ),
+                ContinueItem(
+                    id = "c3",
+                    mediaType = ContinueMediaType.CINE,
+                    title = "Cine 7",
+                    subtitle = "Filme",
+                    cineId = "cine-7",
+                ),
+            ),
+            favorites = listOf(FavoriteItem(id = "fav-9", mediaType = ContinueMediaType.ANIME, title = "Fav")),
+        )
+        val protectedPrefixes = KairoBehaviorPolicy.protectedCachePrefixes(snap)
+        mem.evictColdEntries(protectedPrefixes)
+        assertEquals("keep-manga", mem.get<String>("md:item:manga-1"))
+        assertEquals("keep-anime", mem.get<String>("otk:detail:42:0"))
+        assertEquals("keep-cine", mem.get<String>("cine:detail:https://site/cine-7"))
+        assertNull(mem.get<String>("otk:detail:999:0"))
+        assertNull(mem.get<String>("cine:detail:https://site/old"))
+        assertNull(mem.get<String>("random:cold:1"))
+    }
+
+    @Test
+    fun `DownloadQueuePolicy validates disk threshold, Wi-Fi guard, and HTTP errors`() {
+        assertTrue(DownloadQueuePolicy.hasMinimumStorage(200L * 1024L * 1024L, isVideo = true))
+        assertTrue(!DownloadQueuePolicy.hasMinimumStorage(100L * 1024L * 1024L, isVideo = true))
+        assertTrue(DownloadQueuePolicy.hasMinimumStorage(50L * 1024L * 1024L, isVideo = false))
+        assertTrue(!DownloadQueuePolicy.hasMinimumStorage(10L * 1024L * 1024L, isVideo = false))
+
+        assertTrue(DownloadQueuePolicy.shouldBlockForWifiOnly(wifiOnlyEnabled = true, isWifi = false, isOnline = true))
+        assertTrue(!DownloadQueuePolicy.shouldBlockForWifiOnly(wifiOnlyEnabled = true, isWifi = true, isOnline = true))
+        assertTrue(!DownloadQueuePolicy.shouldBlockForWifiOnly(wifiOnlyEnabled = false, isWifi = false, isOnline = true))
+
+        val http429 = HttpException(429, "Too many requests")
+        assertEquals("Muitas requisições (429)", DownloadQueuePolicy.userFriendlyError(http429))
+        assertTrue(DownloadQueuePolicy.isTransientFailure(http429))
+        assertTrue(!DownloadQueuePolicy.isTransientFailure(HttpException(404, "Not found")))
+    }
+
+    @Test
+    fun `FavoritePolicy detects offline downloads, progress labels, and filters cleanly`() {
+        val favAnime = FavoriteItem(id = "otk:10", mediaType = ContinueMediaType.ANIME, title = "Frieren", subtitle = "ANIME")
+        val favCine = FavoriteItem(id = "cine-20", mediaType = ContinueMediaType.CINE, title = "Interestelar", subtitle = "Filme", isMovie = true)
+        val favManga = FavoriteItem(id = "md-30", mediaType = ContinueMediaType.MANGA, title = "Vagabond", subtitle = "MANGÁ")
+        val library = KairoLibrarySnapshot(
+            favorites = listOf(favAnime, favCine, favManga),
+            continueItems = listOf(
+                ContinueItem(
+                    id = "cont-a",
+                    mediaType = ContinueMediaType.ANIME,
+                    title = "Frieren",
+                    subtitle = "Ep 12",
+                    animeId = "otk:10",
+                    animeEpisodeNumber = 12,
+                ),
+                ContinueItem(
+                    id = "cont-c",
+                    mediaType = ContinueMediaType.CINE,
+                    title = "Interestelar",
+                    subtitle = "Filme",
+                    cineId = "cine-20",
+                    progressPercent = 48,
+                ),
+                ContinueItem(
+                    id = "cont-m",
+                    mediaType = ContinueMediaType.MANGA,
+                    title = "Vagabond",
+                    subtitle = "Cap 327",
+                    mangaId = "md-30",
+                    mangaChapterNumber = "327",
+                ),
+            ),
+            downloadedAnimes = listOf(
+                DownloadedAnimeEpisode(
+                    episodeId = "ep-1",
+                    animeId = "otk:10",
+                    animeTitle = "Frieren",
+                    label = "Ep 1",
+                    streamUrl = "https://cdn.example/ep1.mp4",
+                    cacheKey = "ep-1",
+                ),
+            ),
+            downloadedCine = listOf(
+                DownloadedCineEpisode(
+                    episodeId = "ce-1",
+                    cineId = "cine-20",
+                    cineTitle = "Interestelar",
+                    isMovie = true,
+                    label = "Filme",
+                    streamUrl = "https://cdn.example/cine.mp4",
+                    cacheKey = "ce-1",
+                ),
+            ),
+        )
+
+        assertTrue(FavoritePolicy.hasOfflineDownload(favAnime, library))
+        assertTrue(FavoritePolicy.hasOfflineDownload(favCine, library))
+        assertTrue(!FavoritePolicy.hasOfflineDownload(favManga, library))
+
+        assertEquals("Ep. 12", FavoritePolicy.continueProgressLabel(favAnime, library))
+        assertEquals("48%", FavoritePolicy.continueProgressLabel(favCine, library))
+        assertEquals("Cap. 327", FavoritePolicy.continueProgressLabel(favManga, library))
+
+        assertEquals(3, FavoritePolicy.filterFavorites(library).size)
+        assertEquals(listOf(favCine), FavoritePolicy.filterFavorites(library, filterType = ContinueMediaType.CINE))
+        assertEquals(listOf(favManga), FavoritePolicy.filterFavorites(library, query = "vaga"))
+        assertEquals(listOf(favAnime, favCine), FavoritePolicy.filterFavorites(library, offlineMode = true))
+        assertEquals(listOf(favCine), FavoritePolicy.filterFavorites(library, filterType = ContinueMediaType.CINE, offlineMode = true))
     }
 }

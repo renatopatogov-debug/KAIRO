@@ -111,6 +111,7 @@ data class FavoriteItem(
     val source: String? = null,
     val numericCid: Int? = null,
     val pageUrl: String? = null,
+    val isMovie: Boolean = false,
     val addedAtMs: Long = 0L,
 )
 
@@ -496,6 +497,15 @@ data class PodcastPlaybackProgress(
 }
 
 @Serializable
+data class KairoBehaviorProfile(
+    val tabOpens: Map<String, Int> = emptyMap(),
+    val tabRecencyMs: Map<String, Long> = emptyMap(),
+    val categoryOpens: Map<String, Int> = emptyMap(),
+    val timeBucketTabOpens: Map<String, Int> = emptyMap(),
+    val lastUpdatedMs: Long = 0L,
+)
+
+@Serializable
 data class KairoSettings(
     val accent: KairoAccent = KairoAccent.RED,
     val youtubeEndpoint: String = "",
@@ -514,6 +524,8 @@ data class KairoSettings(
     val notifyNewReleases: Boolean = true,
     val cachePreset: CachePreset = CachePreset.BALANCED,
     val autoSmartCacheClean: Boolean = true,
+    val smartPrefetchEnabled: Boolean = true,
+    val videoDownloadsWifiOnly: Boolean = false,
     val normalizeAudio: Boolean = false,
     val softAudioFade: Boolean = true,
     val lowPowerMode: Boolean = false,
@@ -526,6 +538,7 @@ data class KairoLibrarySnapshot(
     val followedChannels: List<FollowedChannel> = emptyList(),
     val youtubeQueue: List<YouTubeVideo> = emptyList(),
     val youtubeHistory: List<YouTubeVideo> = emptyList(),
+    val hiddenYtHistoryIds: List<String> = emptyList(),
     val savedTracks: List<MusicTrack> = emptyList(),
     val playlists: List<MusicPlaylist> = emptyList(),
     val subscribedPodcasts: List<PodcastShow> = emptyList(),
@@ -539,6 +552,7 @@ data class KairoLibrarySnapshot(
     val recentMusicSearches: List<String> = emptyList(),
     val recentYouTubeSearches: List<String> = emptyList(),
     val recentOmniSearches: List<String> = emptyList(),
+    val behaviorProfile: KairoBehaviorProfile = KairoBehaviorProfile(),
 )
 
 @Serializable

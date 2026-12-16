@@ -18,8 +18,10 @@ import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
 import com.kairo.app.model.KairoAccent
 import com.kairo.app.model.KairoBackupEnvelope
+import com.kairo.app.model.KairoBehaviorProfile
 import com.kairo.app.model.KairoLibrarySnapshot
 import com.kairo.app.model.KairoSettings
+import com.kairo.app.model.KairoTab
 import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.model.MusicPlaylist
 import com.kairo.app.model.MusicTrack
@@ -100,6 +102,7 @@ object LibraryBackupPolicy {
         val mergedChannels = (current.followedChannels + imported.followedChannels).distinctBy { it.channelId }
         val mergedQueue = (current.youtubeQueue + imported.youtubeQueue).distinctBy { it.videoId }
         val mergedYtHist = (current.youtubeHistory + imported.youtubeHistory).distinctBy { it.videoId }.take(50)
+        val mergedHiddenYt = (current.hiddenYtHistoryIds + imported.hiddenYtHistoryIds).distinct().take(250)
         val mergedTracks = (current.savedTracks + imported.savedTracks).distinctBy { it.id }
         val mergedPlaylists = (current.playlists + imported.playlists).distinctBy { it.id }
         val mergedPodcasts = (current.subscribedPodcasts + imported.subscribedPodcasts).distinctBy { it.browseId }
@@ -112,6 +115,7 @@ object LibraryBackupPolicy {
             followedChannels = mergedChannels,
             youtubeQueue = mergedQueue,
             youtubeHistory = mergedYtHist,
+            hiddenYtHistoryIds = mergedHiddenYt,
             savedTracks = mergedTracks,
             playlists = mergedPlaylists,
             subscribedPodcasts = mergedPodcasts,
@@ -121,8 +125,55 @@ object LibraryBackupPolicy {
             downloadedAnimes = current.downloadedAnimes,
             downloadedCine = current.downloadedCine,
             podcastProgress = mergedPodProgress,
+            // Hábitos locais nunca são sobrescritos por backup importado de outro aparelho.
+            behaviorProfile = current.behaviorProfile,
             knownContentMarkers = mergedMarkers,
         )
+    }
+}
+
+/**
+ * Pure JVM helpers for filtering Favorites, detecting offline readiness, and reading continue labels.
+ */
+object FavoritePolicy {
+    fun hasOfflineDownload(fav: FavoriteItem, library: KairoLibrarySnapshot): Boolean = when (fav.mediaType) {
+        ContinueMediaType.MANGA -> library.downloadedChapters.any { it.mangaId == fav.id }
+        ContinueMediaType.ANIME -> library.downloadedAnimes.any { it.animeId == fav.id }
+        ContinueMediaType.CINE -> library.downloadedCine.any { it.cineId == fav.id }
+        ContinueMediaType.YOUTUBE -> false
+    }
+
+    fun continueProgressLabel(fav: FavoriteItem, library: KairoLibrarySnapshot): String? {
+        val cont = library.continueItems.firstOrNull { c ->
+            when (fav.mediaType) {
+                ContinueMediaType.MANGA -> c.mangaId == fav.id
+                ContinueMediaType.ANIME -> c.animeId == fav.id
+                ContinueMediaType.CINE -> c.cineId == fav.id
+                ContinueMediaType.YOUTUBE -> false
+            }
+        } ?: return null
+        return when (fav.mediaType) {
+            ContinueMediaType.MANGA -> cont.mangaChapterNumber?.let { "Cap. $it" }
+                ?: cont.subtitle.takeIf { it.isNotBlank() }
+            ContinueMediaType.ANIME -> cont.animeEpisodeNumber?.let { "Ep. $it" }
+                ?: cont.subtitle.takeIf { it.isNotBlank() }
+            ContinueMediaType.CINE -> if (cont.progressPercent > 0) "${cont.progressPercent}%" else cont.subtitle.takeIf { it.isNotBlank() }
+            ContinueMediaType.YOUTUBE -> null
+        }
+    }
+
+    fun filterFavorites(
+        library: KairoLibrarySnapshot,
+        filterType: ContinueMediaType? = null,
+        query: String = "",
+        offlineMode: Boolean = false,
+    ): List<FavoriteItem> {
+        val q = query.trim().lowercase()
+        return library.favorites.filter { fav ->
+            (!offlineMode || hasOfflineDownload(fav, library)) &&
+                (filterType == null || fav.mediaType == filterType) &&
+                (q.isEmpty() || fav.title.lowercase().contains(q) || fav.subtitle.lowercase().contains(q))
+        }
     }
 }
 
@@ -163,6 +214,8 @@ class KairoStore(private val context: Context) {
         val NOTIFY_NEW_RELEASES = booleanPreferencesKey("notify_new_releases")
         val CACHE_PRESET = stringPreferencesKey("cache_preset")
         val AUTO_SMART_CACHE_CLEAN = booleanPreferencesKey("auto_smart_cache_clean")
+        val SMART_PREFETCH_ENABLED = booleanPreferencesKey("smart_prefetch_enabled")
+        val VIDEO_DOWNLOADS_WIFI_ONLY = booleanPreferencesKey("video_downloads_wifi_only")
         val NORMALIZE_AUDIO = booleanPreferencesKey("normalize_audio")
         val SOFT_AUDIO_FADE = booleanPreferencesKey("soft_audio_fade")
         val LOW_POWER_MODE = booleanPreferencesKey("low_power_mode")
@@ -196,6 +249,8 @@ class KairoStore(private val context: Context) {
                 cachePreset = prefs[Keys.CACHE_PRESET]?.let { runCatching { CachePreset.valueOf(it) }.getOrNull() }
                     ?: CachePreset.BALANCED,
                 autoSmartCacheClean = prefs[Keys.AUTO_SMART_CACHE_CLEAN] ?: true,
+                smartPrefetchEnabled = prefs[Keys.SMART_PREFETCH_ENABLED] ?: true,
+                videoDownloadsWifiOnly = prefs[Keys.VIDEO_DOWNLOADS_WIFI_ONLY] ?: false,
                 normalizeAudio = prefs[Keys.NORMALIZE_AUDIO] ?: false,
                 softAudioFade = prefs[Keys.SOFT_AUDIO_FADE] ?: true,
                 lowPowerMode = prefs[Keys.LOW_POWER_MODE] ?: false,
@@ -277,6 +332,8 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.NOTIFY_NEW_RELEASES] = next.notifyNewReleases
                 prefs[Keys.CACHE_PRESET] = next.cachePreset.name
                 prefs[Keys.AUTO_SMART_CACHE_CLEAN] = next.autoSmartCacheClean
+                prefs[Keys.SMART_PREFETCH_ENABLED] = next.smartPrefetchEnabled
+                prefs[Keys.VIDEO_DOWNLOADS_WIFI_ONLY] = next.videoDownloadsWifiOnly
                 prefs[Keys.NORMALIZE_AUDIO] = next.normalizeAudio
                 prefs[Keys.SOFT_AUDIO_FADE] = next.softAudioFade
                 prefs[Keys.LOW_POWER_MODE] = next.lowPowerMode
@@ -300,6 +357,12 @@ class KairoStore(private val context: Context) {
         }
     }
 
+    fun clearContinueHistory() {
+        updateLibrary { cur ->
+            cur.copy(continueItems = emptyList())
+        }
+    }
+
     /* ---------- Favorites ---------- */
 
     fun toggleFavorite(item: FavoriteItem): Boolean {
@@ -319,6 +382,12 @@ class KairoStore(private val context: Context) {
     }
 
     fun isFavorite(id: String): Boolean = _library.value.favorites.any { it.id == id }
+
+    fun removeFavorite(id: String) {
+        updateLibrary { cur ->
+            cur.copy(favorites = cur.favorites.filterNot { it.id == id })
+        }
+    }
 
     /* ---------- YouTube Queue / Channels / History ---------- */
 
@@ -359,7 +428,26 @@ class KairoStore(private val context: Context) {
             val updated = video.copy(lastPositionMs = positionMs, progressPercent = progressPercent)
             val hist = (listOf(updated) + cur.youtubeHistory.filterNot { it.videoId == video.videoId }).take(50)
             val queue = cur.youtubeQueue.map { if (it.videoId == video.videoId) updated.copy(inQueue = true) else it }
-            cur.copy(youtubeHistory = hist, youtubeQueue = queue)
+            val hidden = cur.hiddenYtHistoryIds.filterNot { it == video.videoId }
+            cur.copy(youtubeHistory = hist, youtubeQueue = queue, hiddenYtHistoryIds = hidden)
+        }
+    }
+
+    fun removeYouTubeHistory(videoId: String) {
+        updateLibrary { cur ->
+            val hidden = (listOf(videoId) + cur.hiddenYtHistoryIds.filterNot { it == videoId }).take(250)
+            cur.copy(
+                youtubeHistory = cur.youtubeHistory.filterNot { it.videoId == videoId },
+                hiddenYtHistoryIds = hidden,
+            )
+        }
+    }
+
+    fun clearYouTubeHistory(accountVideoIds: List<String> = emptyList()) {
+        updateLibrary { cur ->
+            val removedIds = (cur.youtubeHistory.map { it.videoId } + accountVideoIds)
+            val hidden = (removedIds + cur.hiddenYtHistoryIds).distinct().take(250)
+            cur.copy(youtubeHistory = emptyList(), hiddenYtHistoryIds = hidden)
         }
     }
 
@@ -599,6 +687,30 @@ class KairoStore(private val context: Context) {
 
     /* ---------- Backup & Restore (.json) ---------- */
 
+    fun recordTabHabit(tab: KairoTab, hour24: Int) {
+        val now = System.currentTimeMillis()
+        updateLibrary { cur ->
+            cur.copy(
+                behaviorProfile = KairoBehaviorPolicy.recordTabOpen(cur.behaviorProfile, tab, hour24, now),
+            )
+        }
+    }
+
+    fun recordCategoryHabit(scopeName: String, categoryId: String) {
+        val now = System.currentTimeMillis()
+        updateLibrary { cur ->
+            cur.copy(
+                behaviorProfile = KairoBehaviorPolicy.recordCategoryOpen(cur.behaviorProfile, scopeName, categoryId, now),
+            )
+        }
+    }
+
+    fun resetBehaviorProfile() {
+        updateLibrary { cur ->
+            cur.copy(behaviorProfile = KairoBehaviorProfile())
+        }
+    }
+
     fun exportBackupJson(appVersion: String): String {
         val snap = synchronized(writeLock) {
             ensureSnapshotLoadedLocked()
@@ -609,6 +721,7 @@ class KairoStore(private val context: Context) {
             downloadedAudio = emptyList(),
             downloadedAnimes = emptyList(),
             downloadedCine = emptyList(),
+            behaviorProfile = KairoBehaviorProfile(),
         )
         val envelope = KairoBackupEnvelope(
             formatVersion = 1,

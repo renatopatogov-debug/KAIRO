@@ -137,6 +137,8 @@ fun SettingsOverlay(
     onSetSoftAudioFade: (Boolean) -> Unit,
     onSetCachePreset: (CachePreset) -> Unit,
     onSetAutoSmartCacheClean: (Boolean) -> Unit,
+    onSetSmartPrefetchEnabled: (Boolean) -> Unit = {},
+    onSetVideoDownloadsWifiOnly: (Boolean) -> Unit = {},
     onOptimizeCache: () -> Unit,
     onSetVideoDataSaver: (Boolean) -> Unit,
     onSetAutoSkipIntro: (Boolean) -> Unit,
@@ -964,7 +966,7 @@ fun SettingsOverlay(
                                 color = KairoColors.Text,
                             )
                             Text(
-                                text = "Aplicado apenas ao MangaDex contra bloqueios de DNS",
+                                text = "Ativa DoH em MangaDex e Cine (RedeCanais); YouTube segue direto",
                                 fontFamily = InterFamily,
                                 fontSize = 11.sp,
                                 color = KairoColors.Muted,
@@ -1024,7 +1026,7 @@ fun SettingsOverlay(
                         color = KairoColors.Text,
                     )
                     Text(
-                        text = "Opcional: atualize aqui caso o domínio mude (padrão https://www.redecanais.is)",
+                        text = "Opcional: atualize aqui caso o domínio mude (padrão https://www.redecanais.ca)",
                         fontFamily = InterFamily,
                         fontSize = 11.sp,
                         color = KairoColors.Muted,
@@ -1035,7 +1037,7 @@ fun SettingsOverlay(
                             rcEndpointDraft = it
                             rcUrlError = null
                         },
-                        placeholder = "https://www.redecanais.is",
+                        placeholder = "https://www.redecanais.ca",
                         onSubmit = submitRedeCanais,
                     )
                     rcUrlError?.let { err ->
@@ -1086,19 +1088,19 @@ fun SettingsOverlay(
                     }
                     KairoProgressBar(pct)
                     Text(
-                        text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Animes ${formatBytes(storageStats.animeBytes)} · Áudio ${formatBytes(storageStats.audioBytes)}",
+                        text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Animes ${formatBytes(storageStats.animeBytes)} · Cine ${formatBytes(storageStats.cineBytes)} · Áudio ${formatBytes(storageStats.audioBytes)}",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 11.sp,
                         color = KairoColors.Muted,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Cache detalhado · Imagens ${formatBytes(storageStats.imageCacheBytes)} · HTTP ${formatBytes(storageStats.httpCacheBytes)} · Updates ${formatBytes(storageStats.updatesCacheBytes)}",
+                        text = "Cache · Imagens ${formatBytes(storageStats.imageCacheBytes)} · HTTP ${formatBytes(storageStats.httpCacheBytes)} · Outros ${formatBytes(storageStats.otherCacheBytes)} · Updates ${formatBytes(storageStats.updatesCacheBytes)}",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 11.sp,
                         color = KairoColors.Muted,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -1145,6 +1147,58 @@ fun SettingsOverlay(
                             onClick = { onSetAutoSmartCacheClean(!settings.autoSmartCacheClean) },
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pré-carregamento inteligente",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Antecipa capas e detalhes favoritos em Wi-Fi com base no uso local",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.smartPrefetchEnabled) "ATIVO" else "DESATIVADO",
+                            selected = settings.smartPrefetchEnabled,
+                            onClick = { onSetSmartPrefetchEnabled(!settings.smartPrefetchEnabled) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Downloads de vídeo só no Wi-Fi",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Protege seus dados móveis ao baixar filmes, séries e animes",
+                                fontFamily = InterFamily,
+                                fontSize = 11.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.videoDownloadsWifiOnly) "SÓ WI-FI" else "SEMPRE",
+                            selected = settings.videoDownloadsWifiOnly,
+                            onClick = { onSetVideoDownloadsWifiOnly(!settings.videoDownloadsWifiOnly) },
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(modifier = Modifier.weight(1f)) {
                             KairoActionChip("OTIMIZAR CACHE", onClick = onOptimizeCache)
@@ -1173,6 +1227,14 @@ fun SettingsOverlay(
                                 onConfirm = onClearAnimeDownloads,
                             )
                         }
+                        KairoActionChip("APAGAR CINE") {
+                            pendingConfirm = PendingConfirmAction(
+                                title = "Apagar filmes e séries offline?",
+                                message = "Todos os filmes e episódios de séries salvos (${formatBytes(storageStats.cineBytes)}) serão removidos do aparelho.",
+                                confirmLabel = "Apagar cine",
+                                onConfirm = onClearCineDownloads,
+                            )
+                        }
                         KairoActionChip("APAGAR MÚSICAS") {
                             pendingConfirm = PendingConfirmAction(
                                 title = "Apagar músicas offline?",
@@ -1185,7 +1247,7 @@ fun SettingsOverlay(
                     KairoActionChip("APAGAR TODOS OS DOWNLOADS", accentActive = true) {
                         pendingConfirm = PendingConfirmAction(
                             title = "Apagar todos os downloads?",
-                            message = "Todos os mangás, animes e músicas salvos offline (${formatBytes(storageStats.usedBytes)}) serão removidos permanentemente.",
+                            message = "Todos os mangás, animes, filmes/séries e músicas salvos offline (${formatBytes(storageStats.usedBytes)}) serão removidos permanentemente.",
                             confirmLabel = "Apagar tudo",
                             onConfirm = onClearDownloads,
                         )

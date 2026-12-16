@@ -2,6 +2,7 @@ package com.kairo.app.core
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
@@ -60,6 +61,25 @@ class TtlMemoryCache(private val maxEntries: Int = 300) {
         map.keys.removeIf { it.startsWith(prefix) }
     }
 
+    /**
+     * Evicts expired entries first, then trims oldest/non-protected cold keys
+     * without destroying active details or protected prefixes.
+     */
+    fun evictColdEntries(protectedPrefixes: Set<String> = emptySet()): Int {
+        val before = map.size
+        val now = System.currentTimeMillis()
+        map.entries.removeIf { it.value.expiresAtMs < now }
+        if (protectedPrefixes.isEmpty()) {
+            map.clear()
+            return before
+        }
+        val toRemove = map.keys.filter { key ->
+            protectedPrefixes.none { prefix -> key.startsWith(prefix) || key.contains(prefix) }
+        }
+        toRemove.forEach { map.remove(it) }
+        return (before - map.size).coerceAtLeast(0)
+    }
+
     fun clear() = map.clear()
 }
 
@@ -68,11 +88,17 @@ class TtlMemoryCache(private val maxEntries: Int = 300) {
  *
  * - YouTube / YT Music / googlevideo.com MUST NEVER pass through DoH, proxies, or Cloudflare
  *   because stream URLs are IP/geo-bound to the device's direct network context (Metrolist/Vivi rule).
- * - Only MangaDex domains (`mangadex.org`, `mangadex.network`) suffer Brazilian ISP DNS blocks
- *   and need Cloudflare DoH. All other APIs (Otakulogia, AnimesFHD, KakaManga, AniList, etc.)
- *   resolve directly via Android system DNS for lowest latency.
+ * - Only domains commonly blocked by Brazilian ISPs (MangaDex, RedeCanais, Plenoflu)
+ *   proactively use Cloudflare DoH, with automatic DoH fallback if system DNS fails on non-Google hosts.
  */
 object KairoDnsPolicy {
+    fun isRedeCanaisHost(hostname: String): Boolean {
+        val lower = hostname.lowercase()
+        return lower == "redecanais" ||
+            lower.startsWith("redecanais.") ||
+            lower.contains(".redecanais.")
+    }
+
     fun isStrictDirectHost(hostname: String): Boolean {
         val lower = hostname.lowercase()
         return lower == "youtube.com" ||
@@ -93,7 +119,13 @@ object KairoDnsPolicy {
         return lower == "mangadex.org" ||
             lower.endsWith(".mangadex.org") ||
             lower == "mangadex.network" ||
-            lower.endsWith(".mangadex.network")
+            lower.endsWith(".mangadex.network") ||
+            isRedeCanaisHost(lower) ||
+            lower == "agenda-cultural-sul.pages.dev" ||
+            lower == "plenoflu.com" ||
+            lower.endsWith(".plenoflu.com") ||
+            lower == "vaiquecol.com" ||
+            lower.endsWith(".vaiquecol.com")
     }
 
     /**
@@ -182,6 +214,8 @@ class KairoHttpClient(context: Context) {
                     builder.header("Referer", "https://mangalivre.blog/")
                 host.endsWith("mangaler.site") ->
                     builder.header("Referer", "https://mangaler.site/")
+                KairoDnsPolicy.isRedeCanaisHost(host) || host == "agenda-cultural-sul.pages.dev" ->
+                    builder.header("Referer", "https://$host/")
             }
         }
 
@@ -214,9 +248,26 @@ class KairoHttpClient(context: Context) {
         .followRedirects(true)
         .build()
 
+    fun clearDnsCache() {
+        dohCache.clear()
+    }
+
+    private fun lookupDohCached(hostname: String): List<InetAddress> {
+        val key = hostname.lowercase()
+        val now = System.currentTimeMillis()
+        dohCache[key]?.takeIf { it.expiresAtMs > now && it.addresses.isNotEmpty() }?.let {
+            return it.addresses
+        }
+        val resolved = runCatching { dohDns.lookup(hostname) }.getOrDefault(emptyList())
+        if (resolved.isNotEmpty()) {
+            dohCache[key] = CachedDns(resolved, now + DNS_CACHE_TTL_MS)
+        }
+        return resolved
+    }
+
     /**
-     * General OkHttpClient with selective Cloudflare DoH ONLY for ISP-blocked MangaDex domains
-     * (cached 10 min in memory to eliminate repeated DoH overhead).
+     * General OkHttpClient with selective Cloudflare DoH for ISP-blocked domains
+     * plus automatic DoH fallback when system DNS fails on non-YouTube hosts.
      */
     val okHttp: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
@@ -229,26 +280,26 @@ class KairoHttpClient(context: Context) {
         .dns(
             object : okhttp3.Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    if (!KairoDnsPolicy.shouldUseDoh(hostname, dohEnabled)) {
+                    if (KairoDnsPolicy.shouldUseDoh(hostname, dohEnabled)) {
+                        val dohResolved = lookupDohCached(hostname)
+                        if (dohResolved.isNotEmpty()) {
+                            return KairoDnsPolicy.orderAddresses(dohResolved, preferIpv4)
+                        }
                         return KairoDnsPolicy.orderAddresses(okhttp3.Dns.SYSTEM.lookup(hostname), preferIpv4)
                     }
-                    val key = hostname.lowercase()
-                    val now = System.currentTimeMillis()
-                    dohCache[key]?.takeIf { it.expiresAtMs > now && it.addresses.isNotEmpty() }?.let {
-                        return KairoDnsPolicy.orderAddresses(it.addresses, preferIpv4)
+                    val systemResult = runCatching { okhttp3.Dns.SYSTEM.lookup(hostname) }
+                    val systemAddrs = systemResult.getOrNull().orEmpty()
+                    if (systemAddrs.isNotEmpty()) {
+                        return KairoDnsPolicy.orderAddresses(systemAddrs, preferIpv4)
                     }
-                    val resolvedList = try {
-                        val resolved = dohDns.lookup(hostname)
-                        if (resolved.isNotEmpty()) {
-                            dohCache[key] = CachedDns(resolved, now + DNS_CACHE_TTL_MS)
-                            resolved
-                        } else {
-                            okhttp3.Dns.SYSTEM.lookup(hostname)
+                    if (dohEnabled && !KairoDnsPolicy.isStrictDirectHost(hostname)) {
+                        val dohFallback = lookupDohCached(hostname)
+                        if (dohFallback.isNotEmpty()) {
+                            return KairoDnsPolicy.orderAddresses(dohFallback, preferIpv4)
                         }
-                    } catch (_: Throwable) {
-                        okhttp3.Dns.SYSTEM.lookup(hostname)
                     }
-                    return KairoDnsPolicy.orderAddresses(resolvedList, preferIpv4)
+                    systemResult.exceptionOrNull()?.let { throw it }
+                    return emptyList()
                 }
             },
         )
@@ -343,11 +394,12 @@ class KairoHttpClient(context: Context) {
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 25_000L,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ByteArray {
         if (YoutubeChunkRangePlanner.shouldChunkVideoPlayback(url)) {
-            return getBytesChunkedDirect(url, headers, timeoutMs)
+            return getBytesChunkedDirect(url, headers, timeoutMs, onProgress)
         }
-        return executeGetBytes(directOkHttp, url, headers, timeoutMs)
+        return executeGetBytes(directOkHttp, url, headers, timeoutMs, onProgress)
     }
 
     /**
@@ -358,6 +410,7 @@ class KairoHttpClient(context: Context) {
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 25_000L,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ByteArray = withContext(Dispatchers.IO) {
         val client = clientFor(directOkHttp, timeoutMs)
         val out = java.io.ByteArrayOutputStream()
@@ -367,6 +420,7 @@ class KairoHttpClient(context: Context) {
         val resolvedUa = YoutubeChunkRangePlanner.resolveUserAgentForUrl(url, headers)
 
         while (true) {
+            coroutineContext.ensureActive()
             if (knownTotal > 0L && pos >= knownTotal) break
             val end = YoutubeChunkRangePlanner.computeChunkEnd(pos, -1L, knownTotal)
             val chunkUrl = YoutubeChunkRangePlanner.buildChunkUrl(url, pos, end, reqNum++)
@@ -394,6 +448,7 @@ class KairoHttpClient(context: Context) {
                 out.write(chunkBytes)
                 got = chunkBytes.size
                 pos += got
+                onProgress?.invoke(pos, knownTotal)
             }
             if (got < expectedLen) break
         }
@@ -405,6 +460,7 @@ class KairoHttpClient(context: Context) {
         url: String,
         headers: Map<String, String>,
         timeoutMs: Long,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): ByteArray = withContext(Dispatchers.IO) {
         val client = clientFor(base, timeoutMs)
         val rb = Request.Builder().url(url).get()
@@ -414,7 +470,25 @@ class KairoHttpClient(context: Context) {
                 KairoDiagnosticLog.record("HTTP", "BYTES ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
                 throw HttpException(res.code, "HTTP ${res.code} em $url")
             }
-            res.body?.bytes() ?: ByteArray(0)
+            val body = res.body ?: return@withContext ByteArray(0)
+            if (onProgress == null) {
+                return@withContext body.bytes()
+            }
+            val total = body.contentLength()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var downloaded = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    downloaded += read
+                    onProgress.invoke(downloaded, total)
+                }
+            }
+            out.toByteArray()
         }
     }
 
