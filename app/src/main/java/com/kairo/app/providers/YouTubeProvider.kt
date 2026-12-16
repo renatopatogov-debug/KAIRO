@@ -1463,7 +1463,7 @@ class YouTubeProvider(
                     out.add(
                         VideoStreamCandidate(
                             label = "${h}p MP4",
-                            source = "InnerTube MWEB+EJS",
+                            provider = "InnerTube MWEB+EJS",
                             url = vUrl,
                             audioUrl = audioUrl,
                             headers = streamHeaders,
@@ -1482,7 +1482,7 @@ class YouTubeProvider(
                 out.add(
                     VideoStreamCandidate(
                         label = "${h}p MP4",
-                        source = "InnerTube MWEB+EJS",
+                        provider = "InnerTube MWEB+EJS",
                         url = url,
                         headers = streamHeaders,
                     ),

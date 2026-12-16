@@ -201,9 +201,13 @@ class KairoHttpClient(context: Context) {
     val directOkHttp: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(sharedPool)
         .dispatcher(sharedDispatcher)
-        .dns { hostname ->
-            KairoDnsPolicy.orderAddresses(okhttp3.Dns.SYSTEM.lookup(hostname), preferIpv4)
-        }
+        .dns(
+            object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    return KairoDnsPolicy.orderAddresses(okhttp3.Dns.SYSTEM.lookup(hostname), preferIpv4)
+                }
+            },
+        )
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
