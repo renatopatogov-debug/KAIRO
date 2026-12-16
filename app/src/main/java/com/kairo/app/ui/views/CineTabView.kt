@@ -74,6 +74,7 @@ import com.kairo.app.ui.components.KairoBadge
 import com.kairo.app.ui.components.KairoPullRefreshContainer
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.PosterArtCard
+import com.kairo.app.ui.components.formatBytes
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
 import com.kairo.app.ui.theme.KairoColors
