@@ -9,8 +9,8 @@ fun gradleOrEnv(name: String): String? =
     (findProperty(name) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
-val kairoVersionCode = gradleOrEnv("KAIRO_VERSION_CODE")?.toIntOrNull() ?: 10403
-val kairoVersionName = gradleOrEnv("KAIRO_VERSION_NAME") ?: "1.4.3"
+val kairoVersionCode = gradleOrEnv("KAIRO_VERSION_CODE")?.toIntOrNull() ?: 10404
+val kairoVersionName = gradleOrEnv("KAIRO_VERSION_NAME") ?: "1.4.4"
 
 val releaseKeystorePath = gradleOrEnv("ANDROID_KEYSTORE_PATH")
 val releaseKeystorePassword = gradleOrEnv("ANDROID_KEYSTORE_PASSWORD")
