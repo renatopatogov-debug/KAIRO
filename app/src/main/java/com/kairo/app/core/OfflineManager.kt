@@ -23,13 +23,18 @@ import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
 import com.kairo.app.model.AudioQuality
 import com.kairo.app.model.CachePreset
+import com.kairo.app.model.CineEpisode
+import com.kairo.app.model.CineItem
 import com.kairo.app.model.DownloadedAnimeEpisode
 import com.kairo.app.model.DownloadedAudioTrack
+import com.kairo.app.model.DownloadedCineEpisode
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.MangaChapter
+import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.providers.AnimeProvider
+import com.kairo.app.providers.CineProvider
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.MusicProvider
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +96,11 @@ object AnimeOfflinePolicy {
     }
 }
 
+object CineOfflinePolicy {
+    fun cacheKeyForEpisode(episodeId: String): String =
+        "cine_${episodeId.hashCode().toUInt().toString(16)}"
+}
+
 /**
  * Pure JVM policy deciding when automatic cache pruning / low-space protection should run.
  */
@@ -124,6 +134,7 @@ class OfflineManager(
     private val mangaProvider: MangaProvider,
     private val musicProvider: MusicProvider,
     private val animeProvider: AnimeProvider,
+    private val cineProvider: CineProvider? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -132,6 +143,7 @@ class OfflineManager(
     private val audioRoot = File(offlineRoot, "audio").apply { mkdirs() }
     private val animeCacheRoot = File(offlineRoot, "anime_cache").apply { mkdirs() }
     private val animeSubsRoot = File(offlineRoot, "anime_subs").apply { mkdirs() }
+    private val cineSubsRoot = File(offlineRoot, "cine_subs").apply { mkdirs() }
     private val animeCacheLock = Any()
 
     @Volatile
@@ -169,6 +181,9 @@ class OfflineManager(
 
     private val _animeDownloadingProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
     val animeDownloadingProgress: StateFlow<Map<String, Int>> = _animeDownloadingProgress.asStateFlow()
+
+    private val _cineDownloadingProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val cineDownloadingProgress: StateFlow<Map<String, Int>> = _cineDownloadingProgress.asStateFlow()
 
     private val _storageStats = MutableStateFlow(StorageStats())
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
@@ -288,6 +303,7 @@ class OfflineManager(
         mangaTitle: String,
         mangaCoverUrl: String?,
         chapter: MangaChapter,
+        manga: MangaItem? = null,
     ) {
         if (_mangaProgress.value.containsKey(chapter.id)) return
         scope.launch {
@@ -352,6 +368,11 @@ class OfflineManager(
                         sizeBytes = totalBytes,
                         downloadedAtMs = System.currentTimeMillis(),
                         localDir = dir.absolutePath,
+                        altTitlePtBr = manga?.altTitlePtBr,
+                        description = manga?.description,
+                        year = manga?.year,
+                        status = manga?.status,
+                        tags = manga?.tags ?: emptyList(),
                     ),
                 )
                 refreshStorageStats()
@@ -370,11 +391,12 @@ class OfflineManager(
         chaptersAsc: List<MangaChapter>,
         startIndex: Int,
         count: Int = 5,
+        manga: MangaItem? = null,
     ) {
         val slice = chaptersAsc.drop(startIndex.coerceAtLeast(0)).take(count)
         slice.forEach { ch ->
             if (store.library.value.downloadedChapters.none { it.chapterId == ch.id }) {
-                downloadMangaChapter(mangaId, mangaTitle, mangaCoverUrl, ch)
+                downloadMangaChapter(mangaId, mangaTitle, mangaCoverUrl, ch, manga)
             }
         }
     }
@@ -484,6 +506,12 @@ class OfflineManager(
                         cacheKey = cacheKey,
                         sizeBytes = cachedBytes,
                         downloadedAtMs = System.currentTimeMillis(),
+                        titleEn = anime.titleEn,
+                        year = anime.year,
+                        status = anime.status,
+                        synopsis = anime.synopsis,
+                        score = anime.score,
+                        genres = anime.genres,
                     ),
                 )
                 refreshStorageStats()
@@ -511,6 +539,136 @@ class OfflineManager(
                 entry.subtitlePath?.let { File(it).delete() }
             }
             store.removeDownloadedAnime(episodeId)
+            refreshStorageStats()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun downloadCineEpisode(item: CineItem, episode: CineEpisode) {
+        val provider = cineProvider ?: return
+        if (_cineDownloadingProgress.value.containsKey(episode.id)) return
+        scope.launch {
+            _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to 0)
+            try {
+                val cfg = store.settings.value
+                val streams = provider.resolveStreamCandidates(
+                    pageUrl = episode.pageUrl,
+                    endpointOverride = cfg.redecanaisEndpoint,
+                    audioPref = cfg.animeAudioPref,
+                    imdbId = item.imdbId,
+                    isMovie = item.isMovie,
+                    seasonNumber = episode.seasonNumber,
+                    episodeNumber = episode.number,
+                )
+                val cand = AnimeOfflinePolicy.selectDownloadCandidate(
+                    streams = streams,
+                    preferDataSaver = cfg.videoDataSaver,
+                ) ?: return@launch
+
+                val cacheKey = CineOfflinePolicy.cacheKeyForEpisode(episode.id)
+                val referer = cand.headers["Referer"] ?: cand.headers["referer"]
+                val cacheDsFactory = animeWriteDataSourceFactory(referer)
+
+                val subPath = cand.subtitleVttText?.takeIf { it.isNotBlank() }?.let { vtt ->
+                    val subFile = File(cineSubsRoot, "$cacheKey.vtt")
+                    subFile.writeText(vtt, Charsets.UTF_8)
+                    subFile.absolutePath
+                }
+
+                var cachedBytes = 0L
+                if (cand.isHls) {
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(cand.url)
+                        .build()
+                    val hlsDownloader = HlsDownloader(mediaItem, cacheDsFactory)
+                    hlsDownloader.download { contentLength, bytesDownloaded, percentDownloaded ->
+                        cachedBytes = bytesDownloaded
+                        val pct = percentDownloaded.takeIf { !it.isNaN() && it >= 0f }
+                            ?.toInt()?.coerceIn(0, 99)
+                            ?: if (contentLength > 0L) ((bytesDownloaded * 100L) / contentLength).toInt().coerceIn(0, 99) else 0
+                        _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
+                    }
+                } else {
+                    val dataSpec = DataSpec.Builder()
+                        .setUri(Uri.parse(cand.url))
+                        .setKey(cacheKey)
+                        .build()
+                    val ds = cacheDsFactory.createDataSource()
+                    val writer = CacheWriter(ds, dataSpec, null) { reqLen, bytesCached, _ ->
+                        cachedBytes = bytesCached
+                        if (reqLen > 0L) {
+                            val pct = ((bytesCached * 100L) / reqLen).toInt().coerceIn(0, 99)
+                            _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
+                        }
+                    }
+                    writer.cache()
+                }
+
+                val epLabel = if (item.isMovie) {
+                    "Filme Completo"
+                } else {
+                    val cleanTitle = episode.title?.takeIf { it.isNotBlank() }
+                    if (cleanTitle != null) {
+                        "T${episode.seasonNumber}:E${"%02d".format(episode.number)} · $cleanTitle"
+                    } else {
+                        "T${episode.seasonNumber} · Episódio ${"%02d".format(episode.number)}"
+                    }
+                }
+                store.saveDownloadedCine(
+                    DownloadedCineEpisode(
+                        episodeId = episode.id,
+                        cineId = item.id,
+                        cineTitle = item.title,
+                        coverUrl = item.posterUrl,
+                        isMovie = item.isMovie,
+                        seasonNumber = episode.seasonNumber,
+                        episodeNumber = episode.number,
+                        label = epLabel,
+                        audioType = episode.audioType ?: item.audioLabel,
+                        streamUrl = cand.url,
+                        isHls = cand.isHls,
+                        referer = referer,
+                        subtitlePath = subPath,
+                        cacheKey = cacheKey,
+                        sizeBytes = cachedBytes,
+                        downloadedAtMs = System.currentTimeMillis(),
+                        originalTitle = item.originalTitle,
+                        year = item.year,
+                        quality = item.quality,
+                        runtimeMinutes = item.runtimeMinutes,
+                        rating = item.rating,
+                        synopsis = item.synopsis,
+                        genres = item.genres,
+                        director = item.director,
+                        cast = item.cast,
+                        imdbId = item.imdbId,
+                    ),
+                )
+                refreshStorageStats()
+            } catch (_: Throwable) {
+            } finally {
+                _cineDownloadingProgress.value = _cineDownloadingProgress.value - episode.id
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun deleteCineEpisode(episodeId: String) {
+        val entry = store.library.value.downloadedCine.firstOrNull { it.episodeId == episodeId }
+        scope.launch {
+            if (entry != null) {
+                if (entry.isHls) {
+                    runCatching {
+                        HlsDownloader(
+                            MediaItem.fromUri(entry.streamUrl),
+                            animeWriteDataSourceFactory(entry.referer),
+                        ).remove()
+                    }
+                }
+                runCatching { getAnimeSimpleCache().removeResource(entry.cacheKey) }
+                entry.subtitlePath?.let { File(it).delete() }
+            }
+            store.removeDownloadedCine(episodeId)
             refreshStorageStats()
         }
     }
@@ -693,6 +851,29 @@ class OfflineManager(
     }
 
     @OptIn(UnstableApi::class)
+    fun clearCineDownloads() {
+        scope.launch {
+            val entries = store.library.value.downloadedCine
+            entries.forEach { entry ->
+                if (entry.isHls) {
+                    runCatching {
+                        HlsDownloader(
+                            MediaItem.fromUri(entry.streamUrl),
+                            animeWriteDataSourceFactory(entry.referer),
+                        ).remove()
+                    }
+                }
+                runCatching { getAnimeSimpleCache().removeResource(entry.cacheKey) }
+                entry.subtitlePath?.let { File(it).delete() }
+            }
+            cineSubsRoot.deleteRecursively()
+            cineSubsRoot.mkdirs()
+            store.clearDownloadedCineMetadata()
+            refreshStorageStats()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     fun clearAllDownloads() {
         scope.launch {
             mangaRoot.deleteRecursively()
@@ -714,6 +895,21 @@ class OfflineManager(
             }
             animeSubsRoot.deleteRecursively()
             animeSubsRoot.mkdirs()
+            val cineEntries = store.library.value.downloadedCine
+            cineEntries.forEach { entry ->
+                if (entry.isHls) {
+                    runCatching {
+                        HlsDownloader(
+                            MediaItem.fromUri(entry.streamUrl),
+                            animeWriteDataSourceFactory(entry.referer),
+                        ).remove()
+                    }
+                }
+                runCatching { getAnimeSimpleCache().removeResource(entry.cacheKey) }
+                entry.subtitlePath?.let { File(it).delete() }
+            }
+            cineSubsRoot.deleteRecursively()
+            cineSubsRoot.mkdirs()
             store.clearAllDownloadsMetadata()
             refreshStorageStats()
         }

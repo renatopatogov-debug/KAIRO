@@ -412,6 +412,11 @@ data class DownloadedMangaChapter(
     val sizeBytes: Long = 0L,
     val downloadedAtMs: Long = 0L,
     val localDir: String,
+    val altTitlePtBr: String? = null,
+    val description: String? = null,
+    val year: Int? = null,
+    val status: String? = null,
+    val tags: List<String> = emptyList(),
 )
 
 @Serializable
@@ -430,6 +435,42 @@ data class DownloadedAnimeEpisode(
     val cacheKey: String,
     val sizeBytes: Long = 0L,
     val downloadedAtMs: Long = 0L,
+    val titleEn: String? = null,
+    val year: Int? = null,
+    val status: String? = null,
+    val synopsis: String? = null,
+    val score: Int? = null,
+    val genres: List<String> = emptyList(),
+)
+
+@Serializable
+data class DownloadedCineEpisode(
+    val episodeId: String,
+    val cineId: String,
+    val cineTitle: String,
+    val coverUrl: String? = null,
+    val isMovie: Boolean = false,
+    val seasonNumber: Int = 1,
+    val episodeNumber: Int = 1,
+    val label: String,
+    val audioType: String? = null,
+    val streamUrl: String,
+    val isHls: Boolean = false,
+    val referer: String? = null,
+    val subtitlePath: String? = null,
+    val cacheKey: String,
+    val sizeBytes: Long = 0L,
+    val downloadedAtMs: Long = 0L,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val quality: String? = null,
+    val runtimeMinutes: Int? = null,
+    val rating: Double? = null,
+    val synopsis: String? = null,
+    val genres: List<String> = emptyList(),
+    val director: String? = null,
+    val cast: List<String> = emptyList(),
+    val imdbId: String? = null,
 )
 
 @Serializable
@@ -491,6 +532,7 @@ data class KairoLibrarySnapshot(
     val downloadedChapters: List<DownloadedMangaChapter> = emptyList(),
     val downloadedAudio: List<DownloadedAudioTrack> = emptyList(),
     val downloadedAnimes: List<DownloadedAnimeEpisode> = emptyList(),
+    val downloadedCine: List<DownloadedCineEpisode> = emptyList(),
     val lastAudioTrackId: String? = null,
     val podcastProgress: Map<String, PodcastPlaybackProgress> = emptyMap(),
     val knownContentMarkers: Map<String, String> = emptyMap(),

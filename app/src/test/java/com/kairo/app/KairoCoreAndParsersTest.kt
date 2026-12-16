@@ -1,6 +1,7 @@
 package com.kairo.app
 
 import com.kairo.app.core.AudioRepeatMode
+import com.kairo.app.core.CineOfflinePolicy
 import com.kairo.app.core.KairoDnsPolicy
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.MediaSessionCoordinator
@@ -814,5 +815,15 @@ class KairoCoreAndParsersTest {
         assertTrue(finalUrl.contains("sig=DECODED_SIG"))
         assertTrue(finalUrl.contains("n=newN"))
         assertTrue(finalUrl.contains("pot=PO_TOKEN_123"))
+    }
+
+    @Test
+    fun `CineOfflinePolicy generates stable prefixed cache keys`() {
+        val k1 = CineOfflinePolicy.cacheKeyForEpisode("rc:ep:123")
+        val k2 = CineOfflinePolicy.cacheKeyForEpisode("rc:ep:123")
+        val k3 = CineOfflinePolicy.cacheKeyForEpisode("rc:ep:456")
+        assertTrue(k1.startsWith("cine_"))
+        assertEquals(k1, k2)
+        assertTrue(k1 != k3)
     }
 }

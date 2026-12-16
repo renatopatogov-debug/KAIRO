@@ -713,7 +713,7 @@ fun VideoPlayerOverlay(
                 val httpFactory = OkHttpDataSource.Factory(httpClient.okHttp).apply {
                     if (cand.headers.isNotEmpty()) setDefaultRequestProperties(cand.headers)
                 }
-                if (session.mediaType == ContinueMediaType.ANIME && animeCache != null) {
+                if ((session.mediaType == ContinueMediaType.ANIME || session.mediaType == ContinueMediaType.CINE) && animeCache != null) {
                     CacheDataSource.Factory()
                         .setCache(animeCache)
                         .setUpstreamDataSourceFactory(httpFactory)

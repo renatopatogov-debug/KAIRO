@@ -153,8 +153,10 @@ fun SettingsOverlay(
     onClearMangaDownloads: () -> Unit = {},
     onClearAudioDownloads: () -> Unit = {},
     onClearAnimeDownloads: () -> Unit = {},
+    onClearCineDownloads: () -> Unit = {},
     onDeleteChapter: (String) -> Unit,
     onDeleteAnimeEpisode: (String) -> Unit = {},
+    onDeleteCineEpisode: (String) -> Unit = {},
     onClose: () -> Unit,
     isLowEndDevice: Boolean = false,
     onSetLowPowerMode: (Boolean) -> Unit = {},
@@ -1214,6 +1216,39 @@ fun SettingsOverlay(
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "Remover episódio",
+                                        tint = KairoColors.Muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (library.downloadedCine.isNotEmpty()) {
+                item {
+                    SettingGroup("CINE EM CACHE OFFLINE (${library.downloadedCine.size})") {
+                        library.downloadedCine.forEach { ep ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ep.cineTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onDeleteCineEpisode(ep.episodeId) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remover item",
                                         tint = KairoColors.Muted,
                                         modifier = Modifier.size(20.dp),
                                     )

@@ -1,9 +1,11 @@
 package com.kairo.app.ui.views
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -970,6 +972,7 @@ fun MusicHubTabView(
    TELA INTERNA DA PLAYLIST (Hero Mosaico + Tocar / Aleatório / Baixar + Filtro)
    ============================================================================ */
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MusicPlaylistDetailOverlay(
     collection: MusicCollectionCard,
@@ -995,6 +998,7 @@ fun MusicPlaylistDetailOverlay(
 ) {
     var filterQuery by rememberSaveable(collection.id) { mutableStateOf("") }
     var confirmDeletePlaylist by remember(collection.id) { mutableStateOf(false) }
+    var confirmRemoveDownloads by remember(collection.id) { mutableStateOf(false) }
     val accent = LocalKairoAccent.current
 
     val filteredTracks = remember(collection.tracks, filterQuery) {
@@ -1006,6 +1010,8 @@ fun MusicPlaylistDetailOverlay(
     }
 
     val allDownloaded = collection.tracks.isNotEmpty() && collection.tracks.all { downloadedIds.contains(it.id) }
+    val downloadedCount = collection.tracks.count { downloadedIds.contains(it.id) }
+    val anyDownloaded = downloadedCount > 0
 
     Box(
         modifier = Modifier
@@ -1153,9 +1159,15 @@ fun MusicPlaylistDetailOverlay(
                                 if (allDownloaded) KairoColors.SavedGreen else KairoColors.LineStrong,
                                 RoundedCornerShape(10.dp),
                             )
-                            .clickable(enabled = collection.tracks.isNotEmpty() && !allDownloaded) {
-                                onDownloadAllOffline(collection.tracks)
-                            },
+                            .combinedClickable(
+                                enabled = collection.tracks.isNotEmpty(),
+                                onClick = {
+                                    if (!allDownloaded) onDownloadAllOffline(collection.tracks)
+                                },
+                                onLongClick = {
+                                    if (anyDownloaded) confirmRemoveDownloads = true
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -1232,6 +1244,23 @@ fun MusicPlaylistDetailOverlay(
                     onClose()
                 },
                 onDismiss = { confirmDeletePlaylist = false },
+            )
+        }
+
+        if (confirmRemoveDownloads) {
+            KairoConfirmDialog(
+                title = "Remover downloads da playlist?",
+                message = "Remover $downloadedCount faixa(s) baixada(s) de \"${collection.title}\" do armazenamento offline?",
+                confirmLabel = "Remover",
+                onConfirm = {
+                    collection.tracks.forEach { tr ->
+                        if (downloadedIds.contains(tr.id)) {
+                            onDeleteOfflineTrack(tr.id)
+                        }
+                    }
+                    confirmRemoveDownloads = false
+                },
+                onDismiss = { confirmRemoveDownloads = false },
             )
         }
     }

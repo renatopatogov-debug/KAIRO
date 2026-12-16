@@ -30,11 +30,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,6 +68,7 @@ import com.kairo.app.model.CineCategory
 import com.kairo.app.model.CineDetailData
 import com.kairo.app.model.CineEpisode
 import com.kairo.app.model.CineItem
+import com.kairo.app.model.DownloadedCineEpisode
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
 import com.kairo.app.ui.components.KairoPullRefreshContainer
@@ -81,6 +88,7 @@ fun CineTabView(
     gridState: LazyGridState,
     offlineMode: Boolean,
     items: List<CineItem>,
+    downloadedCine: List<DownloadedCineEpisode> = emptyList(),
     categories: List<CineCategory>,
     selectedCategoryId: String,
     isLoading: Boolean,
@@ -89,6 +97,8 @@ fun CineTabView(
     onSelectCategory: (String) -> Unit,
     onSearch: (String) -> Unit,
     onOpenItem: (CineItem) -> Unit,
+    onOpenDownloadedCine: (DownloadedCineEpisode) -> Unit = {},
+    onDeleteDownloadedCine: (String) -> Unit = {},
     onDisableOffline: (() -> Unit)? = null,
     bottomPaddingDp: Int,
 ) {
@@ -147,12 +157,59 @@ fun CineTabView(
         }
 
         if (offlineMode) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                EmptyBox(
-                    message = "Modo offline ativo. Conecte-se à internet para navegar em Cine.",
-                    actionLabel = if (onDisableOffline != null) "DESATIVAR MODO OFFLINE" else null,
-                    onAction = onDisableOffline,
-                )
+            if (downloadedCine.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyBox(
+                        message = "Nenhum filme ou série salvo em cache offline.",
+                        actionLabel = if (onDisableOffline != null) "DESATIVAR MODO OFFLINE" else null,
+                        onAction = onDisableOffline,
+                    )
+                }
+            } else {
+                val groupedCine = downloadedCine.groupBy { it.cineId }.values.toList()
+                items(groupedCine, key = { it.first().cineId }, contentType = { "cine_offline_card" }) { group ->
+                    val ep = group.first()
+                    val totalBytes = group.sumOf { it.sizeBytes }
+                    val subtitleText = if (ep.isMovie && group.size == 1) {
+                        "${ep.label} · ${formatBytes(totalBytes)}"
+                    } else {
+                        "${group.size} ${if (group.size == 1) "episódio" else "episódios"} · ${formatBytes(totalBytes)}"
+                    }
+                    Box {
+                        PosterArtCard(
+                            title = ep.cineTitle,
+                            subtitle = subtitleText,
+                            imageUrl = ep.coverUrl,
+                            topLeftBadge = "OFFLINE",
+                            topLeftSaved = true,
+                            bottomLeftBadge = ep.audioType ?: if (ep.isMovie) "FILME" else "SÉRIE",
+                            onClick = { onOpenDownloadedCine(ep) },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(44.dp)
+                                .clickable { group.forEach { onDeleteDownloadedCine(it.episodeId) } },
+                            contentAlignment = Alignment.TopEnd,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remover download",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             return@LazyVerticalGrid
         }
@@ -201,6 +258,10 @@ fun CineDetailOverlay(
     onRetry: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onPlayEpisode: (CineEpisode) -> Unit,
+    downloadedEpisodeIds: Set<String> = emptySet(),
+    downloadingProgress: Map<String, Int> = emptyMap(),
+    onDownloadEpisode: (CineEpisode) -> Unit = {},
+    onDeleteDownloadedEpisode: (String) -> Unit = {},
     onOpenRec: (CineItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -375,30 +436,75 @@ fun CineDetailOverlay(
                             )
                         }
                         if (item.isMovie && detail.episodes.isNotEmpty()) {
+                            val movieEp = detail.episodes.first()
+                            val isSaved = downloadedEpisodeIds.contains(movieEp.id)
+                            val dlPct = downloadingProgress[movieEp.id]
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(accent)
-                                    .clickable { onPlayEpisode(detail.episodes.first()) }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PlayArrow,
-                                    contentDescription = "Assistir",
-                                    tint = onAccent,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "ASSISTIR AGORA",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    color = onAccent,
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(accent)
+                                        .clickable { onPlayEpisode(movieEp) }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayArrow,
+                                        contentDescription = "Assistir",
+                                        tint = onAccent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "ASSISTIR AGORA",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = onAccent,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSaved) KairoColors.SavedBg else KairoColors.Surface)
+                                        .border(
+                                            1.dp,
+                                            if (isSaved) KairoColors.SavedGreen else KairoColors.LineStrong,
+                                            RoundedCornerShape(8.dp),
+                                        )
+                                        .clickable(enabled = dlPct == null) {
+                                            if (isSaved) onDeleteDownloadedEpisode(movieEp.id)
+                                            else onDownloadEpisode(movieEp)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when {
+                                        dlPct != null -> CircularProgressIndicator(
+                                            progress = { (dlPct / 100f).coerceIn(0.05f, 1f) },
+                                            color = accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        isSaved -> Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Remover download",
+                                            tint = KairoColors.SavedGreen,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        else -> Icon(
+                                            imageVector = Icons.Outlined.Download,
+                                            contentDescription = "Baixar offline",
+                                            tint = KairoColors.Text,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -632,7 +738,51 @@ fun CineDetailOverlay(
                                 color = KairoColors.Muted,
                             )
                         }
-                        KairoBadge("PLAY", hot = false)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val isSaved = downloadedEpisodeIds.contains(ep.id)
+                            val dlPct = downloadingProgress[ep.id]
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSaved) KairoColors.SavedBg else KairoColors.Bg)
+                                    .border(
+                                        1.dp,
+                                        if (isSaved) KairoColors.SavedGreen else KairoColors.LineStrong,
+                                        RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable(enabled = dlPct == null) {
+                                        if (isSaved) onDeleteDownloadedEpisode(ep.id)
+                                        else onDownloadEpisode(ep)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    dlPct != null -> CircularProgressIndicator(
+                                        progress = { (dlPct / 100f).coerceIn(0.05f, 1f) },
+                                        color = accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    isSaved -> Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = "Remover download",
+                                        tint = KairoColors.SavedGreen,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    else -> Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = "Baixar episódio",
+                                        tint = KairoColors.Text,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            KairoBadge("PLAY", hot = false)
+                        }
                     }
                 }
             }

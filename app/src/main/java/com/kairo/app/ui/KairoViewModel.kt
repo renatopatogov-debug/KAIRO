@@ -22,6 +22,7 @@ import com.kairo.app.model.CineItem
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedAnimeEpisode
+import com.kairo.app.model.DownloadedCineEpisode
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
 import com.kairo.app.model.FollowedChannel
@@ -944,7 +945,48 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openOfflineAnimeDetail(entry: DownloadedAnimeEpisode) {
+        val episodes = store.library.value.downloadedAnimes
+            .filter { it.animeId == entry.animeId }
+            .sortedBy { it.episodeNumber }
+            .map { d ->
+                AnimeEpisode(
+                    id = d.episodeId,
+                    number = d.episodeNumber,
+                    title = d.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+                    audioType = d.audioType,
+                )
+            }
+        val anime = AnimeItem(
+            id = entry.animeId,
+            title = entry.animeTitle,
+            titleEn = entry.titleEn,
+            year = entry.year,
+            status = entry.status,
+            synopsis = entry.synopsis,
+            posterUrl = entry.coverUrl,
+            audioMix = entry.audioType,
+            score = entry.score,
+            genres = entry.genres,
+        )
+        lastAnimeDetailTarget = anime to null
+        _animeDetailLoading.value = false
+        _animeDetailError.value = null
+        _selectedAnime.value = AnimeDetailData(
+            anime = anime,
+            seasons = emptyList(),
+            episodes = episodes,
+        )
+    }
+
     fun openAnimeDetail(item: AnimeItem, upstreamTid: Int? = null) {
+        if (offlineManager.offlineMode.value) {
+            val cached = store.library.value.downloadedAnimes.firstOrNull { it.animeId == item.id }
+            if (cached != null) {
+                openOfflineAnimeDetail(cached)
+                return
+            }
+        }
         lastAnimeDetailTarget = item to upstreamTid
         _animeDetailLoading.value = true
         _animeDetailError.value = null
@@ -993,6 +1035,37 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             openAnimeDetail(cur.anime.copy(source = "sfhd", sfhdSeriesId = seriesId), upstreamTid = season.upstreamTid)
         } else {
             openAnimeDetail(cur.anime, upstreamTid = season.upstreamTid)
+        }
+    }
+
+    fun deleteOfflineAnimeEpisode(episodeId: String) {
+        offlineManager.deleteAnimeEpisode(episodeId)
+        if (offlineManager.offlineMode.value) {
+            _selectedAnime.value = _selectedAnime.value?.let { cur ->
+                val remaining = cur.episodes.filterNot { it.id == episodeId }
+                if (remaining.isEmpty()) null else cur.copy(episodes = remaining)
+            }
+        }
+    }
+
+    fun deleteOfflineCineEpisode(episodeId: String) {
+        offlineManager.deleteCineEpisode(episodeId)
+        if (offlineManager.offlineMode.value) {
+            _selectedCine.value = _selectedCine.value?.let { cur ->
+                val remaining = cur.episodes.filterNot { it.id == episodeId }
+                if (remaining.isEmpty()) null else cur.copy(episodes = remaining)
+            }
+        }
+    }
+
+    fun deleteOfflineMangaChapters(chapterIds: List<String>) {
+        val removeSet = chapterIds.toSet()
+        offlineManager.deleteMangaChapters(chapterIds)
+        if (offlineManager.offlineMode.value) {
+            _selectedManga.value = _selectedManga.value?.let { cur ->
+                val remaining = cur.chapters.filterNot { removeSet.contains(it.id) }
+                if (remaining.isEmpty()) null else cur.copy(chapters = remaining)
+            }
         }
     }
 
@@ -1329,7 +1402,51 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         else loadMangaCatalog()
     }
 
+    fun openOfflineMangaDetail(entry: DownloadedMangaChapter) {
+        val chapters = store.library.value.downloadedChapters
+            .filter { it.mangaId == entry.mangaId }
+            .sortedByDescending { it.chapterNumber?.toDoubleOrNull() ?: 0.0 }
+            .map { d ->
+                MangaChapter(
+                    id = d.chapterId,
+                    number = d.chapterNumber,
+                    title = d.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+                    lang = d.lang,
+                    pagesCount = d.pageCount,
+                    source = "offline",
+                )
+            }
+        val manga = MangaItem(
+            id = entry.mangaId,
+            title = entry.mangaTitle,
+            altTitlePtBr = entry.altTitlePtBr,
+            description = entry.description,
+            year = entry.year,
+            status = entry.status,
+            tags = entry.tags,
+            coverUrl = entry.mangaCoverUrl,
+        )
+        lastMangaDetailTarget = Triple(manga, entry.lang, null)
+        _mangaDetailLoading.value = false
+        _mangaDetailError.value = null
+        _selectedManga.value = MangaDetailData(
+            manga = manga,
+            author = null,
+            chapters = chapters,
+            source = "offline",
+            loadedLang = entry.lang,
+            langTotals = mapOf(entry.lang to chapters.size),
+        )
+    }
+
     fun openMangaDetail(manga: MangaItem, lang: String = "pt-br", forceSource: String? = null) {
+        if (offlineManager.offlineMode.value) {
+            val cached = store.library.value.downloadedChapters.firstOrNull { it.mangaId == manga.id }
+            if (cached != null) {
+                openOfflineMangaDetail(cached)
+                return
+            }
+        }
         lastMangaDetailTarget = Triple(manga, lang, forceSource)
         _mangaDetailLoading.value = true
         _mangaDetailError.value = null
@@ -1997,7 +2114,62 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         else loadCineCatalog()
     }
 
+    fun openOfflineCineDetail(entry: DownloadedCineEpisode) {
+        val entries = store.library.value.downloadedCine
+            .filter { it.cineId == entry.cineId }
+            .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        val episodes = entries.map { d ->
+            CineEpisode(
+                id = d.episodeId,
+                seasonNumber = d.seasonNumber,
+                number = d.episodeNumber,
+                title = d.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+                pageUrl = d.streamUrl,
+                audioType = d.audioType,
+            )
+        }
+        val seasons = episodes
+            .map { it.seasonNumber }
+            .distinct()
+            .sorted()
+            .map { s -> com.kairo.app.model.CineSeason(number = s, name = "Temporada $s") }
+        val cineItem = CineItem(
+            id = entry.cineId,
+            title = entry.cineTitle,
+            originalTitle = entry.originalTitle,
+            pageUrl = entry.streamUrl,
+            posterUrl = entry.coverUrl,
+            isMovie = entry.isMovie,
+            year = entry.year,
+            audioLabel = entry.audioType,
+            quality = entry.quality,
+            runtimeMinutes = entry.runtimeMinutes,
+            rating = entry.rating,
+            synopsis = entry.synopsis,
+            genres = entry.genres,
+            director = entry.director,
+            cast = entry.cast,
+            imdbId = entry.imdbId,
+        )
+        lastCineDetailTarget = cineItem
+        _cineDetailLoading.value = false
+        _cineDetailError.value = null
+        _selectedCine.value = CineDetailData(
+            item = cineItem,
+            seasons = seasons,
+            episodes = episodes,
+            isMetadataEnriched = true,
+        )
+    }
+
     fun openCineDetail(item: CineItem) {
+        if (offlineManager.offlineMode.value) {
+            val cached = store.library.value.downloadedCine.firstOrNull { it.cineId == item.id }
+            if (cached != null) {
+                openOfflineCineDetail(cached)
+                return
+            }
+        }
         lastCineDetailTarget = item
         _cineDetailLoading.value = true
         _cineDetailError.value = null
@@ -2035,20 +2207,81 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _selectedCine.value = null
     }
 
+    fun openOfflineCineEpisode(entry: DownloadedCineEpisode, initialPositionMs: Long = 0L) {
+        val cineEpisodes = store.library.value.downloadedCine
+            .filter { it.cineId == entry.cineId }
+            .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            .map { d ->
+                CineEpisode(
+                    id = d.episodeId,
+                    seasonNumber = d.seasonNumber,
+                    number = d.episodeNumber,
+                    title = d.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+                    pageUrl = d.streamUrl,
+                    audioType = d.audioType,
+                )
+            }
+        val cine = CineItem(
+            id = entry.cineId,
+            title = entry.cineTitle,
+            pageUrl = entry.streamUrl,
+            posterUrl = entry.coverUrl,
+            isMovie = entry.isMovie,
+            audioLabel = entry.audioType,
+        )
+        val ep = cineEpisodes.firstOrNull { it.id == entry.episodeId } ?: CineEpisode(
+            id = entry.episodeId,
+            seasonNumber = entry.seasonNumber,
+            number = entry.episodeNumber,
+            title = entry.label.substringAfter("· ", "").takeIf { it.isNotBlank() },
+            pageUrl = entry.streamUrl,
+            audioType = entry.audioType,
+        )
+        playCineEpisode(cine, ep, cineEpisodes, initialPositionMs)
+    }
+
     fun playCineEpisode(
         item: CineItem,
         episode: CineEpisode,
         allEpisodes: List<CineEpisode>,
         initialPositionMs: Long = 0L,
     ) {
-        if (offlineManager.offlineMode.value) {
-            showToast("Modo offline ativo: conecte-se à internet para assistir")
-            return
-        }
         val sessionTitle = if (item.isMovie) {
             item.title
         } else {
             "${item.title} — T${episode.seasonNumber}:E${"%02d".format(episode.number)}"
+        }
+        val cachedEntry = store.library.value.downloadedCine.firstOrNull { it.episodeId == episode.id }
+        if (cachedEntry != null) {
+            mediaManager.acquireVideoFocus(sessionTitle, "CINE")
+            val subText = cachedEntry.subtitlePath?.let(::File)
+                ?.takeIf { it.exists() }
+                ?.let { runCatching { it.readText(Charsets.UTF_8) }.getOrNull() }
+            val offlineCand = VideoStreamCandidate(
+                label = "OFFLINE · KAIRO CACHE",
+                provider = "offline_cache",
+                url = cachedEntry.streamUrl,
+                headers = cachedEntry.referer?.let { mapOf("Referer" to it) } ?: emptyMap(),
+                isHls = cachedEntry.isHls,
+                subtitleVttText = subText,
+                cacheKey = cachedEntry.cacheKey,
+            )
+            _videoSession.value = VideoPlayerSession(
+                mediaType = ContinueMediaType.CINE,
+                title = sessionTitle,
+                sourceBadge = "OFFLINE · CINE",
+                streams = listOf(offlineCand),
+                initialPositionMs = initialPositionMs,
+                cineItem = item,
+                cineEpisode = episode,
+                cineEpisodesList = allEpisodes,
+                isLoading = false,
+            )
+            return
+        }
+        if (offlineManager.offlineMode.value) {
+            showToast("Modo offline ativo: conecte-se à internet para assistir")
+            return
         }
         val badge = listOfNotNull(
             "CINE",

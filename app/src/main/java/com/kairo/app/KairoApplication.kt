@@ -78,7 +78,7 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         mangaProvider = MangaProvider(httpClient, tomato = tomatoProvider)
         youtubeProvider = YouTubeProvider(httpClient, com.kairo.app.core.YouTubeEjsSolver(this, httpClient))
         musicProvider = MusicProvider(httpClient, youtubeProvider)
-        offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider)
+        offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider, cineProvider)
         mediaManager = MediaManager(this, store, musicProvider, isWifiProvider = { offlineManager.isWifi.value })
         appUpdateManager = AppUpdateManager(this, httpClient)
         notifications = KairoNotificationHelper(this)

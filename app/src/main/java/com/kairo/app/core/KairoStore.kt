@@ -11,6 +11,7 @@ import com.kairo.app.model.CachePreset
 import com.kairo.app.model.ContinueItem
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.DownloadedAnimeEpisode
+import com.kairo.app.model.DownloadedCineEpisode
 import com.kairo.app.model.DownloadedAudioTrack
 import com.kairo.app.model.DownloadedMangaChapter
 import com.kairo.app.model.FavoriteItem
@@ -118,6 +119,7 @@ object LibraryBackupPolicy {
             downloadedChapters = current.downloadedChapters,
             downloadedAudio = current.downloadedAudio,
             downloadedAnimes = current.downloadedAnimes,
+            downloadedCine = current.downloadedCine,
             podcastProgress = mergedPodProgress,
             knownContentMarkers = mergedMarkers,
         )
@@ -498,12 +500,31 @@ class KairoStore(private val context: Context) {
         updateLibrary { it.copy(downloadedAnimes = emptyList()) }
     }
 
+    fun saveDownloadedCine(episode: DownloadedCineEpisode) {
+        updateLibrary { cur ->
+            val next = listOf(episode) + cur.downloadedCine.filterNot { it.episodeId == episode.episodeId }
+            cur.copy(downloadedCine = next)
+        }
+    }
+
+    fun removeDownloadedCine(episodeId: String) {
+        updateLibrary { cur ->
+            cur.copy(downloadedCine = cur.downloadedCine.filterNot { it.episodeId == episodeId })
+        }
+    }
+
+    fun clearDownloadedCineMetadata() {
+        updateLibrary { it.copy(downloadedCine = emptyList()) }
+    }
+
     fun clearAllDownloadsMetadata() {
         updateLibrary { cur ->
             cur.copy(
                 downloadedChapters = emptyList(),
                 downloadedAudio = emptyList(),
                 downloadedAnimes = emptyList(),
+            downloadedCine = emptyList(),
+                downloadedCine = emptyList(),
             )
         }
     }
@@ -588,6 +609,7 @@ class KairoStore(private val context: Context) {
             downloadedChapters = emptyList(),
             downloadedAudio = emptyList(),
             downloadedAnimes = emptyList(),
+            downloadedCine = emptyList(),
         )
         val envelope = KairoBackupEnvelope(
             formatVersion = 1,
