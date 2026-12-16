@@ -49,6 +49,7 @@ object YouTubeEjsParser {
         Regex("""\b[cs]\s*&&\s*[adf]\.set\([^,]+,\s*encodeURIComponent\(([a-zA-Z0-9$]+)\("""),
         Regex("""\b[a-zA-Z0-9]+\s*&&\s*[a-zA-Z0-9]+\.set\([^,]+,\s*encodeURIComponent\(([a-zA-Z0-9$]+)\("""),
         Regex("""\bm=([a-zA-Z0-9$]{2,})\(decodeURIComponent\(h\.s\)\)"""),
+        Regex("""\b[cs]\s*&&\s*\([cs]\s*=\s*([a-zA-Z0-9$]+)\(decodeURIComponent\("""),
         Regex("""\bc\s*&&\s*d\.set\([^,]+,\s*(?:encodeURIComponent\s*\()?\s*([a-zA-Z0-9$]+)\("""),
         Regex("""\.sig\|\|([a-zA-Z0-9$]+)\("""),
     )
