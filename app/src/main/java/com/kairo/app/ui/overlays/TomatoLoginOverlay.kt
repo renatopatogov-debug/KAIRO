@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -98,7 +99,7 @@ fun TomatoLoginOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -108,12 +109,16 @@ fun TomatoLoginOverlay(
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
                     color = KairoColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "Opcional · Animes & Mangás · criptografado no aparelho",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
                     color = KairoColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             KairoActionChip("FECHAR", onClick = onClose)
@@ -202,7 +207,7 @@ fun TomatoLoginOverlay(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -210,6 +215,9 @@ fun TomatoLoginOverlay(
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 11.sp,
                         color = if (captchaToken.isNotBlank()) KairoColors.SavedGreen else KairoColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     KairoActionChip("RECARREGAR CAPTCHA") {
                         captchaToken = ""

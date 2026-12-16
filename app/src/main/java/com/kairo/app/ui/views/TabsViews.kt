@@ -1285,7 +1285,7 @@ fun YouTubeTabView(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1520,7 +1520,7 @@ fun YouTubeTabView(
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -1528,6 +1528,9 @@ fun YouTubeTabView(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 11.sp,
                                 color = KairoColors.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             KairoActionChip("APAGAR TUDO") { confirmClearYtHistory = true }
                         }
@@ -2633,11 +2636,12 @@ fun KairoSearchBar(
 fun KairoFilterChip(
     label: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) accent.copy(alpha = 0.16f) else KairoColors.Surface)
@@ -2653,6 +2657,9 @@ fun KairoFilterChip(
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) KairoColors.Text else KairoColors.Muted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -2661,11 +2668,12 @@ fun KairoFilterChip(
 fun KairoActionChip(
     label: String,
     accentActive: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val accent = LocalKairoAccent.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (accentActive) accent.copy(alpha = 0.16f) else KairoColors.Surface2)
@@ -2681,6 +2689,9 @@ fun KairoActionChip(
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = KairoColors.Text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

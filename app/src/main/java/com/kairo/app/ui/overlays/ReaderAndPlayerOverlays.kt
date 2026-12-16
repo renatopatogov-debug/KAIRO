@@ -93,6 +93,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -304,14 +305,19 @@ fun ImmersiveMangaReaderOverlay(
                     .background(KairoColors.Bg.copy(alpha = 0.92f))
                     .statusBarsPadding(),
             ) {
-                Row(
+                val modeChipLabel = when (readingMode) {
+                    MangaReadingMode.WEBTOON -> "WEBTOON ▾"
+                    MangaReadingMode.RTL -> "RTL ▾"
+                    MangaReadingMode.LTR -> "LTR ▾"
+                }
+                var readingModeMenuExpanded by remember { mutableStateOf(false) }
+                val chText = session.chapter.number?.let { "CAP $it" } ?: "CAP"
+                AdaptiveHudHeader(
+                    wideThresholdDp = 460.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    titleContent = {
                         Text(
                             text = session.mangaTitle,
                             fontFamily = InterFamily,
@@ -321,28 +327,24 @@ fun ImmersiveMangaReaderOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val chText = session.chapter.number?.let { "CAP $it" } ?: "CAP"
                         Text(
                             text = "$chText · PÁG ${session.currentPage + 1}/${totalPages.coerceAtLeast(1)}",
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 11.sp,
                             color = KairoColors.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    },
+                    utilityContent = {
                         if (session.allChaptersAsc.size > 1) {
                             KairoActionChip("CAPS (${session.allChaptersAsc.size})") {
                                 chapterDrawerOpen = true
                             }
                         }
-                        var readingModeMenuExpanded by remember { mutableStateOf(false) }
                         Box {
                             KairoActionChip(
-                                label = when (readingMode) {
-                                    MangaReadingMode.WEBTOON -> "WEBTOON ▾"
-                                    MangaReadingMode.RTL -> "RTL ▾"
-                                    MangaReadingMode.LTR -> "LTR ▾"
-                                },
+                                label = modeChipLabel,
                                 onClick = { readingModeMenuExpanded = true },
                             )
                             DropdownMenu(
@@ -373,9 +375,9 @@ fun ImmersiveMangaReaderOverlay(
                                 }
                             }
                         }
-                        KairoActionChip("FECHAR", onClick = onClose)
-                    }
-                }
+                    },
+                    onClose = onClose,
+                )
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KairoColors.Line))
             }
 
@@ -519,10 +521,12 @@ fun ImmersiveMangaReaderOverlay(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        KairoSectionHeader("Capítulos", "${chaptersDesc.size} disponíveis")
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoSectionHeader("Capítulos", "${chaptersDesc.size} disponíveis")
+                        }
                         KairoActionChip("FECHAR") { chapterDrawerOpen = false }
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1114,17 +1118,15 @@ fun VideoPlayerOverlay(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-            Row(
+            AdaptiveHudHeader(
+                wideThresholdDp = 480.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(KairoColors.Bg.copy(alpha = 0.85f))
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+                titleContent = {
                     KairoBadge(session.sourceBadge, hot = true)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -1136,8 +1138,8 @@ fun VideoPlayerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                },
+                utilityContent = {
                     if (session.mediaType == ContinueMediaType.YOUTUBE && onMoveToBackground != null) {
                         KairoActionChip("ÁUDIO 2º PLANO") {
                             onMoveToBackground(
@@ -1198,9 +1200,9 @@ fun VideoPlayerOverlay(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    KairoActionChip("FECHAR", onClick = onClose)
-                }
-            }
+                },
+                onClose = onClose,
+            )
 
             // Center Play/Pause
             Box(
@@ -1409,10 +1411,12 @@ fun VideoPlayerOverlay(
                     val drawerCount = if (isCineDrawer) session.cineEpisodesList.size else session.animeEpisodesList.size
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        KairoSectionHeader("Episódios", "$drawerCount disponíveis")
+                        Box(modifier = Modifier.weight(1f)) {
+                            KairoSectionHeader("Episódios", "$drawerCount disponíveis")
+                        }
                         KairoActionChip("FECHAR") { episodeDrawerOpen = false }
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1454,6 +1458,58 @@ fun VideoPlayerOverlay(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdaptiveHudHeader(
+    wideThresholdDp: Dp,
+    titleContent: @Composable () -> Unit,
+    utilityContent: @Composable () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        if (maxWidth >= wideThresholdDp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    titleContent()
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    utilityContent()
+                    KairoActionChip("FECHAR", onClick = onClose)
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        titleContent()
+                    }
+                    KairoActionChip("FECHAR", onClick = onClose)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    utilityContent()
                 }
             }
         }

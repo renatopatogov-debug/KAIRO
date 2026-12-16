@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -265,18 +266,14 @@ fun SettingsOverlay(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("SINCRONIZAR", onClick = onSyncGoogle)
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("DESCONECTAR", accentActive = true) {
-                                    pendingConfirm = PendingConfirmAction(
-                                        title = "Desconectar conta Google?",
-                                        message = "Isso remove a sincronização de histórico, inscrições e playlists da nuvem neste aparelho.",
-                                        confirmLabel = "Desconectar",
-                                        onConfirm = onDisconnectGoogle,
-                                    )
-                                }
+                            KairoActionChip("SINCRONIZAR", modifier = Modifier.weight(1f), onClick = onSyncGoogle)
+                            KairoActionChip("DESCONECTAR", accentActive = true, modifier = Modifier.weight(1f)) {
+                                pendingConfirm = PendingConfirmAction(
+                                    title = "Desconectar conta Google?",
+                                    message = "Isso remove a sincronização de histórico, inscrições e playlists da nuvem neste aparelho.",
+                                    confirmLabel = "Desconectar",
+                                    onConfirm = onDisconnectGoogle,
+                                )
                             }
                         }
                     } else {
@@ -341,25 +338,22 @@ fun SettingsOverlay(
                                 KairoBadge("SUSPENSÃO 24H", error = true)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip(
-                                    label = if (tomatoAuthBusy) "TESTANDO..." else "TESTAR",
-                                    onClick = { if (!tomatoAuthBusy) onTestTomato() },
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            KairoActionChip(
+                                label = if (tomatoAuthBusy) "TESTANDO..." else "TESTAR",
+                                onClick = { if (!tomatoAuthBusy) onTestTomato() },
+                            )
+                            KairoActionChip("TROCAR CONTA", onClick = onConnectTomato)
+                            KairoActionChip("SAIR", accentActive = true) {
+                                pendingConfirm = PendingConfirmAction(
+                                    title = "Desconectar conta Tomato?",
+                                    message = "As credenciais salvas neste aparelho serão removidas.",
+                                    confirmLabel = "Sair da conta",
+                                    onConfirm = onDisconnectTomato,
                                 )
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("TROCAR CONTA", onClick = onConnectTomato)
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoActionChip("SAIR", accentActive = true) {
-                                    pendingConfirm = PendingConfirmAction(
-                                        title = "Desconectar conta Tomato?",
-                                        message = "As credenciais salvas neste aparelho serão removidas.",
-                                        confirmLabel = "Sair da conta",
-                                        onConfirm = onDisconnectTomato,
-                                    )
-                                }
                             }
                         }
                     } else {
@@ -397,7 +391,7 @@ fun SettingsOverlay(
                 SettingGroup("ATUALIZAÇÕES DO APP") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -711,7 +705,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -737,7 +731,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -763,7 +757,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -812,7 +806,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -887,7 +881,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -919,7 +913,7 @@ fun SettingsOverlay(
                 SettingGroup("ALERTAS & REDE") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -954,7 +948,7 @@ fun SettingsOverlay(
                     KairoActionChip("VERIFICAR NOVIDADES AGORA", onClick = onCheckFavoriteReleases)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1071,19 +1065,23 @@ fun SettingsOverlay(
                     val pct = ((storageStats.usedBytes * 100) / totalPool).toInt().coerceIn(2, 100)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "Usado · ${formatBytes(storageStats.usedBytes)}",
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 11.sp,
                             color = KairoColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         Text(
                             text = "Livre · ${formatBytes(storageStats.availableDeviceBytes)}",
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 11.sp,
                             color = KairoColors.SavedGreen,
+                            maxLines = 1,
                         )
                     }
                     KairoProgressBar(pct)
@@ -1123,7 +1121,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1149,7 +1147,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1175,7 +1173,7 @@ fun SettingsOverlay(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1200,12 +1198,8 @@ fun SettingsOverlay(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("OTIMIZAR CACHE", onClick = onOptimizeCache)
-                        }
-                        Box(modifier = Modifier.weight(1f)) {
-                            KairoActionChip("LIMPAR CACHE", onClick = onClearCache)
-                        }
+                        KairoActionChip("OTIMIZAR CACHE", modifier = Modifier.weight(1f), onClick = onOptimizeCache)
+                        KairoActionChip("LIMPAR CACHE", modifier = Modifier.weight(1f), onClick = onClearCache)
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1386,7 +1380,7 @@ fun SettingsOverlay(
                 SettingGroup("DIAGNÓSTICO LOCAL (ZERO TELEMETRIA)") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1711,7 +1705,7 @@ fun AnimeDetailOverlay(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -1720,6 +1714,9 @@ fun AnimeDetailOverlay(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
                             color = KairoColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         if (detail.episodes.size > 1) {
                             KairoActionChip(if (ascending) "↑ EP. 1" else "↓ RECENTES") {
@@ -1728,7 +1725,10 @@ fun AnimeDetailOverlay(
                         }
                     }
                     if (availableAudios.size > 1) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             KairoFilterChip("Todos", selected = audioFilter == null) { audioFilter = null }
                             availableAudios.forEach { aud ->
                                 KairoFilterChip(aud, selected = audioFilter == aud) {
@@ -2070,69 +2070,74 @@ fun MangaDetailOverlay(
                     val offlineChapterIdsHere = detail.chapters
                         .map { it.id }
                         .filter { downloadedChapterIds.contains(it) }
-                    if (largeFontScale) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "Capítulos (${orderedChapters.size})",
-                                fontFamily = InterFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                color = KairoColors.Text,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stackHeader = largeFontScale || maxWidth < 380.dp
+                        if (stackHeader) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (detail.chapters.size > 1) {
-                                    KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
-                                        sortAsc = !sortAsc
+                                Text(
+                                    text = "Capítulos (${orderedChapters.size})",
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = KairoColors.Text,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (detail.chapters.size > 1) {
+                                        KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
+                                            sortAsc = !sortAsc
+                                        }
                                     }
-                                }
-                                if (chaptersAsc.isNotEmpty()) {
-                                    KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
-                                }
-                                if (offlineChapterIdsHere.isNotEmpty()) {
-                                    KairoActionChip(
-                                        label = "LIMPAR (${offlineChapterIdsHere.size})",
-                                        onClick = { confirmClearChapters = offlineChapterIdsHere },
-                                    )
+                                    if (chaptersAsc.isNotEmpty()) {
+                                        KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
+                                    }
+                                    if (offlineChapterIdsHere.isNotEmpty()) {
+                                        KairoActionChip(
+                                            label = "LIMPAR (${offlineChapterIdsHere.size})",
+                                            onClick = { confirmClearChapters = offlineChapterIdsHere },
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Capítulos (${orderedChapters.size})",
-                                fontFamily = InterFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                color = KairoColors.Text,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (detail.chapters.size > 1) {
-                                    KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
-                                        sortAsc = !sortAsc
+                                Text(
+                                    text = "Capítulos (${orderedChapters.size})",
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = KairoColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (detail.chapters.size > 1) {
+                                        KairoActionChip(if (sortAsc) "↑ CAP. 1" else "↓ RECENTES") {
+                                            sortAsc = !sortAsc
+                                        }
                                     }
-                                }
-                                if (chaptersAsc.isNotEmpty()) {
-                                    KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
-                                }
-                                if (offlineChapterIdsHere.isNotEmpty()) {
-                                    KairoActionChip(
-                                        label = "LIMPAR (${offlineChapterIdsHere.size})",
-                                        onClick = { confirmClearChapters = offlineChapterIdsHere },
-                                    )
+                                    if (chaptersAsc.isNotEmpty()) {
+                                        KairoActionChip("BAIXAR 5", onClick = { onDownloadNext5(chaptersAsc) })
+                                    }
+                                    if (offlineChapterIdsHere.isNotEmpty()) {
+                                        KairoActionChip(
+                                            label = "LIMPAR (${offlineChapterIdsHere.size})",
+                                            onClick = { confirmClearChapters = offlineChapterIdsHere },
+                                        )
+                                    }
                                 }
                             }
                         }

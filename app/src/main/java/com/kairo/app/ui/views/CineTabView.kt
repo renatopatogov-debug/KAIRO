@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.kairo.app.ui.views
 
 import androidx.compose.foundation.background
@@ -7,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -445,9 +448,9 @@ fun CineDetailOverlay(
                             val isSaved = downloadedEpisodeIds.contains(movieEp.id)
                             val dlPct = downloadingProgress[movieEp.id]
                             Spacer(modifier = Modifier.height(4.dp))
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -471,6 +474,9 @@ fun CineDetailOverlay(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp,
                                         color = onAccent,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Box(
@@ -651,7 +657,7 @@ fun CineDetailOverlay(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -660,6 +666,9 @@ fun CineDetailOverlay(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.sp,
                                 color = KairoColors.Text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             if (seasonEpisodes.size > 1) {
                                 KairoActionChip(if (ascending) "↑ EP. 1" else "↓ RECENTES") {
@@ -668,7 +677,10 @@ fun CineDetailOverlay(
                             }
                         }
                         if (availableAudios.size > 1) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 KairoFilterChip("Todos", selected = audioFilter == null) { audioFilter = null }
                                 availableAudios.forEach { aud ->
                                     KairoFilterChip(aud, selected = audioFilter == aud) {

@@ -31,8 +31,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -323,10 +326,11 @@ private fun KairoRootScreen(
     }
     val showMiniBar = hasMiniPlayer && readerSession == null && !hasFullscreenVideo && !musicPlayerOpen && !googleLoginOpen
     val miniPlayerVisible = showMiniBar && !miniPlayerHidden
-    val contentBottomPaddingDp = when {
-        miniPlayerVisible -> 168
-        showMiniBar && miniPlayerHidden -> 112
-        else -> 96
+    val navBottomInsetDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value.toInt().coerceAtLeast(12)
+    val contentBottomPaddingDp = navBottomInsetDp + when {
+        miniPlayerVisible -> 152
+        showMiniBar && miniPlayerHidden -> 92
+        else -> 76
     }
     val fullPlayerVisible = musicPlayerOpen && audioState.hasTrack && !hasFullscreenVideo && readerSession == null && !googleLoginOpen && !tomatoLoginOpen
 

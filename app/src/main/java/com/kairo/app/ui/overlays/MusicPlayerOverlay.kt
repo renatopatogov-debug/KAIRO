@@ -104,6 +104,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -210,7 +211,7 @@ fun FullMusicPlayerOverlay(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -219,11 +220,17 @@ fun FullMusicPlayerOverlay(
                     alpha = (1f - (dragOffsetY.value / (maxDragPx * 1.6f))).coerceIn(0.65f, 1f)
                 }
             }
-            .background(KairoColors.Bg)
+            .background(KairoColors.Bg),
+    ) {
+    val compactHeight = maxHeight < 580.dp
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
+            .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = if (compactHeight) Arrangement.spacedBy(10.dp) else Arrangement.SpaceBetween,
     ) {
         // 1. TOP ZONE: Drag Handle + Top Bar
         Column(
@@ -381,7 +388,7 @@ fun FullMusicPlayerOverlay(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .then(if (compactHeight) Modifier.height(220.dp) else Modifier.weight(1f))
                 .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -715,6 +722,7 @@ fun FullMusicPlayerOverlay(
 
                     Row(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { pipelineOpen = true }
@@ -734,6 +742,7 @@ fun FullMusicPlayerOverlay(
                             fontSize = 11.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
@@ -752,6 +761,7 @@ fun FullMusicPlayerOverlay(
                 }
             }
         }
+    }
     }
 
     if (pipelineOpen) {
@@ -925,8 +935,8 @@ private fun PipelineStageCard(
         rows.forEach { (k, v) ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
             ) {
                 Text(
                     text = k,
@@ -939,8 +949,10 @@ private fun PipelineStageCard(
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
                     color = KairoColors.Text,
-                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }

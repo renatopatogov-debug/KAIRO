@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -328,7 +329,7 @@ fun OfflineBanner(usedFormatted: String, isNetworkOnline: Boolean) {
                 .fillMaxWidth()
                 .background(KairoColors.Surface)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -337,12 +338,17 @@ fun OfflineBanner(usedFormatted: String, isNetworkOnline: Boolean) {
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = KairoColors.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
             Text(
                 text = "$usedFormatted em disco",
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 11.sp,
                 color = KairoColors.Muted,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         Box(
@@ -399,25 +405,78 @@ fun KairoBadge(
 
 @Composable
 fun KairoSectionHeader(title: String, meta: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Text(
-            text = title,
-            fontFamily = InterFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
-            color = KairoColors.Text,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            text = meta,
-            fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
-            color = KairoColors.Muted,
-        )
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val effectiveDp = maxWidth.value / fontScale
+        val charBudget = ((effectiveDp - 44f) / 8.5f).toInt().coerceAtLeast(0)
+        val singleRowFits = meta.isNotBlank() &&
+            effectiveDp >= 260f &&
+            (title.length + meta.length) <= charBudget
+
+        if (meta.isBlank()) {
+            Text(
+                text = title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = KairoColors.Text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+        } else if (singleRowFits) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = KairoColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                Text(
+                    text = meta,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = KairoColors.Muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = KairoColors.Text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = meta,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = KairoColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -887,6 +946,7 @@ fun KairoBottomNav(
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                             fontSize = 11.sp,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             color = if (isActive) KairoColors.Text else KairoColors.Muted,
                         )
