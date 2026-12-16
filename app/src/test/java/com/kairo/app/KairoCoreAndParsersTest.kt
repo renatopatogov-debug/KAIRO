@@ -1,7 +1,9 @@
 package com.kairo.app
 
+import com.kairo.app.core.ActiveDownloadItem
 import com.kairo.app.core.AudioRepeatMode
 import com.kairo.app.core.CineOfflinePolicy
+import com.kairo.app.core.DownloadNotificationFormatter
 import com.kairo.app.core.KairoDnsPolicy
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.MediaSessionCoordinator
@@ -825,5 +827,32 @@ class KairoCoreAndParsersTest {
         assertTrue(k1.startsWith("cine_"))
         assertEquals(k1, k2)
         assertTrue(k1 != k3)
+    }
+
+    @Test
+    fun `DownloadNotificationFormatter formats single and multi item progress`() {
+        val single = DownloadNotificationFormatter.format(
+            listOf(
+                ActiveDownloadItem(
+                    id = "cine:1",
+                    kind = "CINE · FILME",
+                    title = "O Drama",
+                    subtitle = "Filme Completo",
+                    progressPercent = 45,
+                ),
+            ),
+        )
+        assertEquals("Baixando · O Drama", single.title)
+        assertEquals("CINE · FILME · Filme Completo (45%)", single.text)
+        assertEquals(45, single.progressPercent)
+
+        val multi = DownloadNotificationFormatter.format(
+            listOf(
+                ActiveDownloadItem(id = "1", kind = "ANIME", title = "Ep 1", subtitle = "Ep. 01", progressPercent = 80),
+                ActiveDownloadItem(id = "2", kind = "MANGÁ", title = "Cap 2", subtitle = "Cap. 2", progressPercent = 20),
+            ),
+        )
+        assertEquals("Baixando 2 itens em segundo plano", multi.title)
+        assertEquals(50, multi.progressPercent)
     }
 }

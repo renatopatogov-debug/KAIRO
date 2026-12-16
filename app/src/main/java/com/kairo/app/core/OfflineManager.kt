@@ -101,6 +101,16 @@ object CineOfflinePolicy {
         "cine_${episodeId.hashCode().toUInt().toString(16)}"
 }
 
+data class ActiveDownloadItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String? = null,
+    val progressPercent: Int? = null,
+    val startedAtMs: Long = System.currentTimeMillis(),
+)
+
 /**
  * Pure JVM policy deciding when automatic cache pruning / low-space protection should run.
  */
@@ -184,6 +194,17 @@ class OfflineManager(
 
     private val _cineDownloadingProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
     val cineDownloadingProgress: StateFlow<Map<String, Int>> = _cineDownloadingProgress.asStateFlow()
+
+    private val _activeDownloads = MutableStateFlow<List<ActiveDownloadItem>>(emptyList())
+    val activeDownloads: StateFlow<List<ActiveDownloadItem>> = _activeDownloads.asStateFlow()
+
+    private val activeDownloadsLock = Any()
+
+    @Volatile
+    private var lastServiceSyncAtMs: Long = 0L
+
+    @Volatile
+    private var lastServiceSyncKey: String = ""
 
     private val _storageStats = MutableStateFlow(StorageStats())
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
@@ -306,6 +327,18 @@ class OfflineManager(
         manga: MangaItem? = null,
     ) {
         if (_mangaProgress.value.containsKey(chapter.id)) return
+        val chapNumLabel = chapter.number?.let { "Cap. $it" } ?: "Capítulo"
+        val dlKey = "manga:${chapter.id}"
+        upsertActiveDownload(
+            ActiveDownloadItem(
+                id = dlKey,
+                kind = "MANGÁ",
+                title = mangaTitle,
+                subtitle = chapNumLabel,
+                coverUrl = mangaCoverUrl,
+                progressPercent = null,
+            ),
+        )
         scope.launch {
             updateMangaProgress(ChapterDownloadProgress(chapter.id, 0, chapter.pagesCount, indeterminate = true))
             try {
@@ -345,6 +378,8 @@ class OfflineManager(
                                     updateMangaProgress(
                                         ChapterDownloadProgress(chapter.id, done, pages.size, indeterminate = false),
                                     )
+                                    val pct = if (pages.isNotEmpty()) ((done * 100) / pages.size).coerceIn(0, 99) else 0
+                                    updateActiveDownloadProgress(dlKey, pct, "$chapNumLabel ($done/${pages.size} págs)")
                                 }
                             }
                         }
@@ -380,6 +415,7 @@ class OfflineManager(
                 // Keep partial pages for resume on retry
             } finally {
                 clearMangaProgress(chapter.id)
+                removeActiveDownload(dlKey)
             }
         }
     }
@@ -433,6 +469,23 @@ class OfflineManager(
     @OptIn(UnstableApi::class)
     fun downloadAnimeEpisode(anime: AnimeItem, episode: AnimeEpisode) {
         if (_animeDownloadingProgress.value.containsKey(episode.id)) return
+        val cleanTitle = episode.title?.takeIf { it.isNotBlank() }
+        val epLabel = if (cleanTitle != null) {
+            "Ep. ${"%02d".format(episode.number)} · $cleanTitle"
+        } else {
+            "Episódio ${"%02d".format(episode.number)}"
+        }
+        val dlKey = "anime:${episode.id}"
+        upsertActiveDownload(
+            ActiveDownloadItem(
+                id = dlKey,
+                kind = "ANIME",
+                title = anime.title,
+                subtitle = epLabel,
+                coverUrl = anime.posterUrl,
+                progressPercent = null,
+            ),
+        )
         scope.launch {
             _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to 0)
             try {
@@ -467,6 +520,7 @@ class OfflineManager(
                             ?.toInt()?.coerceIn(0, 99)
                             ?: if (contentLength > 0L) ((bytesDownloaded * 100L) / contentLength).toInt().coerceIn(0, 99) else 0
                         _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to pct)
+                        updateActiveDownloadProgress(dlKey, pct)
                     }
                 } else {
                     val dataSpec = DataSpec.Builder()
@@ -479,13 +533,13 @@ class OfflineManager(
                         if (reqLen > 0L) {
                             val pct = ((bytesCached * 100L) / reqLen).toInt().coerceIn(0, 99)
                             _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to pct)
+                            updateActiveDownloadProgress(dlKey, pct)
                         }
                     }
                     writer.cache()
                 }
 
-                val cleanTitle = episode.title?.takeIf { it.isNotBlank() }
-                val epLabel = if (cleanTitle != null) {
+                val animeAudioLabel = if (cleanTitle != null) {
                     "Ep. ${"%02d".format(episode.number)} · $cleanTitle"
                 } else {
                     "Episódio ${"%02d".format(episode.number)}"
@@ -497,7 +551,7 @@ class OfflineManager(
                         animeTitle = anime.title,
                         coverUrl = anime.posterUrl,
                         episodeNumber = episode.number,
-                        label = epLabel,
+                        label = animeAudioLabel,
                         audioType = episode.audioType ?: anime.audioMix,
                         streamUrl = cand.url,
                         isHls = cand.isHls,
@@ -518,6 +572,7 @@ class OfflineManager(
             } catch (_: Throwable) {
             } finally {
                 _animeDownloadingProgress.value = _animeDownloadingProgress.value - episode.id
+                removeActiveDownload(dlKey)
             }
         }
     }
@@ -547,6 +602,27 @@ class OfflineManager(
     fun downloadCineEpisode(item: CineItem, episode: CineEpisode) {
         val provider = cineProvider ?: return
         if (_cineDownloadingProgress.value.containsKey(episode.id)) return
+        val cineEpLabel = if (item.isMovie) {
+            "Filme Completo"
+        } else {
+            val cleanTitle = episode.title?.takeIf { it.isNotBlank() }
+            if (cleanTitle != null) {
+                "T${episode.seasonNumber}:E${"%02d".format(episode.number)} · $cleanTitle"
+            } else {
+                "T${episode.seasonNumber} · Episódio ${"%02d".format(episode.number)}"
+            }
+        }
+        val dlKey = "cine:${episode.id}"
+        upsertActiveDownload(
+            ActiveDownloadItem(
+                id = dlKey,
+                kind = if (item.isMovie) "CINE · FILME" else "CINE · SÉRIE",
+                title = item.title,
+                subtitle = cineEpLabel,
+                coverUrl = item.posterUrl,
+                progressPercent = null,
+            ),
+        )
         scope.launch {
             _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to 0)
             try {
@@ -587,6 +663,7 @@ class OfflineManager(
                             ?.toInt()?.coerceIn(0, 99)
                             ?: if (contentLength > 0L) ((bytesDownloaded * 100L) / contentLength).toInt().coerceIn(0, 99) else 0
                         _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
+                        updateActiveDownloadProgress(dlKey, pct)
                     }
                 } else {
                     val dataSpec = DataSpec.Builder()
@@ -599,21 +676,12 @@ class OfflineManager(
                         if (reqLen > 0L) {
                             val pct = ((bytesCached * 100L) / reqLen).toInt().coerceIn(0, 99)
                             _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
+                            updateActiveDownloadProgress(dlKey, pct)
                         }
                     }
                     writer.cache()
                 }
 
-                val epLabel = if (item.isMovie) {
-                    "Filme Completo"
-                } else {
-                    val cleanTitle = episode.title?.takeIf { it.isNotBlank() }
-                    if (cleanTitle != null) {
-                        "T${episode.seasonNumber}:E${"%02d".format(episode.number)} · $cleanTitle"
-                    } else {
-                        "T${episode.seasonNumber} · Episódio ${"%02d".format(episode.number)}"
-                    }
-                }
                 store.saveDownloadedCine(
                     DownloadedCineEpisode(
                         episodeId = episode.id,
@@ -623,7 +691,7 @@ class OfflineManager(
                         isMovie = item.isMovie,
                         seasonNumber = episode.seasonNumber,
                         episodeNumber = episode.number,
-                        label = epLabel,
+                        label = cineEpLabel,
                         audioType = episode.audioType ?: item.audioLabel,
                         streamUrl = cand.url,
                         isHls = cand.isHls,
@@ -648,6 +716,7 @@ class OfflineManager(
             } catch (_: Throwable) {
             } finally {
                 _cineDownloadingProgress.value = _cineDownloadingProgress.value - episode.id
+                removeActiveDownload(dlKey)
             }
         }
     }
@@ -675,6 +744,17 @@ class OfflineManager(
 
     fun downloadAudioTrack(track: MusicTrack) {
         if (_audioDownloadingIds.value.contains(track.id)) return
+        val dlKey = "audio:${track.id}"
+        upsertActiveDownload(
+            ActiveDownloadItem(
+                id = dlKey,
+                kind = "MÚSICA",
+                title = track.title,
+                subtitle = track.artist,
+                coverUrl = track.artworkUrl,
+                progressPercent = null,
+            ),
+        )
         scope.launch {
             _audioDownloadingIds.value = _audioDownloadingIds.value + track.id
             try {
@@ -727,6 +807,7 @@ class OfflineManager(
             } catch (_: Throwable) {
             } finally {
                 _audioDownloadingIds.value = _audioDownloadingIds.value - track.id
+                removeActiveDownload(dlKey)
             }
         }
     }
@@ -921,5 +1002,56 @@ class OfflineManager(
 
     private fun clearMangaProgress(chapterId: String) {
         _mangaProgress.value = _mangaProgress.value - chapterId
+    }
+
+    private fun upsertActiveDownload(item: ActiveDownloadItem) {
+        val (wasEmpty, next) = synchronized(activeDownloadsLock) {
+            val existing = _activeDownloads.value
+            val idx = existing.indexOfFirst { it.id == item.id }
+            val updated = if (idx >= 0) {
+                existing.toMutableList().apply { set(idx, item) }
+            } else {
+                existing + item
+            }
+            _activeDownloads.value = updated
+            (existing.isEmpty()) to updated
+        }
+        syncServiceThrottled(next, force = wasEmpty)
+    }
+
+    private fun updateActiveDownloadProgress(id: String, pct: Int, subtitle: String? = null) {
+        val next = synchronized(activeDownloadsLock) {
+            val existing = _activeDownloads.value
+            val idx = existing.indexOfFirst { it.id == id }
+            if (idx < 0) return
+            val cur = existing[idx]
+            val cleanPct = pct.coerceIn(0, 100)
+            if (cur.progressPercent == cleanPct && (subtitle == null || cur.subtitle == subtitle)) return
+            val updated = existing.toMutableList().apply {
+                set(idx, cur.copy(progressPercent = cleanPct, subtitle = subtitle ?: cur.subtitle))
+            }
+            _activeDownloads.value = updated
+            updated
+        }
+        syncServiceThrottled(next, force = false)
+    }
+
+    private fun removeActiveDownload(id: String) {
+        val next = synchronized(activeDownloadsLock) {
+            val updated = _activeDownloads.value.filterNot { it.id == id }
+            _activeDownloads.value = updated
+            updated
+        }
+        syncServiceThrottled(next, force = true)
+    }
+
+    private fun syncServiceThrottled(items: List<ActiveDownloadItem>, force: Boolean) {
+        val key = if (items.isEmpty()) "empty" else items.joinToString("|") { "${it.id}:${it.progressPercent ?: -1}" }
+        val now = System.currentTimeMillis()
+        if (!force && key == lastServiceSyncKey) return
+        if (!force && items.isNotEmpty() && (now - lastServiceSyncAtMs) < 850L) return
+        lastServiceSyncKey = key
+        lastServiceSyncAtMs = now
+        KairoDownloadService.sync(context, items)
     }
 }

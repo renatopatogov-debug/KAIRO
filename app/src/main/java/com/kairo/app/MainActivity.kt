@@ -164,6 +164,7 @@ private fun KairoRootScreen(
     val mangaProgress by viewModel.offlineManager.mangaProgress.collectAsState()
     val animeDownloadProgress by viewModel.offlineManager.animeDownloadingProgress.collectAsState()
     val cineDownloadProgress by viewModel.offlineManager.cineDownloadingProgress.collectAsState()
+    val activeDownloads by viewModel.offlineManager.activeDownloads.collectAsState()
     val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
     val audioState by viewModel.mediaManager.state.collectAsState()
     val appUpdateState by viewModel.appUpdateManager.state.collectAsState()
@@ -418,6 +419,7 @@ private fun KairoRootScreen(
                             listState = homeListState,
                             library = library,
                             offlineMode = offlineMode,
+                            activeDownloads = activeDownloads,
                             audioState = audioState,
                             onResumeContinue = { viewModel.resumeContinueItem(it) },
                             onOpenOfflineManga = { dl -> viewModel.openOfflineMangaDetail(dl) },

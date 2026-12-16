@@ -48,6 +48,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kairo.app.core.ActiveDownloadItem
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
@@ -115,6 +117,7 @@ fun HomeTabView(
     listState: LazyListState,
     library: KairoLibrarySnapshot,
     offlineMode: Boolean,
+    activeDownloads: List<ActiveDownloadItem> = emptyList(),
     audioState: AudioSessionState,
     onResumeContinue: (ContinueItem) -> Unit,
     onOpenOfflineManga: (DownloadedMangaChapter) -> Unit,
@@ -176,6 +179,110 @@ fun HomeTabView(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPaddingDp.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        if (activeDownloads.isNotEmpty()) {
+            item(key = "active_downloads_preview") {
+                KairoSectionHeader(
+                    title = "Baixando Agora",
+                    meta = "${activeDownloads.size} em segundo plano",
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    activeDownloads.forEach { dl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(KairoColors.Surface)
+                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 48.dp, height = 64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(KairoColors.Bg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!dl.coverUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = dl.coverUrl,
+                                        contentDescription = dl.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        color = accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    KairoBadge(dl.kind, hot = true)
+                                    Text(
+                                        text = dl.progressPercent?.let { "$it%" } ?: "PREPARANDO...",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = accentText,
+                                    )
+                                }
+                                Text(
+                                    text = dl.title,
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = KairoColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = dl.subtitle,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.sp,
+                                    color = KairoColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val pct = dl.progressPercent
+                                if (pct != null) {
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        color = accent,
+                                        trackColor = KairoColors.Line,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = accent,
+                                        trackColor = KairoColors.Line,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             KairoSectionHeader(
                 title = if (offlineMode) "Disponível Offline" else "Continuar de onde parou",

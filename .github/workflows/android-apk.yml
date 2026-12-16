@@ -14,7 +14,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup JDK 17
         uses: actions/setup-java@v5
@@ -28,7 +28,7 @@ jobs:
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.10.2"
 
@@ -42,7 +42,7 @@ jobs:
         run: gradle assembleDebug --stacktrace
 
       - name: Upload KAIRO Debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: KAIRO-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -90,7 +90,7 @@ jobs:
 
       - name: Upload KAIRO Signed Release APK
         if: steps.release_signing.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: KAIRO-release-apk
           path: ${{ env.RELEASE_APK_PATH }}
