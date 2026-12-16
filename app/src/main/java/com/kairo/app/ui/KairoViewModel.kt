@@ -2148,7 +2148,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             synopsis = entry.synopsis,
             genres = entry.genres,
             director = entry.director,
-            cast = entry.cast,
+            castSummary = entry.castSummary,
             imdbId = entry.imdbId,
         )
         lastCineDetailTarget = cineItem

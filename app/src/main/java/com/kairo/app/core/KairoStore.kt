@@ -523,7 +523,6 @@ class KairoStore(private val context: Context) {
                 downloadedChapters = emptyList(),
                 downloadedAudio = emptyList(),
                 downloadedAnimes = emptyList(),
-            downloadedCine = emptyList(),
                 downloadedCine = emptyList(),
             )
         }

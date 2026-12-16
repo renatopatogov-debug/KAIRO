@@ -640,7 +640,7 @@ class OfflineManager(
                         synopsis = item.synopsis,
                         genres = item.genres,
                         director = item.director,
-                        cast = item.cast,
+                        castSummary = item.castSummary,
                         imdbId = item.imdbId,
                     ),
                 )

@@ -469,7 +469,7 @@ data class DownloadedCineEpisode(
     val synopsis: String? = null,
     val genres: List<String> = emptyList(),
     val director: String? = null,
-    val cast: List<String> = emptyList(),
+    val castSummary: String? = null,
     val imdbId: String? = null,
 )
 
