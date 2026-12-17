@@ -61,6 +61,16 @@ object CinemetaFallback {
         else -> listOf(CatalogRef("movie", "top"))
     }
 
+    /**
+     * Escolhe no resultado da busca do RedeCanais o mesmo título do Cinemeta. Os nomes costumam
+     * diferir (ex.: "Misery" × "Louca Obsessão"), então o critério é o ano exato, na ordem de
+     * relevância da busca. Sem ano conhecido, não arrisca.
+     */
+    fun pickRedeCanaisMatch(cards: List<CineItem>, year: Int?): CineItem? {
+        if (year == null) return null
+        return cards.firstOrNull { it.year == year && !isCinemetaItem(it.id) }
+    }
+
     fun catalogUrl(ref: CatalogRef): String = "$BASE/catalog/${ref.type}/${ref.path}.json"
 
     fun searchUrls(encodedQuery: String): List<String> = listOf(

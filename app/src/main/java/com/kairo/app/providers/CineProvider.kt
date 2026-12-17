@@ -1345,9 +1345,13 @@ class CineProvider(private val http: KairoHttpClient) {
             val id = resolvedImdb ?: throw IllegalStateException("Título sem ID do IMDb.")
             // "Continuar assistindo" recria o episódio com temporada 1; a URL guarda a real.
             val (season, episode) = CinemetaFallback.episodeFromPage(pageUrl) ?: (seasonNumber to episodeNumber)
-            val streams = resolveViaPlenoflu(id, isMovie, season, episode, audioPref)
-            if (streams.isEmpty()) throw IllegalStateException("Nenhum servidor alternativo tem este título agora.")
-            return@withContext streams
+            val streams = attempt { resolveViaPlenoflu(id, isMovie, season, episode, audioPref) }.getOrNull().orEmpty()
+            if (streams.isNotEmpty()) return@withContext streams
+            // O vaiquecol não tem todos os títulos que o Plenoflu lista: tenta o mesmo título no RedeCanais.
+            val viaRc = attempt { resolveCinemetaViaRedeCanais(id, isMovie, season, episode, endpointOverride, audioPref) }
+                .getOrNull().orEmpty()
+            if (viaRc.isNotEmpty()) return@withContext viaRc
+            throw IllegalStateException("Nenhum servidor tem este título agora.")
         }
 
         val primaryAttempt = attempt { resolveRedeCanaisStreams(pageUrl, endpointOverride, audioPref) }
@@ -1441,6 +1445,36 @@ class CineProvider(private val http: KairoHttpClient) {
         return http.cached("cine:cm:detail:$imdbId:${item.isMovie}", 6 * 60 * 60_000L) {
             CinemetaFallback.parseDetailJson(http.getText(CinemetaFallback.metaUrl(imdbId, item.isMovie)), normalized)
         } ?: throw IllegalStateException("Ficha do título indisponível no catálogo alternativo.")
+    }
+
+    /** Título do catálogo alternativo → mesmo título no RedeCanais (busca pelo nome + ano exato). */
+    private suspend fun resolveCinemetaViaRedeCanais(
+        imdbId: String,
+        isMovie: Boolean,
+        season: Int,
+        episode: Int,
+        endpointOverride: String,
+        audioPref: AnimeAudioPref,
+    ): List<VideoStreamCandidate> {
+        val stub = CineItem(
+            id = CinemetaFallback.ID_PREFIX + imdbId,
+            title = "",
+            pageUrl = CinemetaFallback.pageUrlFor(imdbId),
+            isMovie = isMovie,
+            imdbId = imdbId,
+        )
+        val meta = fetchCinemetaDetail(stub).item
+        if (meta.title.isBlank()) return emptyList()
+        val cards = searchRedeCanais(meta.title, endpointOverride, 24)
+        val card = CinemetaFallback.pickRedeCanaisMatch(cards, meta.year) ?: return emptyList()
+        val detail = fetchDetail(card, endpointOverride)
+        val target = if (isMovie) {
+            detail.episodes.firstOrNull()
+        } else {
+            detail.episodes.firstOrNull { it.seasonNumber == season && it.number == episode }
+        } ?: return emptyList()
+        KairoDiagnosticLog.record("CINE", "Título alternativo '${meta.title}' tocando via RedeCanais ('${card.title}')")
+        return resolveRedeCanaisStreams(target.pageUrl, endpointOverride, audioPref)
     }
 
     private suspend fun tmdbIdFor(imdbId: String, isMovie: Boolean): Int? =

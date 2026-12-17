@@ -1,5 +1,7 @@
 package com.kairo.app.providers
 
+import com.kairo.app.core.HttpException
+import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
@@ -1230,7 +1232,8 @@ class MusicProvider(
             jiosaavn320Enabled = jiosaavn320Enabled,
         )
         if (resolved != null) {
-            http.cache.put(streamCacheKey, resolved, 15 * 60_000L)
+            val ttl = if (resolved.sourceLabel == SoundCloudFallback.SOURCE_LABEL) SoundCloudFallback.STREAM_CACHE_MS else 15 * 60_000L
+            http.cache.put(streamCacheKey, resolved, ttl)
         }
         return resolved
     }
@@ -1402,7 +1405,9 @@ class MusicProvider(
             }
         }
 
-        val ytStream = ytDeferred.await() ?: return@coroutineScope null
+        val ytStream = ytDeferred.await()
+            ?: return@coroutineScope resolveViaSoundCloud(matchTitle, matchArtist, matchDuration)
+                ?.copy(isrc = deezerMeta?.isrc)
         if (hifiFallbackNote != null) {
             ytStream.copy(
                 sourceLabel = "KAIRO AUDIO · YT FALLBACK",
@@ -1683,6 +1688,72 @@ class MusicProvider(
         trackArtist: String = "",
     ): String? {
         return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint, quality, trackTitle, trackArtist)?.url
+    }
+
+    @Volatile
+    private var soundCloudClientId: String? = null
+    @Volatile
+    private var soundCloudClientIdAtMs = 0L
+
+    /** `client_id` público que o próprio site do SoundCloud embute no JS (renovado a cada 12 h ou ao expirar). */
+    private suspend fun soundCloudClientId(forceRefresh: Boolean = false): String? {
+        val now = System.currentTimeMillis()
+        soundCloudClientId?.takeIf { !forceRefresh && now - soundCloudClientIdAtMs < 12 * 60 * 60_000L }?.let { return it }
+        val home = runCatching { http.getTextDirect("https://soundcloud.com/", timeoutMs = 4_000L) }.getOrNull() ?: return null
+        // O client_id costuma estar nos últimos bundles.
+        for (js in SoundCloudFallback.scriptUrls(home).asReversed().take(8)) {
+            val body = runCatching { http.getTextDirect(js, timeoutMs = 4_000L) }.getOrNull() ?: continue
+            val id = SoundCloudFallback.extractClientId(body) ?: continue
+            soundCloudClientId = id
+            soundCloudClientIdAtMs = now
+            return id
+        }
+        return null
+    }
+
+    /** Última reserva de áudio: SoundCloud, com casamento estrito (ver [SoundCloudFallback]). */
+    private suspend fun resolveViaSoundCloud(title: String, artist: String, durationSec: Long): ResolvedAudioStream? {
+        if (title.isBlank() || durationSec <= 0L) return null
+        return try {
+            resolveViaSoundCloudOrThrow(title, artist, durationSec)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            KairoDiagnosticLog.record("MUSIC", "SoundCloud (reserva) falhou", e)
+            null
+        }
+    }
+
+    private suspend fun resolveViaSoundCloudOrThrow(title: String, artist: String, durationSec: Long): ResolvedAudioStream? {
+        return withTimeoutOrNull(9_000L) {
+            val q = URLEncoder.encode("$title $artist".trim(), "UTF-8").replace("+", "%20")
+            var clientId = soundCloudClientId() ?: return@withTimeoutOrNull null
+            val searchRaw = try {
+                http.getTextDirect(SoundCloudFallback.searchUrl(clientId, q), timeoutMs = 4_000L)
+            } catch (e: HttpException) {
+                if (e.code != 401 && e.code != 403) throw e
+                clientId = soundCloudClientId(forceRefresh = true) ?: return@withTimeoutOrNull null
+                http.getTextDirect(SoundCloudFallback.searchUrl(clientId, q), timeoutMs = 4_000L)
+            }
+            val pick = SoundCloudFallback.pickBestTrack(searchRaw, title, artist, durationSec) ?: return@withTimeoutOrNull null
+            val streamRaw = http.getTextDirect(SoundCloudFallback.streamRequestUrl(pick, clientId), timeoutMs = 4_000L)
+            val url = SoundCloudFallback.parseStreamUrl(streamRaw) ?: return@withTimeoutOrNull null
+            KairoDiagnosticLog.record("MUSIC", "Áudio via SoundCloud (reserva) · ${pick.codec} ${pick.bitrateKbps}k")
+            ResolvedAudioStream(
+                url = url,
+                codec = pick.codec,
+                bitrateKbps = pick.bitrateKbps,
+                mimeType = pick.mimeType,
+                sourceLabel = SoundCloudFallback.SOURCE_LABEL,
+                hifiFallbackNote = "YouTube indisponível · usando SoundCloud",
+            )
+        }
+    }
+
+    /** Diagnóstico: a reserva do SoundCloud encontra uma faixa conhecida? */
+    suspend fun probeSoundCloud(): Pair<Boolean, String> {
+        val r = resolveViaSoundCloud("Bohemian Rhapsody", "Queen", 355L)
+        return if (r != null) true to "Faixa completa encontrada · ${r.codec} ${r.bitrateKbps}k" else false to "Sem faixa completa ou API indisponível"
     }
 
     /** Diagnóstico: o catálogo da JioSaavn (2ª fonte de áudio no modo padrão) responde e encontra faixas? */

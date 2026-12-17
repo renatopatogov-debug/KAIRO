@@ -32,6 +32,7 @@ class KairoSourceHealth(
         val probes = buildList {
             add(Probe("MÚSICA", "YouTube (cliente principal)") { youtube.probePrimaryAudioClient() })
             add(Probe("MÚSICA", "JioSaavn 320k") { music.probeJioSaavn() })
+            add(Probe("MÚSICA", "SoundCloud (reserva)") { music.probeSoundCloud() })
             if (musicEndpoint.isNotBlank()) {
                 add(Probe("MÚSICA", "Servidor HiFi (Add-on)") {
                     val r = music.testHifiConnection(musicEndpoint)

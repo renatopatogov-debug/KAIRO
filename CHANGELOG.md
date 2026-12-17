@@ -2,6 +2,19 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [Não lançado]
+
+### Novidades
+- **Música — reserva pelo SoundCloud:** se YouTube, JioSaavn e servidores próprios falharem, o app procura a faixa completa no SoundCloud (API pública). O casamento é estrito: duração dentro de ±6 s, nada de prévias de 30 s, remix, cover, *sped up* ou ao vivo que o pedido não tenha. Sem correspondência confiável, não toca nada em vez de tocar a música errada. Em teste com 14 músicas, 9 foram encontradas e nenhuma veio errada.
+- **Ajustes → Saúde das fontes:** inclui o SoundCloud.
+
+### Correções
+- **Cine — catálogo alternativo:** quando o vaiquecol não tem um título que o Plenoflu lista (ex.: *Misery*), o app procura o mesmo filme ou episódio no RedeCanais pelo nome e ano exato (ex.: "Louca Obsessão", 1990) antes de desistir.
+
+### Investigado e descartado
+- Instâncias públicas de Piped/Invidious: as 14 testadas estavam fora do ar ou recusando acesso (dez/2026).
+- Servidores superflix, streambetter e vidsrc do Plenoflu: exigem captcha.
+
 ## [1.5.3] — 2026-12-17
 
 ### Correções

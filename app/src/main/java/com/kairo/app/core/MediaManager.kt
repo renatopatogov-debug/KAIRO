@@ -645,6 +645,7 @@ class MediaManager(
                     }
                     val sourceOrigin = when {
                         resolved.sourceLabel.contains("SAAVN", ignoreCase = true) -> "JioSaavn (Match exato)"
+                        resolved.sourceLabel.contains("SOUNDCLOUD", ignoreCase = true) -> "SoundCloud (Reserva)"
                         resolved.sourceLabel.contains("ADD-ON", ignoreCase = true) -> "Add-on Lossless"
                         resolved.sourceLabel.contains("HIFI", ignoreCase = true) -> "Servidor Hi-Fi"
                         track.source.equals("youtube", ignoreCase = true) -> "YouTube Vídeo (2º plano)"
@@ -660,6 +661,8 @@ class MediaManager(
                         resolved.mimeType.contains("flac", ignoreCase = true) -> "FLAC"
                         resolved.mimeType.contains("mp4", ignoreCase = true) -> "MP4 / M4A"
                         resolved.mimeType.contains("dash", ignoreCase = true) -> "MPEG-DASH"
+                        resolved.mimeType.contains("mpegurl", ignoreCase = true) -> "HLS · AAC"
+                        resolved.mimeType.contains("mpeg", ignoreCase = true) -> "MP3"
                         else -> "WebM"
                     }
                     _state.value = coordinator.updateStreamInfo(
