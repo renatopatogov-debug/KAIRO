@@ -69,6 +69,7 @@ import com.kairo.app.core.ChapterDownloadProgress
 import com.kairo.app.core.GoogleAccountState
 import com.kairo.app.core.KairoCrashReporter
 import com.kairo.app.core.KairoDiagnosticLog
+import com.kairo.app.core.SourceHealthResult
 import com.kairo.app.core.StorageStats
 import com.kairo.app.core.TomatoAccountState
 import com.kairo.app.model.AnimeAudioPref
@@ -118,6 +119,9 @@ fun SettingsOverlay(
     releaseCheckStatus: String?,
     hifiTestResult: HifiDiagnosticResult? = null,
     hifiTesting: Boolean = false,
+    sourceHealth: List<SourceHealthResult> = emptyList(),
+    sourceHealthRunning: Boolean = false,
+    onCheckSourceHealth: () -> Unit = {},
     library: KairoLibrarySnapshot,
     storageStats: StorageStats,
     onConnectGoogle: () -> Unit,
@@ -1476,6 +1480,29 @@ fun SettingsOverlay(
                     }
                 }
             }
+
+            // 10. Saúde das fontes (Música e Cine)
+            item {
+                SettingGroup("SAÚDE DAS FONTES") {
+                    Text(
+                        text = "Testa agora cada fonte de Música e Cine. Útil para saber se um problema é do app ou do site.",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = KairoColors.Muted,
+                    )
+                    KairoActionChip(
+                        label = if (sourceHealthRunning) "VERIFICANDO..." else "VERIFICAR FONTES",
+                        accentActive = !sourceHealthRunning,
+                        onClick = { if (!sourceHealthRunning) onCheckSourceHealth() },
+                    )
+                    if (sourceHealthRunning) {
+                        LoadingRow("Testando fontes (até 15 s)")
+                    }
+                    sourceHealth.forEach { r ->
+                        SourceHealthRow(r)
+                    }
+                }
+            }
         }
     }
 
@@ -1496,6 +1523,36 @@ private data class PendingConfirmAction(
     val confirmLabel: String,
     val onConfirm: () -> Unit,
 )
+
+@Composable
+private fun SourceHealthRow(result: SourceHealthResult) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (result.ok) KairoColors.SavedGreen else KairoColors.ErrorText),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${result.area} · ${result.name}",
+                fontFamily = InterFamily,
+                fontSize = 12.sp,
+                color = KairoColors.Text,
+            )
+            Text(
+                text = "${result.detail} · ${result.latencyMs} ms",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                color = if (result.ok) KairoColors.Muted else KairoColors.ErrorText,
+            )
+        }
+    }
+}
 
 @Composable
 private fun SettingGroup(title: String, content: @Composable () -> Unit) {

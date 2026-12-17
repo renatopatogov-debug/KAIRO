@@ -1008,7 +1008,26 @@ class CineProvider(private val http: KairoHttpClient) {
         throw (firstErr ?: IllegalStateException("Nenhum espelho do RedeCanais respondeu."))
     }
 
+    /**
+     * Catálogo do RedeCanais; se ele falhar ou vier vazio, cai para o [CinemetaFallback]
+     * (outro operador, vídeo via Plenoflu/vaiquecol).
+     */
     suspend fun loadCatalog(
+        category: CineCategory,
+        endpointOverride: String,
+    ): List<CineItem> {
+        val primary = attempt { loadRedeCanaisCatalog(category, endpointOverride) }
+        primary.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val fallback = attempt { loadCinemetaCatalog(category) }.getOrNull().orEmpty()
+        if (fallback.isNotEmpty()) {
+            KairoDiagnosticLog.record("CINE", "RedeCanais indisponível · catálogo '${category.id}' via Cinemeta (${fallback.size})")
+            return fallback
+        }
+        primary.exceptionOrNull()?.let { throw it }
+        return emptyList()
+    }
+
+    private suspend fun loadRedeCanaisCatalog(
         category: CineCategory,
         endpointOverride: String,
     ): List<CineItem> {
@@ -1061,10 +1080,25 @@ class CineProvider(private val http: KairoHttpClient) {
         }.orEmpty()
     }
 
+    /** Busca no RedeCanais; sem resultado (ou fora do ar), procura no [CinemetaFallback]. */
     suspend fun search(
         query: String,
         endpointOverride: String,
         limit: Int = 24,
+    ): List<CineItem> {
+        if (query.isBlank()) return emptyList()
+        val primary = attempt { searchRedeCanais(query, endpointOverride, limit) }
+        primary.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val fallback = attempt { searchCinemeta(query, limit) }.getOrNull().orEmpty()
+        if (fallback.isNotEmpty()) return fallback
+        primary.exceptionOrNull()?.let { throw it }
+        return emptyList()
+    }
+
+    private suspend fun searchRedeCanais(
+        query: String,
+        endpointOverride: String,
+        limit: Int,
     ): List<CineItem> {
         val q = query.trim()
         if (q.isBlank()) return emptyList()
@@ -1086,6 +1120,9 @@ class CineProvider(private val http: KairoHttpClient) {
         endpointOverride: String,
         enrichMetadata: Boolean = false,
     ): CineDetailData {
+        if (CinemetaFallback.isCinemetaItem(item.id) || CinemetaFallback.isCinemetaPage(item.pageUrl)) {
+            return fetchCinemetaDetail(item)
+        }
         val normalizedKeyBase = if (endpointOverride.isBlank()) "auto" else RedeCanaisParser.normalizeBaseUrl(endpointOverride)
         val cacheKey = "cine:detail:$normalizedKeyBase:${item.id}"
         val cached = http.cache.get<CineDetailData>(cacheKey)
@@ -1264,23 +1301,114 @@ class CineProvider(private val http: KairoHttpClient) {
         seasonNumber: Int = 1,
         episodeNumber: Int = 1,
     ): List<VideoStreamCandidate> = withContext(Dispatchers.IO) {
-        val primaryAttempt = runCatching {
-            resolveRedeCanaisStreams(pageUrl, endpointOverride, audioPref)
+        val resolvedImdb = imdbId?.takeIf { it.isNotBlank() } ?: CinemetaFallback.imdbIdFromPage(pageUrl)
+        if (CinemetaFallback.isCinemetaPage(pageUrl)) {
+            // Título do catálogo alternativo: não existe página no RedeCanais.
+            val id = resolvedImdb ?: throw IllegalStateException("Título sem ID do IMDb.")
+            // "Continuar assistindo" recria o episódio com temporada 1; a URL guarda a real.
+            val (season, episode) = CinemetaFallback.episodeFromPage(pageUrl) ?: (seasonNumber to episodeNumber)
+            val streams = resolveViaPlenoflu(id, isMovie, season, episode, audioPref)
+            if (streams.isEmpty()) throw IllegalStateException("Nenhum servidor alternativo tem este título agora.")
+            return@withContext streams
         }
-        (primaryAttempt.exceptionOrNull() as? CancellationException)?.let { throw it }
+
+        val primaryAttempt = attempt { resolveRedeCanaisStreams(pageUrl, endpointOverride, audioPref) }
         val primary = primaryAttempt.getOrNull().orEmpty()
         if (primary.isNotEmpty()) return@withContext primary
 
-        if (!imdbId.isNullOrBlank()) {
-            val fallback = runCatching {
-                resolveViaPlenoflu(imdbId, isMovie, seasonNumber, episodeNumber)
-            }.getOrDefault(emptyList())
+        if (!resolvedImdb.isNullOrBlank()) {
+            val fallback = attempt {
+                resolveViaPlenoflu(resolvedImdb, isMovie, seasonNumber, episodeNumber, audioPref)
+            }.getOrNull().orEmpty()
             if (fallback.isNotEmpty()) return@withContext fallback
         }
 
         primaryAttempt.exceptionOrNull()?.let { throw it }
         emptyList()
     }
+
+    /** Diagnóstico: algum espelho do RedeCanais responde com catálogo? */
+    suspend fun probeRedeCanais(endpointOverride: String): Pair<Boolean, String> {
+        val (host, count) = withMirrorFailover(endpointOverride) { base ->
+            val (finalUrl, html) = rcGetTextWithFinalUrl("$base/browse-filmes-lancamentos-videos-1-date.html", referer = "$base/")
+            val liveBase = RedeCanaisParser.extractOrigin(finalUrl) ?: base
+            liveBase to RedeCanaisParser.parseCards(html, liveBase).size
+        }
+        val label = host.removePrefix("https://").removePrefix("http://")
+        return if (count > 0) true to "$label · $count títulos" else false to "$label respondeu sem títulos"
+    }
+
+    /** Diagnóstico: cadeia completa Plenoflu → vaiquecol para um filme e um episódio conhecidos. */
+    suspend fun probePlenoflu(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val movie = attempt { resolveViaPlenoflu("tt0111161", isMovie = true, seasonNumber = 1, episodeNumber = 1) }
+            .getOrNull().orEmpty()
+        val series = attempt { resolveViaPlenoflu("tt0903747", isMovie = false, seasonNumber = 1, episodeNumber = 1) }
+            .getOrNull().orEmpty()
+        val ok = movie.isNotEmpty() && series.isNotEmpty()
+        val detail = "Filme: ${movie.firstOrNull()?.label ?: "falhou"} · Série: ${series.firstOrNull()?.label ?: "falhou"}"
+        ok to detail
+    }
+
+    /** Diagnóstico: o catálogo alternativo (Cinemeta) responde? */
+    suspend fun probeCinemeta(): Pair<Boolean, String> {
+        val items = CinemetaFallback.parseCatalogJson(
+            http.getText(CinemetaFallback.catalogUrl(CinemetaFallback.CatalogRef("movie", "top"))),
+        )
+        return if (items.isEmpty()) false to "Catálogo vazio" else true to "${items.size} títulos"
+    }
+
+    /** Como [runCatching], mas deixa o cancelamento da coroutine se propagar. */
+    private inline fun <T> attempt(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (c: CancellationException) {
+        throw c
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    private suspend fun loadCinemetaCatalog(category: CineCategory): List<CineItem> =
+        http.cached("cine:cm:cat:${category.id}", 30 * 60_000L) {
+            val lists = coroutineScope {
+                CinemetaFallback.catalogsFor(category.id).map { ref ->
+                    async {
+                        attempt { CinemetaFallback.parseCatalogJson(http.getText(CinemetaFallback.catalogUrl(ref))) }
+                            .getOrNull().orEmpty()
+                    }
+                }.awaitAll()
+            }
+            CinemetaFallback.interleave(lists, limit = 30).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+
+    private suspend fun searchCinemeta(query: String, limit: Int): List<CineItem> {
+        val q = query.trim()
+        val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(q, "UTF-8").replace("+", "%20") }
+        return http.cached("cine:cm:search:${q.lowercase()}", 10 * 60_000L) {
+            val lists = coroutineScope {
+                CinemetaFallback.searchUrls(encoded).map { url ->
+                    async { attempt { CinemetaFallback.parseCatalogJson(http.getText(url)) }.getOrNull().orEmpty() }
+                }.awaitAll()
+            }
+            CinemetaFallback.interleave(lists, limit).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+    }
+
+    private suspend fun fetchCinemetaDetail(item: CineItem): CineDetailData {
+        val imdbId = item.imdbId ?: CinemetaFallback.imdbIdFromPage(item.pageUrl)
+            ?: throw IllegalStateException("Título sem ID do IMDb.")
+        val normalized = item.copy(
+            id = CinemetaFallback.ID_PREFIX + imdbId,
+            pageUrl = CinemetaFallback.pageUrlFor(imdbId),
+            imdbId = imdbId,
+        )
+        return http.cached("cine:cm:detail:$imdbId:${item.isMovie}", 6 * 60 * 60_000L) {
+            CinemetaFallback.parseDetailJson(http.getText(CinemetaFallback.metaUrl(imdbId, item.isMovie)), normalized)
+        } ?: throw IllegalStateException("Ficha do título indisponível no catálogo alternativo.")
+    }
+
+    private suspend fun tmdbIdFor(imdbId: String, isMovie: Boolean): Int? =
+        http.cached("cine:cm:tmdb:$imdbId", 24 * 60 * 60_000L) {
+            attempt { CinemetaFallback.parseTmdbId(http.getText(CinemetaFallback.metaUrl(imdbId, isMovie))) }.getOrNull()
+        }
 
     private suspend fun resolveRedeCanaisStreams(
         pageUrl: String,
@@ -1345,86 +1473,149 @@ class CineProvider(private val http: KairoHttpClient) {
         RedeCanaisParser.parsePlayApiJson(jsonBody, audioPref)
     }
 
-    private fun resolveViaPlenoflu(
+    /**
+     * Fallback por ID do IMDb: Plenoflu escolhe o servidor e o vídeo sai do vaiquecol (FirePlayer).
+     * Se o próprio Plenoflu cair, monta direto a URL do vaiquecol (`embed2/{imdb}` para filmes,
+     * `embed2/{tmdb}-{t}-{e}` para séries). Os outros servidores do Plenoflu (superflix, streambetter,
+     * vidsrc) exigem captcha e não são usados.
+     */
+    private suspend fun resolveViaPlenoflu(
         imdbId: String,
         isMovie: Boolean,
         seasonNumber: Int,
         episodeNumber: Int,
+        audioPref: AnimeAudioPref = AnimeAudioPref.ALL,
     ): List<VideoStreamCandidate> {
         val cleanId = imdbId.trim()
         if (!cleanId.startsWith("tt")) return emptyList()
-        val plenoUrl = if (isMovie) {
-            "https://plenoflu.com/movie/$cleanId"
-        } else {
-            "https://plenoflu.com/tv/$cleanId/$seasonNumber/$episodeNumber"
+
+        val embeds = attempt {
+            if (isMovie) plenofluMovieEmbeds(cleanId) else plenofluSeriesEmbeds(cleanId, seasonNumber, episodeNumber)
+        }.getOrNull().orEmpty()
+
+        val ordered = when (audioPref) {
+            AnimeAudioPref.LEG -> embeds.sortedBy { it.second != false }
+            else -> embeds.sortedByDescending { it.second != false }
         }
-        val plenoReq = Request.Builder()
-            .url(plenoUrl)
+        val out = mutableListOf<VideoStreamCandidate>()
+        for ((embedUrl, dubbed) in ordered.distinctBy { it.first }.take(2)) {
+            val label = when (dubbed) {
+                true -> "Plenoflu · DUB"
+                false -> "Plenoflu · LEG"
+                null -> "Plenoflu"
+            }
+            attempt { resolveVaiquecolEmbed(embedUrl, label) }.getOrNull()?.let { out += it }
+        }
+        if (out.isNotEmpty()) return out
+
+        // Plenoflu fora do ar ou sem o título: tenta o vaiquecol direto.
+        val directUrl = if (isMovie) {
+            "https://vaiquecol.com/embed2/$cleanId"
+        } else {
+            val tmdb = tmdbIdFor(cleanId, isMovie = false) ?: return emptyList()
+            "https://vaiquecol.com/embed2/$tmdb-$seasonNumber-$episodeNumber"
+        }
+        return listOfNotNull(attempt { resolveVaiquecolEmbed(directUrl, "Vaiquecol · Direto") }.getOrNull())
+    }
+
+    /** Filmes: `data-id` estático na página + `getPlayer`. Devolve (embed, dublado ou null se desconhecido). */
+    private fun plenofluMovieEmbeds(imdbId: String): List<Pair<String, Boolean?>> {
+        val plenoUrl = "https://plenoflu.com/movie/$imdbId"
+        val plenoHtml = plenofluGet(plenoUrl) ?: return emptyList()
+        val (token, ids) = RedeCanaisParser.parsePlenofluTokenAndIds(plenoHtml) ?: return emptyList()
+        return ids.filter { it.endsWith(":vaiquecol", ignoreCase = true) }.mapNotNull { vid ->
+            plenofluGetPlayer(vid, token, plenoUrl)?.let { it to null }
+        }
+    }
+
+    /** Séries: `/tvshow/{imdb}/{t}/{e}` → `getOptions` (a lista de servidores não vem mais no HTML). */
+    private fun plenofluSeriesEmbeds(imdbId: String, season: Int, episode: Int): List<Pair<String, Boolean?>> {
+        val plenoUrl = "https://plenoflu.com/tvshow/$imdbId/$season/$episode"
+        val plenoHtml = plenofluGet(plenoUrl) ?: return emptyList()
+        val page = PlenofluSeriesParser.parseTvShowPage(plenoHtml) ?: return emptyList()
+        val optionsJson = plenofluPostApi(
+            plenoUrl,
+            "action" to "getOptions",
+            "contentid" to page.episodeContentId.toString(),
+            "player_token" to page.token,
+        ) ?: return emptyList()
+        return PlenofluSeriesParser.parseOptionsJson(optionsJson)
+            .filter { it.id.endsWith(":vaiquecol", ignoreCase = true) }
+            .mapNotNull { opt ->
+                val embed = opt.url?.takeIf { it.contains("vaiquecol", ignoreCase = true) }
+                    ?: plenofluGetPlayer(opt.id, page.token, plenoUrl)
+                embed?.let { it to opt.isDubbed }
+            }
+    }
+
+    private fun plenofluGet(url: String): String? {
+        val req = Request.Builder()
+            .url(url)
             .get()
             .header("User-Agent", KairoHttpClient.BROWSER_UA)
             .header("Referer", "https://boraassistir.com/")
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
             .build()
-        val plenoHtml = http.okHttp.newCall(plenoReq).execute().use { res ->
-            if (!res.isSuccessful) return emptyList()
-            res.body?.string().orEmpty()
+        return http.okHttp.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) null else res.body?.string()
         }
-        val (token, ids) = RedeCanaisParser.parsePlenofluTokenAndIds(plenoHtml) ?: return emptyList()
+    }
 
-        for (vid in ids) {
-            if (!vid.endsWith(":vaiquecol", ignoreCase = true)) continue
-            val apiReq = Request.Builder()
-                .url("https://plenoflu.com/api")
-                .post(
-                    FormBody.Builder()
-                        .add("action", "getPlayer")
-                        .add("video_id", vid)
-                        .add("player_token", token)
-                        .build(),
-                )
-                .header("User-Agent", KairoHttpClient.BROWSER_UA)
-                .header("Referer", plenoUrl)
-                .header("Accept", "application/json, text/plain, */*")
-                .build()
-            val apiJson = http.okHttp.newCall(apiReq).execute().use { res ->
-                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
-            }
-            val apiObj = runCatching { KairoJson.parseToJsonElement(apiJson) as? JsonObject }.getOrNull() ?: continue
-            val encUrl = (apiObj["data"] as? JsonObject)?.get("video_url")?.jsonPrimitive?.contentOrNull.orEmpty()
-            val embedUrl = RedeCanaisParser.decodeBase64Text(encUrl)
-            if (!embedUrl.startsWith("http")) continue
-
-            val embedReq = Request.Builder()
-                .url(embedUrl)
-                .get()
-                .header("User-Agent", KairoHttpClient.BROWSER_UA)
-                .header("Referer", "https://plenoflu.com/")
-                .build()
-            val embedHtml = http.okHttp.newCall(embedReq).execute().use { res ->
-                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
-            }
-            val fpHash = RedeCanaisParser.extractFirePlayerHash(embedHtml) ?: continue
-            val embedHost = embedUrl.substringBefore("/embed").ifBlank { "https://vaiquecol.com" }
-            val getVideoReq = Request.Builder()
-                .url("$embedHost/player/index.php?data=$fpHash&do=getVideo")
-                .post(
-                    FormBody.Builder()
-                        .add("hash", fpHash)
-                        .add("r", "https://plenoflu.com/")
-                        .build(),
-                )
-                .header("User-Agent", KairoHttpClient.BROWSER_UA)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Referer", embedUrl)
-                .header("Origin", embedHost)
-                .build()
-            val videoJson = http.okHttp.newCall(getVideoReq).execute().use { res ->
-                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
-            }
-            val candidate = RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson)
-            if (candidate != null) return listOf(candidate)
+    private fun plenofluPostApi(referer: String, vararg fields: Pair<String, String>): String? {
+        val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+        val req = Request.Builder()
+            .url("https://plenoflu.com/api")
+            .post(form)
+            .header("User-Agent", KairoHttpClient.BROWSER_UA)
+            .header("Referer", referer)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Accept", "application/json, text/plain, */*")
+            .build()
+        return http.okHttp.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) null else res.body?.string()
         }
-        return emptyList()
+    }
+
+    private fun plenofluGetPlayer(videoId: String, token: String, referer: String): String? {
+        val apiJson = plenofluPostApi(referer, "action" to "getPlayer", "video_id" to videoId, "player_token" to token)
+            ?: return null
+        val apiObj = runCatching { KairoJson.parseToJsonElement(apiJson) as? JsonObject }.getOrNull() ?: return null
+        val encUrl = (apiObj["data"] as? JsonObject)?.get("video_url")?.jsonPrimitive?.contentOrNull.orEmpty()
+        return RedeCanaisParser.decodeBase64Text(encUrl).takeIf { it.startsWith("https://") }
+    }
+
+    /** vaiquecol (FirePlayer): página do embed → hash → `getVideo` → HLS/MP4. */
+    private fun resolveVaiquecolEmbed(embedUrl: String, label: String): VideoStreamCandidate? {
+        val embedReq = Request.Builder()
+            .url(embedUrl)
+            .get()
+            .header("User-Agent", KairoHttpClient.BROWSER_UA)
+            .header("Referer", "https://plenoflu.com/")
+            .build()
+        val embedHtml = http.okHttp.newCall(embedReq).execute().use { res ->
+            if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+        }
+        val fpHash = RedeCanaisParser.extractFirePlayerHash(embedHtml) ?: return null
+        val embedHost = embedUrl.substringBefore("/embed").ifBlank { "https://vaiquecol.com" }
+        val getVideoReq = Request.Builder()
+            .url("$embedHost/player/index.php?data=$fpHash&do=getVideo")
+            .post(
+                FormBody.Builder()
+                    .add("hash", fpHash)
+                    .add("r", "https://plenoflu.com/")
+                    .build(),
+            )
+            .header("User-Agent", KairoHttpClient.BROWSER_UA)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Referer", embedUrl)
+            .header("Origin", embedHost)
+            .build()
+        val videoJson = http.okHttp.newCall(getVideoReq).execute().use { res ->
+            if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+        }
+        val candidate = RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson) ?: return null
+        val kind = if (candidate.isHls) "HLS" else "MP4"
+        return candidate.copy(label = "$label · $kind")
     }
 }

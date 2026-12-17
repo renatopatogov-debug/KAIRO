@@ -1,6 +1,7 @@
 package com.kairo.app.providers
 
 import com.kairo.app.core.EjsInput
+import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.SapisidAuth
@@ -333,6 +334,9 @@ class YouTubeProvider(
     companion object {
         private const val YT_WEB_API = "https://www.youtube.com/youtubei/v1"
         private const val YT_MOBILE_API = "https://youtubei.googleapis.com/youtubei/v1"
+
+        /** Vídeo musical de grande gravadora, usado só no teste de saúde das fontes. */
+        const val HEALTH_PROBE_VIDEO_ID = "kJQP7kiw5Fk"
 
         const val VISIONOS_CLIENT_VERSION = "1.04"
         const val VISIONOS_USER_AGENT =
@@ -1203,6 +1207,33 @@ class YouTubeProvider(
      * Resolve stream de áudio de alta qualidade (preferindo OPUS ~160kbps ou AAC ~128kbps)
      * retornando URL, codec real, bitrate e o User-Agent exato do cliente InnerTube.
      */
+    /**
+     * Diagnóstico: o cliente principal de áudio (VISIONOS) ainda entrega áudio direto?
+     * Devolve (ok, detalhe). Quando o YouTube bloquear esse cliente, o status costuma virar LOGIN_REQUIRED.
+     */
+    suspend fun probePrimaryAudioClient(videoId: String = HEALTH_PROBE_VIDEO_ID): Pair<Boolean, String> {
+        val root = requestPlayerJson(videoId, visionOsProfile) ?: return false to "VISIONOS sem resposta"
+        val status = (root["playabilityStatus"] as? JsonObject)?.get("status")?.jsonPrimitive?.contentOrNull
+        if (status != null && !status.equals("OK", ignoreCase = true)) return false to "VISIONOS bloqueado ($status)"
+        val adaptive = ((root["streamingData"] as? JsonObject)?.get("adaptiveFormats") as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+        val best = YouTubeQualityPolicy.selectAdaptiveAudio(adaptive, AudioQuality.HIGH)
+        val url = best?.get("url")?.jsonPrimitive?.contentOrNull
+        return if (url.isNullOrBlank()) false to "VISIONOS sem áudio direto" else true to "VISIONOS entregando áudio"
+    }
+
+    @Volatile
+    private var lastPrimaryClientStatus: String? = null
+
+    /** Registra no log local só quando o status do cliente principal muda (ex.: OK → LOGIN_REQUIRED). */
+    private fun notePrimaryClientStatus(status: String) {
+        if (lastPrimaryClientStatus == status) return
+        lastPrimaryClientStatus = status
+        if (!status.equals("OK", ignoreCase = true)) {
+            KairoDiagnosticLog.record("MUSIC", "YouTube VISIONOS recusou áudio: $status (usando clientes reserva)")
+        }
+    }
+
     suspend fun resolveAudioStream(
         videoId: String,
         customEndpoint: String = "",
@@ -1214,6 +1245,7 @@ class YouTubeProvider(
                 val root = requestPlayerJson(cleanId, profile) ?: continue
                 val playabilityStatus = (root["playabilityStatus"] as? JsonObject)
                     ?.get("status")?.jsonPrimitive?.contentOrNull
+                if (profile === visionOsProfile) notePrimaryClientStatus(playabilityStatus ?: "OK")
                 if (playabilityStatus != null && !playabilityStatus.equals("OK", ignoreCase = true)) {
                     continue
                 }

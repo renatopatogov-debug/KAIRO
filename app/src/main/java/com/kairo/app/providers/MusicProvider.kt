@@ -367,9 +367,12 @@ sealed class TidalDecodedManifest {
  * `tracks.monochrome.st`, and OpenSubsonic (`sachinsenal0x64/hifi`) servers.
  */
 object HifiMusicHelper {
-    val DEFAULT_PUBLIC_HIFI_HOSTS = listOf(
-        "https://tracks.monochrome.st",
-    )
+    /**
+     * Hosts HiFi públicos usados sem Add-on configurado. Vazio desde dez/2026: o Monochrome
+     * (`tracks.monochrome.st`) passou a exigir sessão (`401 SESSION_REQUIRED`) para tocar e só
+     * atrasava o início das faixas. Para HiFi, configure um Add-on/servidor nos Ajustes.
+     */
+    val DEFAULT_PUBLIC_HIFI_HOSTS: List<String> = emptyList()
 
     fun isSubsonicEndpoint(endpoint: String): Boolean {
         val lower = endpoint.trim().lowercase()
@@ -890,7 +893,12 @@ class MusicProvider(
 
     suspend fun testHifiConnection(endpointInput: String): HifiDiagnosticResult {
         val target = endpointInput.trim().takeIf { isUsableCustomEndpoint(it) }
-            ?: HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS.first()
+            ?: HifiMusicHelper.DEFAULT_PUBLIC_HIFI_HOSTS.firstOrNull()
+            ?: return HifiDiagnosticResult(
+                ok = false,
+                endpointLabel = "Nenhum servidor",
+                message = "Nenhum servidor HiFi público disponível. Configure um Add-on HiFi (Opentune/BitChord, OpenSubsonic ou hifi-api) neste campo.",
+            )
         val label = target.removePrefix("https://").removePrefix("http://").substringBefore("/")
         val startMs = System.currentTimeMillis()
 
@@ -1350,7 +1358,7 @@ class MusicProvider(
                     ytDeferred.cancel()
                     return@coroutineScope hifi.copy(isrc = deezerMeta?.isrc)
                 }
-                hifiFallbackNote = "HiFi público indisponível · Configure Add-on nos Ajustes"
+                hifiFallbackNote = "Sem servidor HiFi · Configure um Add-on nos Ajustes"
             }
         }
 
@@ -1675,6 +1683,16 @@ class MusicProvider(
         trackArtist: String = "",
     ): String? {
         return resolveAudioStream(trackId, customMusicEndpoint, customYtEndpoint, quality, trackTitle, trackArtist)?.url
+    }
+
+    /** Diagnóstico: o catálogo da JioSaavn (2ª fonte de áudio no modo padrão) responde e encontra faixas? */
+    suspend fun probeJioSaavn(): Pair<Boolean, String> {
+        val raw = http.getTextDirect(
+            "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=bohemian%20rhapsody%20queen",
+            timeoutMs = 6_000L,
+        )
+        val ids = JioSaavnHelper.parseSearchCandidateIds(raw, "Bohemian Rhapsody", "Queen")
+        return if (ids.isEmpty()) false to "Busca sem resultados" else true to "Busca OK · ${ids.size} candidatos"
     }
 
     fun invalidateAudioCache(trackId: String) {

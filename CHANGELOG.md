@@ -4,6 +4,11 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
 ## [1.5.2] — 2026-12-17
 
+### Novidades
+- **Cine — catálogo alternativo:** se o RedeCanais cair ou não tiver o título buscado, a aba Cine passa a listar títulos do **Cinemeta** (por ID do IMDb) e toca pelo Plenoflu → vaiquecol. É um segundo caminho completo, de outro operador. Um aviso aparece uma vez por sessão quando ele está em uso. Favoritos e "continuar assistindo" funcionam com esses títulos.
+- **Cine — reserva do Plenoflu:** se o próprio Plenoflu cair, o vídeo é buscado direto no vaiquecol (`embed2/{imdb}` para filmes e `embed2/{tmdb}-{t}-{e}` para séries).
+- **Ajustes → Saúde das fontes:** botão que testa agora o YouTube (cliente principal de áudio), a JioSaavn, o servidor HiFi configurado, o RedeCanais, o Plenoflu e o Cinemeta, com status e latência de cada um. O app também registra no log local quando o YouTube passa a recusar o cliente principal de áudio.
+
 ### Segurança
 - **Atualizador in-app (`AppUpdateManager`):** o APK baixado agora só é instalado após conferir o **SHA-256** publicado no `.sha256` da release, o nome do pacote e a **assinatura** (mesmo certificado da versão instalada). Downloads só são aceitos de `github.com/renatopatogov-debug/KAIRO/releases/download/` e redirecionamentos HTTPS→HTTP são bloqueados.
 - **Tráfego sem TLS (`KairoCleartextPolicy`):** todos os clientes OkHttp (APIs, imagens e streams) promovem automaticamente `http://` para `https://` em hosts públicos; HTTP puro fica restrito a `localhost`, IPs de LAN e `*.local` (servidores self-hosted).
@@ -15,11 +20,13 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 - **Música — retomada após erro:** quando a URL de áudio expira (pausa longa, troca de rede), a nova tentativa automática continua do ponto onde parou em vez de reiniciar a faixa.
 - **Música — HiFi:** durações em milissegundos (formato Monochrome/Tidal) eram lidas como segundos e todos os candidatos eram descartados; agora são normalizadas. Hosts públicos mais lentos não entram mais em *cooldown* só por perderem a corrida para outro host.
 - **Cine:** fechar a tela durante o carregamento não dispara mais tentativas em todos os espelhos nem o fallback Plenoflu (o cancelamento era engolido).
+- **Cine — séries pelo Plenoflu:** o fallback de séries estava quebrado (o Plenoflu trocou `/tv/{imdb}/{t}/{e}`, que agora dá 404, por `/tvshow/...` com a lista de servidores via `getOptions`). Adaptado ao formato novo, com escolha de áudio dublado/legendado conforme a preferência.
+- **Música — HiFi público removido:** o host padrão `tracks.monochrome.st` passou a exigir sessão (`401 SESSION_REQUIRED`) e só atrasava o início das faixas na qualidade HiFi. HiFi agora depende de um Add-on configurado nos Ajustes; sem ele, a cadeia segue para JioSaavn 320k e YouTube.
 
 ### Manutenção
 - Arquivos de UI muito grandes divididos por tela (`HomeTabView`, `YouTubeTabView`, `OtakuTabsViews`, `MusicDetailOverlays`, `SettingsOverlay`, `AnimeDetailOverlay`, `MangaDetailOverlay`, `MangaReaderOverlay`, `VideoPlayerOverlay`), sem mudança de comportamento.
 - Removidos os operadores `!!` restantes (`AnimeProvider`, `MangasTabView`).
-- Novos testes para `KairoCleartextPolicy` e para a validação de checksum/origem do atualizador.
+- Novos testes para `KairoCleartextPolicy`, para a validação de checksum/origem do atualizador, para o catálogo Cinemeta e para o novo formato de séries do Plenoflu.
 
 ## [1.5.1] — 2026-12-16
 - Escala responsiva revisada em cabeçalhos, HUDs, modais e áreas inferiores (*insets*).

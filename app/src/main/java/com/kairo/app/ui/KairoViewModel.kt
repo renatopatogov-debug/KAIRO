@@ -8,8 +8,10 @@ import com.kairo.app.KairoApplication
 import com.kairo.app.core.HttpException
 import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.KairoReleaseMonitor
+import com.kairo.app.core.KairoSourceHealth
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.ReleaseAlertPolicy
+import com.kairo.app.core.SourceHealthResult
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeEpisode
 import com.kairo.app.model.AnimeItem
@@ -47,6 +49,7 @@ import com.kairo.app.model.YouTubeVideo
 import com.kairo.app.providers.AnimeCategory
 import com.kairo.app.providers.AnimeDetailData
 import com.kairo.app.providers.AnimeProvider
+import com.kairo.app.providers.CinemetaFallback
 import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.TomatoParser
@@ -56,6 +59,7 @@ import com.kairo.app.providers.WpMangaHelper
 import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeQualityPolicy
 import com.kairo.app.ui.views.MusicCollectionCard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -312,6 +316,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val hifiTestResult: StateFlow<HifiDiagnosticResult?> = _hifiTestResult.asStateFlow()
     private val _hifiTesting = MutableStateFlow(false)
     val hifiTesting: StateFlow<Boolean> = _hifiTesting.asStateFlow()
+
+    private val sourceHealthChecker by lazy {
+        KairoSourceHealth(app.youtubeProvider, app.musicProvider, app.cineProvider)
+    }
+    private val _sourceHealth = MutableStateFlow<List<SourceHealthResult>>(emptyList())
+    val sourceHealth: StateFlow<List<SourceHealthResult>> = _sourceHealth.asStateFlow()
+    private val _sourceHealthRunning = MutableStateFlow(false)
+    val sourceHealthRunning: StateFlow<Boolean> = _sourceHealthRunning.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -2206,6 +2218,31 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         showToast(if (endpoint.isBlank()) "Servidor HiFi definido para automático" else "Servidor HiFi salvo")
     }
 
+    fun checkSourceHealth() {
+        if (_sourceHealthRunning.value) return
+        if (offlineManager.offlineMode.value) {
+            showToast("Modo offline ativo: conecte-se à internet para verificar as fontes")
+            return
+        }
+        viewModelScope.launch {
+            _sourceHealthRunning.value = true
+            val cfg = store.settings.value
+            val results = runCatching {
+                sourceHealthChecker.checkAll(cfg.redecanaisEndpoint, cfg.musicEndpoint)
+            }.getOrElse { t ->
+                if (t is CancellationException) throw t
+                KairoDiagnosticLog.record("HEALTH", "Falha ao verificar fontes", t)
+                emptyList()
+            }
+            _sourceHealth.value = results
+            _sourceHealthRunning.value = false
+            val down = results.count { !it.ok }
+            if (results.isNotEmpty()) {
+                showToast(if (down == 0) "Todas as fontes respondendo" else "$down fonte(s) com problema · veja em Diagnóstico")
+            }
+        }
+    }
+
     fun testHifiConnection(endpointInput: String) {
         if (_hifiTesting.value) return
         viewModelScope.launch {
@@ -2317,6 +2354,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             _cineError.value = if (res.isFailure || list.isEmpty()) {
                 cineFailureMessage(res.exceptionOrNull(), "Não foi possível carregar o catálogo do RedeCanais agora.")
             } else null
+            noticeCineFallbackOnce(list)
             _cineLoading.value = false
             app.smartPrefetcher.prefetchCovers(
                 catalogCovers = list.map { it.posterUrl },
@@ -2345,8 +2383,19 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             _cineError.value = if (res.isFailure) {
                 cineFailureMessage(res.exceptionOrNull(), "Falha ao buscar títulos no RedeCanais. Tente novamente.")
             } else null
+            noticeCineFallbackOnce(list)
             _cineLoading.value = false
         }
+    }
+
+    private var cineFallbackNoticeShown = false
+
+    /** Avisa uma vez por sessão que os títulos vieram do catálogo alternativo (Cinemeta + Plenoflu). */
+    private fun noticeCineFallbackOnce(list: List<CineItem>) {
+        if (cineFallbackNoticeShown) return
+        if (list.none { CinemetaFallback.isCinemetaItem(it.id) }) return
+        cineFallbackNoticeShown = true
+        showToast("Exibindo títulos do catálogo alternativo (fonte reserva)")
     }
 
     fun retryCine() {

@@ -275,6 +275,8 @@ private fun KairoRootScreen(
     val musicImportingPlaylist by viewModel.musicImportingPlaylist.collectAsState()
     val hifiTestResult by viewModel.hifiTestResult.collectAsState()
     val hifiTesting by viewModel.hifiTesting.collectAsState()
+    val sourceHealth by viewModel.sourceHealth.collectAsState()
+    val sourceHealthRunning by viewModel.sourceHealthRunning.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     val toastIsError by viewModel.toastIsError.collectAsState()
     val podcastEpisodes by viewModel.podcastEpisodes.collectAsState()
@@ -836,6 +838,9 @@ private fun KairoRootScreen(
                 releaseCheckStatus = releaseCheckStatus,
                 hifiTestResult = hifiTestResult,
                 hifiTesting = hifiTesting,
+                sourceHealth = sourceHealth,
+                sourceHealthRunning = sourceHealthRunning,
+                onCheckSourceHealth = { viewModel.checkSourceHealth() },
                 library = library,
                 storageStats = storageStats,
                 onConnectGoogle = { viewModel.openGoogleLogin() },
