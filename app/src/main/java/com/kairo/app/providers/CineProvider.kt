@@ -851,18 +851,56 @@ object RedeCanaisParser {
         }
     }
 
-    fun extractFirePlayerHash(html: String): String? {
-        Regex("""FirePlayer\(\s*["']([0-9a-f]{32})["']""", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.get(1)?.let { return it }
+    fun extractFirePlayerHash(html: String): String? = extractFirePlayerHashes(html).firstOrNull()
 
-        // Look inside Dean Edwards p,a,c,k,e,d packer tokens if FirePlayer("...") was packed
-        val packerMatch = Regex(
-            """eval\(function\(p,a,c,k,e,d\)\{.*?\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)""",
-            setOf(RegexOption.DOT_MATCHES_ALL),
-        ).find(html) ?: return null
-        val tokens = packerMatch.groupValues[4].split('|')
-        tokens.firstOrNull { it.matches(Regex("^[0-9a-f]{32}$", RegexOption.IGNORE_CASE)) }?.let { return it }
-        return null
+    /**
+     * Hashes candidatos do FirePlayer, do mais provável ao menos provável.
+     *
+     * O vaiquecol esconde a chamada `FirePlayer("hash", …)` num script ofuscado (packer de Dean
+     * Edwards) cujo dicionário também traz o ID do arquivo de vídeo — outro valor de 32 hex que o
+     * servidor recusa ("Vídeo indisponível"). Por isso o script é desempacotado e o hash da chamada
+     * real vem primeiro; os demais ficam como reserva.
+     */
+    fun extractFirePlayerHashes(html: String): List<String> {
+        val out = LinkedHashSet<String>()
+        FIRE_PLAYER_CALL_REGEX.find(html)?.groupValues?.get(1)?.let { out += it.lowercase() }
+
+        val packer = PACKER_REGEX.find(html)
+        if (packer != null) {
+            val payload = packer.groupValues[1]
+            val radix = packer.groupValues[2].toIntOrNull() ?: 0
+            val dict = packer.groupValues[4].split('|')
+            unpackDeanEdwards(payload, radix, dict)
+                ?.let { FIRE_PLAYER_CALL_REGEX.find(it)?.groupValues?.get(1) }
+                ?.let { out += it.lowercase() }
+            dict.filter { HEX32_REGEX.matches(it) }.forEach { out += it.lowercase() }
+        }
+        return out.toList()
+    }
+
+    private val FIRE_PLAYER_CALL_REGEX = Regex("""FirePlayer\(\s*\\?["']([0-9a-fA-F]{32})""")
+    private val PACKER_REGEX = Regex(
+        """eval\(function\(p,a,c,k,e,d\)\{.*?\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)""",
+        setOf(RegexOption.DOT_MATCHES_ALL),
+    )
+    private val HEX32_REGEX = Regex("^[0-9a-fA-F]{32}$")
+    private val WORD_REGEX = Regex("""\b\w+\b""")
+    private const val PACKER_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+    /** Desfaz o packer `p,a,c,k,e,d`: cada palavra do código é um índice em base [radix] no dicionário. */
+    fun unpackDeanEdwards(payload: String, radix: Int, dict: List<String>): String? {
+        if (radix !in 2..62 || dict.isEmpty()) return null
+        return WORD_REGEX.replace(payload) { m ->
+            val word = m.value
+            var n = 0L
+            for (ch in word) {
+                val v = PACKER_DIGITS.indexOf(ch)
+                if (v < 0 || v >= radix) return@replace word
+                n = n * radix + v
+                if (n > Int.MAX_VALUE) return@replace word
+            }
+            dict.getOrNull(n.toInt())?.takeIf { it.isNotEmpty() } ?: word
+        }
     }
 
     fun parseFirePlayerGetVideoJson(rawJson: String): VideoStreamCandidate? {
@@ -1596,8 +1634,17 @@ class CineProvider(private val http: KairoHttpClient) {
         val embedHtml = http.okHttp.newCall(embedReq).execute().use { res ->
             if (!res.isSuccessful) "" else res.body?.string().orEmpty()
         }
-        val fpHash = RedeCanaisParser.extractFirePlayerHash(embedHtml) ?: return null
         val embedHost = embedUrl.substringBefore("/embed").ifBlank { "https://vaiquecol.com" }
+        // O primeiro candidato costuma ser o certo; os outros cobrem mudanças no script do player.
+        for (fpHash in RedeCanaisParser.extractFirePlayerHashes(embedHtml).take(3)) {
+            val candidate = requestFirePlayerVideo(embedHost, embedUrl, fpHash) ?: continue
+            val kind = if (candidate.isHls) "HLS" else "MP4"
+            return candidate.copy(label = "$label · $kind")
+        }
+        return null
+    }
+
+    private fun requestFirePlayerVideo(embedHost: String, embedUrl: String, fpHash: String): VideoStreamCandidate? {
         val getVideoReq = Request.Builder()
             .url("$embedHost/player/index.php?data=$fpHash&do=getVideo")
             .post(
@@ -1614,8 +1661,6 @@ class CineProvider(private val http: KairoHttpClient) {
         val videoJson = http.okHttp.newCall(getVideoReq).execute().use { res ->
             if (!res.isSuccessful) "" else res.body?.string().orEmpty()
         }
-        val candidate = RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson) ?: return null
-        val kind = if (candidate.isHls) "HLS" else "MP4"
-        return candidate.copy(label = "$label · $kind")
+        return RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson)
     }
 }

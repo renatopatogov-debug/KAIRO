@@ -2,6 +2,11 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.5.3] — 2026-12-17
+
+### Correções
+- **Cine — vídeo pelo Plenoflu/vaiquecol:** muitos títulos (principalmente lançamentos) davam "Não foi possível extrair o vídeo". O player do vaiquecol traz no script ofuscado o ID do arquivo antes do hash real, e o app usava o primeiro. Agora o script é desempacotado e o hash da chamada `FirePlayer(...)` é usado, com os outros como reserva.
+
 ## [1.5.2] — 2026-12-17
 
 ### Novidades

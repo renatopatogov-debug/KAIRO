@@ -4,6 +4,7 @@ import com.kairo.app.model.CineItem
 import com.kairo.app.providers.CinemetaFallback
 import com.kairo.app.providers.HifiMusicHelper
 import com.kairo.app.providers.PlenofluSeriesParser
+import com.kairo.app.providers.RedeCanaisParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -141,6 +142,23 @@ class CineFallbackTest {
         assertTrue(options[0].isDubbed)
         assertFalse(options[2].isDubbed)
         assertTrue(PlenofluSeriesParser.parseOptionsJson("{}").isEmpty())
+    }
+
+    @Test
+    fun `FirePlayer hash comes from the unpacked call, not the video file id in the dictionary`() {
+        // Formato real do vaiquecol (dez/2026): o dicionário traz o ID do arquivo antes do hash do player.
+        val fileId = "5fcb2624c06b6f8ee2b97804fe2f1d7d"
+        val realHash = "331456f017370d9aa0750cc86bb8ceb3"
+        val html = "<script>eval(function(p,a,c,k,e,d){e=function(c){return c};return p}" +
+            "('3(\"2\",{\"4\":\"1/1.jpg\"})',62,5,'|$fileId|$realHash|FirePlayer|thumb'.split('|'),0,{}))</script>"
+        assertEquals(realHash, RedeCanaisParser.extractFirePlayerHash(html))
+        assertEquals(listOf(realHash, fileId), RedeCanaisParser.extractFirePlayerHashes(html))
+
+        // Em base 62, "a" = 10 e "b" = 11.
+        val dict = List(10) { "" } + listOf("FirePlayer", "x")
+        assertEquals("FirePlayer(\"x\")", RedeCanaisParser.unpackDeanEdwards("a(\"b\")", 62, dict))
+        assertNull(RedeCanaisParser.unpackDeanEdwards("0", 99, listOf("x")))
+        assertTrue(RedeCanaisParser.extractFirePlayerHashes("<html>sem player</html>").isEmpty())
     }
 
     @Test
