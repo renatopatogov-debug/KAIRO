@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Permite endpoints locais/LAN customizados (ex.: FastAPI/Metrolist/Vivi/Piped self-hosted em http://localhost:8000) -->
+    <!--
+        HTTP sem TLS continua aceito no nível do sistema apenas porque o Android não suporta
+        curingas de IP (servidores self-hosted FastAPI/Metrolist/Vivi/Piped em 192.168.x.x etc.).
+        A restrição efetiva fica em KairoCleartextPolicy (KairoHttpClient): todo host público é
+        promovido para HTTPS e redirecionamentos HTTPS→HTTP são bloqueados; HTTP só chega a
+        localhost / LAN / *.local.
+    -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

@@ -8,6 +8,7 @@ import com.kairo.app.core.DownloadQueuePolicy
 import com.kairo.app.core.FavoritePolicy
 import com.kairo.app.core.HttpException
 import com.kairo.app.core.KairoBehaviorPolicy
+import com.kairo.app.core.KairoCleartextPolicy
 import com.kairo.app.core.KairoDnsPolicy
 import com.kairo.app.core.KairoJson
 import com.kairo.app.core.MediaSessionCoordinator
@@ -18,6 +19,7 @@ import com.kairo.app.core.TtlMemoryCache
 import com.kairo.app.core.YouTubeEjsParser
 import com.kairo.app.core.YoutubeChunkRangePlanner
 import java.net.Inet4Address
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.InetAddress
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.AnimeItem
@@ -189,6 +191,32 @@ class KairoCoreAndParsersTest {
         assertEquals("Teenage Engineering & UI", videos[0].title)
         assertEquals("https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg", videos[0].thumbnailUrl)
         assertEquals("2026-11-28", videos[0].publishedText)
+    }
+
+    @Test
+    fun `KairoCleartextPolicy keeps LAN http and upgrades public hosts to https`() {
+        assertTrue(KairoCleartextPolicy.isLocalHost("localhost"))
+        assertTrue(KairoCleartextPolicy.isLocalHost("127.0.0.1"))
+        assertTrue(KairoCleartextPolicy.isLocalHost("192.168.0.20"))
+        assertTrue(KairoCleartextPolicy.isLocalHost("10.0.2.2"))
+        assertTrue(KairoCleartextPolicy.isLocalHost("172.20.1.5"))
+        assertTrue(KairoCleartextPolicy.isLocalHost("nas.local"))
+        assertTrue(KairoCleartextPolicy.isLocalHost("[::1]"))
+        assertFalse(KairoCleartextPolicy.isLocalHost("172.32.0.1"))
+        assertFalse(KairoCleartextPolicy.isLocalHost("8.8.8.8"))
+        assertFalse(KairoCleartextPolicy.isLocalHost("example.com"))
+        assertFalse(KairoCleartextPolicy.isLocalHost("localhost.evil.com"))
+
+        assertNull(KairoCleartextPolicy.upgradedUrlOrNull("http://192.168.0.20:8000/api/music".toHttpUrl()))
+        assertNull(KairoCleartextPolicy.upgradedUrlOrNull("https://example.com/a".toHttpUrl()))
+        assertEquals(
+            "https://example.com/img.jpg?x=1",
+            KairoCleartextPolicy.upgradedUrlOrNull("http://example.com/img.jpg?x=1".toHttpUrl()).toString(),
+        )
+        assertEquals(
+            "https://cdn.example.com:8443/v.mp4",
+            KairoCleartextPolicy.upgradedUrlOrNull("http://cdn.example.com:8443/v.mp4".toHttpUrl()).toString(),
+        )
     }
 
     @Test

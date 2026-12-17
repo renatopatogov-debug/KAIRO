@@ -2,7 +2,11 @@ package com.kairo.app.core
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.kairo.app.BuildConfig
@@ -99,6 +103,53 @@ object AppUpdateVersionPolicy {
         if (apks.isEmpty()) return null
         return apks.firstOrNull { !it.name.contains("debug", ignoreCase = true) } ?: apks.first()
     }
+
+    /** Prefixo obrigatório das URLs de download (assets publicados pelo release.yml). */
+    const val TRUSTED_DOWNLOAD_PREFIX = "https://github.com/renatopatogov-debug/KAIRO/releases/download/"
+
+    fun isTrustedDownloadUrl(url: String): Boolean =
+        url.startsWith(TRUSTED_DOWNLOAD_PREFIX) && !url.contains("..")
+
+    /** Localiza o `<apk>.sha256` publicado junto do APK pelo workflow de release. */
+    fun selectChecksumAsset(
+        assets: List<GitHubReleaseAssetDto>,
+        apkName: String,
+    ): GitHubReleaseAssetDto? = assets.firstOrNull {
+        it.name.equals("$apkName.sha256", ignoreCase = true) && it.browserDownloadUrl.isNotBlank()
+    }
+
+    private val sha256Regex = Regex("\\b([0-9a-fA-F]{64})\\b")
+
+    /** Extrai o hash do formato `sha256sum` (`<hash>  <arquivo>`); retorna em minúsculas. */
+    fun parseSha256(text: String): String? =
+        sha256Regex.find(text)?.groupValues?.get(1)?.lowercase()
+
+    fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexLower()
+
+    fun sha256Hex(file: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                md.update(buf, 0, read)
+            }
+        }
+        return md.digest().toHexLower()
+    }
+
+    private fun ByteArray.toHexLower(): String =
+        joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    /**
+     * Regra de assinatura: só bloqueia quando ambos os conjuntos são conhecidos e não se cruzam.
+     * Se o Android não conseguir ler a assinatura do arquivo, o instalador do sistema continua
+     * rejeitando APKs com assinatura diferente da instalada.
+     */
+    fun signersCompatible(installed: Set<String>, archive: Set<String>): Boolean =
+        installed.isEmpty() || archive.isEmpty() || installed.any { it in archive }
 }
 
 enum class AppUpdateStatus {
@@ -121,6 +172,8 @@ data class AppUpdateInfo(
     val assetName: String,
     val assetSizeBytes: Long,
     val htmlUrl: String,
+    val checksumUrl: String? = null,
+    val expectedSha256: String? = null,
 )
 
 data class AppUpdateState(
@@ -226,6 +279,7 @@ class AppUpdateManager(
                 }
 
                 val versionName = AppUpdateVersionPolicy.normalizeTag(release.tagName)
+                val checksumAsset = AppUpdateVersionPolicy.selectChecksumAsset(release.assets, apkAsset.name)
                 val info = AppUpdateInfo(
                     tagName = release.tagName,
                     versionName = versionName,
@@ -235,12 +289,15 @@ class AppUpdateManager(
                     assetName = apkAsset.name,
                     assetSizeBytes = apkAsset.size,
                     htmlUrl = release.htmlUrl,
+                    checksumUrl = checksumAsset?.browserDownloadUrl,
+                    expectedSha256 = checksumAsset?.let { runCatching { fetchExpectedSha256(it.browserDownloadUrl) }.getOrNull() },
                 )
 
                 val cachedApk = File(updatesDir(), safeFileName(apkAsset.name))
                 val alreadyDownloaded = cachedApk.exists() &&
                     cachedApk.length() >= MIN_VALID_APK_BYTES &&
-                    (apkAsset.size <= 0L || cachedApk.length() == apkAsset.size)
+                    (apkAsset.size <= 0L || cachedApk.length() == apkAsset.size) &&
+                    withContext(Dispatchers.IO) { verifyApk(cachedApk, info.expectedSha256) } == null
 
                 _state.update {
                     it.copy(
@@ -282,7 +339,7 @@ class AppUpdateManager(
         if (existingPath != null) {
             val existing = File(existingPath)
             if (existing.exists() && existing.length() >= MIN_VALID_APK_BYTES) {
-                triggerInstall(existing)
+                installDownloadedApk()
                 return
             }
         }
@@ -302,6 +359,13 @@ class AppUpdateManager(
             }
 
             try {
+                if (!AppUpdateVersionPolicy.isTrustedDownloadUrl(info.downloadUrl)) {
+                    error("Origem do APK não confiável; atualização bloqueada.")
+                }
+                val expectedSha = info.expectedSha256
+                    ?: info.checksumUrl?.let { fetchExpectedSha256(it) }
+                    ?: error("Release sem checksum SHA-256 válido; atualização bloqueada por segurança.")
+
                 withContext(Dispatchers.IO) {
                     dir.listFiles()?.forEach { f ->
                         if (f.name != targetApk.name) f.delete()
@@ -309,6 +373,7 @@ class AppUpdateManager(
                     val client = httpClient.okHttp.newBuilder()
                         .readTimeout(120_000L, TimeUnit.MILLISECONDS)
                         .followRedirects(true)
+                        .followSslRedirects(false)
                         .build()
                     val request = Request.Builder()
                         .url(info.downloadUrl)
@@ -352,6 +417,10 @@ class AppUpdateManager(
                             partFile.delete()
                             error("Arquivo baixado inválido ou incompleto.")
                         }
+                        verifyApk(partFile, expectedSha)?.let { problem ->
+                            partFile.delete()
+                            error(problem)
+                        }
                         if (targetApk.exists()) targetApk.delete()
                         if (!partFile.renameTo(targetApk)) {
                             partFile.copyTo(targetApk, overwrite = true)
@@ -394,7 +463,100 @@ class AppUpdateManager(
             }
             return
         }
-        triggerInstall(file)
+        val expectedSha = _state.value.availableUpdate?.expectedSha256
+        scope.launch {
+            // Revalida o arquivo em cache antes de cada instalação (hash + assinatura).
+            val problem = withContext(Dispatchers.IO) { verifyApk(file, expectedSha) }
+            if (problem != null) {
+                file.delete()
+                _state.update {
+                    it.copy(
+                        status = AppUpdateStatus.ERROR,
+                        downloadedApkPath = null,
+                        errorMessage = problem,
+                    )
+                }
+                return@launch
+            }
+            triggerInstall(file)
+        }
+    }
+
+    private suspend fun fetchExpectedSha256(url: String): String? {
+        if (!AppUpdateVersionPolicy.isTrustedDownloadUrl(url)) return null
+        val text = httpClient.getText(
+            url = url,
+            headers = mapOf("User-Agent" to "KAIRO-Android/${BuildConfig.VERSION_NAME}"),
+            timeoutMs = 10_000L,
+        )
+        return AppUpdateVersionPolicy.parseSha256(text)
+    }
+
+    /** Retorna `null` se o APK é íntegro e compatível; caso contrário, a mensagem de erro. */
+    private fun verifyApk(apk: File, expectedSha256: String?): String? {
+        if (expectedSha256.isNullOrBlank()) {
+            return "Release sem checksum SHA-256 válido; atualização bloqueada por segurança."
+        }
+        val actual = runCatching { AppUpdateVersionPolicy.sha256Hex(apk) }.getOrNull()
+            ?: return "Não foi possível ler o APK baixado."
+        if (!actual.equals(expectedSha256, ignoreCase = true)) {
+            return "Checksum SHA-256 não confere; o APK foi descartado."
+        }
+        val pm = context.packageManager
+        val archive = readArchiveInfo(apk)
+            ?: return "APK baixado inválido (não foi possível ler o pacote)."
+        val basePackage = context.packageName.removeSuffix(".debug")
+        if (archive.packageName != basePackage) {
+            return "APK baixado pertence a outro aplicativo (${archive.packageName})."
+        }
+        // Em builds debug o pacote instalado é outro (.debug), então só comparamos assinatura
+        // quando o APK vai substituir este mesmo aplicativo.
+        if (archive.packageName == context.packageName) {
+            val installed = runCatching { signerDigests(installedPackageInfo(pm)) }.getOrDefault(emptySet())
+            val incoming = signerDigests(archive)
+            if (!AppUpdateVersionPolicy.signersCompatible(installed, incoming)) {
+                return "Assinatura do APK difere da versão instalada; atualização bloqueada."
+            }
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readArchiveInfo(apk: File): PackageInfo? {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        return context.packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedPackageInfo(pm: PackageManager): PackageInfo {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        return pm.getPackageInfo(context.packageName, flags)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signerDigests(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signing = info.signingInfo
+            when {
+                signing == null -> null
+                signing.hasMultipleSigners() -> signing.apkContentsSigners
+                else -> signing.signingCertificateHistory
+            }
+        } else {
+            info.signatures
+        }
+        return sigs.orEmpty()
+            .map { AppUpdateVersionPolicy.sha256Hex(it.toByteArray()) }
+            .toSet()
     }
 
     private fun triggerInstall(apkFile: File) {

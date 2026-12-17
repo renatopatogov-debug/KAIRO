@@ -2,11 +2,13 @@
 
 > Referência técnica dos módulos nativos: [docs/API_REFERENCE.md](API_REFERENCE.md) e [SPEC_KAIRO.md](../SPEC_KAIRO.md).
 
-## Concluído (`1.0.x` → `1.2.x`)
+## Concluído (`1.0.x` → `1.5.x`)
 
 - **Design System AMOLED & Navegação Unificada:**
   - [x] Interface `#000000` AMOLED (`Nothing Red` / `Industrial Orange`, `Inter` + `JetBrains Mono` + `Silkscreen`)
-  - [x] 4 abas diretas (`Início`, `YouTube`, `Animes & Mangás`, `Música & Podcasts`), **Omni-Search** e **Modo Offline** em 1 toque
+  - [x] 5 abas diretas (`Otaku`, `Cine`, `Início`, `YouTube`, `Música`), **Omni-Search** e **Modo Offline** em 1 toque
+  - [x] **Cine** (filmes, séries, doramas e novelas) com downloads offline isolados (`1.2.5` → `1.4.3`)
+  - [x] Movimento tátil, mini-player recolhível, modo de baixo consumo, fila de downloads em segundo plano e cache inteligente (`1.4.x` → `1.5.x`)
 - **YouTube, Animes, Mangás, Música & Podcasts:**
   - [x] YouTube sem algoritmo (RSS + busca + `SAPISIDHASH` opcional), **PiP interno arrastável**, **PiP externo**, e áudio em **2º Plano** com retorno para o vídeo no segundo exato
   - [x] Animes multi-fonte (**Otakulogia** + **AnimesTVS** + **AnimeFire** + **animesfhd**, AniList, ani.zip, AniSkip, cache offline Media3)

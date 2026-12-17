@@ -26,6 +26,8 @@ Lcom/kairo/app/ui/components/**;
 HSPLcom/kairo/app/ui/components/**;->**(**)**
 Lcom/kairo/app/ui/views/TabsViewsKt**;
 HSPLcom/kairo/app/ui/views/TabsViewsKt**;->**(**)**
+Lcom/kairo/app/ui/views/HomeTabViewKt**;
+HSPLcom/kairo/app/ui/views/HomeTabViewKt**;->**(**)**
 
 # Post-startup hot paths: navigation tabs, music player, audio session, image loading & networking
 HPLcom/kairo/app/core/MediaManager**;->**(**)**

@@ -1,7 +1,7 @@
 # KAIRO — Especificação Técnica & Arquitetura Android Nativo (v1.0)
 
 ## 1. Visão do Produto
-**KAIRO** é um app Android nativo dedicado (*Kotlin + Jetpack Compose + Media3 ExoPlayer*, *mobile-only*, *local-first*) que unifica **YouTube**, **Animes**, **Mangás** e **Música** em uma única interface AMOLED minimalista de alta fluidez.
+**KAIRO** é um app Android nativo dedicado (*Kotlin + Jetpack Compose + Media3 ExoPlayer*, *mobile-only*, *local-first*) que unifica **YouTube**, **Animes**, **Mangás**, **Cine** (filmes/séries) e **Música** em uma única interface AMOLED minimalista de alta fluidez.
 - **Escopo estrito:** Apenas consumo de mídia (sem módulos de jogos/Arcade/P2P e sem versão web/desktop).
 - **Filosofia:** Zero algoritmo, abertura instantânea via cache local ("Continuar de onde parou"), funcionamento resiliente offline e controle unificado de áudio/vídeo.
 
@@ -36,15 +36,16 @@ Inspiração contida em *Nothing OS* e *Teenage Engineering*: fundo preto absolu
 ### Cabeçalho Fixo (Topo)
 - **Esquerda:** Logo `KAIRO` dot-matrix (toque retorna ao topo da aba Início).
 - **Direita:**
-  1. **Busca Global (Omni-Search):** Overlay único pesquisando nos 4 módulos + biblioteca local, priorizando resultados da aba ativa no topo.
+  1. **Busca Global (Omni-Search):** Overlay único pesquisando em todos os módulos + biblioteca local, priorizando resultados da aba ativa no topo.
   2. **Modo Offline (Toggle 1 toque):** Filtra o app inteiro para mostrar apenas conteúdo salvo offline em disco (`filesDir/offline`). Ativado automaticamente em queda de rede (`ConnectivityManager`).
   3. **Menu / Ajustes:** Overlay com **Conta Google**, **Atualizações do App** (via GitHub Releases), **Cor de Destaque**, **Modo de Leitura de Mangá** e **Gerenciador de Armazenamento Offline** real.
 
-### Barra Inferior Fixa (4 Abas Diretas)
+### Barra Inferior Fixa (5 Abas Diretas: `Otaku · Cine · Início · YouTube · Música`)
 1. **Início:** Carrossel horizontal **"Continuar de onde parou"** (carregado localmente em `<100ms`), áudio rápido, favoritos e visão agregada offline.
 2. **YouTube:** Barra de busca no topo, canais acompanhados (via Atom RSS oficial sem algoritmo), fila pessoal, histórico/sincronização Google opcional e player Media3 nativo com **Picture-in-Picture (PiP)** e botão **2º Plano**.
-3. **Animes & Mangás (Hub Unificado):** Alternância direta entre **Animes** (Otakulogia + animesfhd + AniList + ani.zip + AniSkip com seletor de temporadas) e **Mangás** (MangaDex + KakaManga, leitor Webtoon/RTL/LTR com *prefetch* de 3 páginas e download offline em lote).
-4. **Música & Podcasts:** Barra de busca fixa no topo, sub-abas **`Hub` · `Playlists` · `Podcasts` · `Offline`**, playlists locais/YT Music, letras **LRCLIB** e reprodução contínua em segundo plano (`MediaSessionService`).
+3. **Otaku (Animes & Mangás):** Alternância direta entre **Animes** (Otakulogia + animesfhd + AniList + ani.zip + AniSkip com seletor de temporadas) e **Mangás** (MangaDex + KakaManga, leitor Webtoon/RTL/LTR com *prefetch* de 3 páginas e download offline em lote).
+4. **Cine:** Filmes, séries, doramas e novelas (RedeCanais + fallback por `imdbId`), player `DUB`/`LEG`, favoritos, progresso e downloads offline.
+5. **Música & Podcasts:** Barra de busca fixa no topo, sub-abas **`Hub` · `Playlists` · `Podcasts` · `Offline`**, playlists locais/YT Music, letras **LRCLIB** e reprodução contínua em segundo plano (`MediaSessionService`).
 
 ### Microinterações & Ergonomia (Obrigatórias)
 - **Toque duplo na aba ativa:** Abre a Busca Global com foco automático no teclado.
@@ -55,5 +56,5 @@ Inspiração contida em *Nothing OS* e *Teenage Engineering*: fundo preto absolu
 
 ## 4. Gerenciador Central de Sessão de Mídia (`MediaManager`)
 1. **Áudio Exclusivo:** Ao iniciar um vídeo (YouTube ou Anime), o `MediaManager` pausa automaticamente a Música em segundo plano (mantendo fila e posição) e transfere a sessão de mídia para o vídeo. Ao fechar o vídeo, a faixa anterior permanece pronta no mini-player para retomada com 1 toque.
-2. **Mini-Player Persistente:** Quando há faixa ativa/pausada, o mini-player flutuante acompanha as 4 abas principais.
+2. **Mini-Player Persistente:** Quando há faixa ativa/pausada, o mini-player flutuante acompanha as 5 abas principais.
 3. **Modo Imersivo (Leitor de Mangá + Música):** Cabeçalho, barra inferior e mini-player são ocultados automaticamente. Um toque único no centro da página revela o HUD de leitura com a **barra compacta de controle de música** (Play/Pause/Próxima).

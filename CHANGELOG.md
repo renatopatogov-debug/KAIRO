@@ -2,6 +2,48 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.5.2] — 2026-12-17
+
+### Segurança
+- **Atualizador in-app (`AppUpdateManager`):** o APK baixado agora só é instalado após conferir o **SHA-256** publicado no `.sha256` da release, o nome do pacote e a **assinatura** (mesmo certificado da versão instalada). Downloads só são aceitos de `github.com/renatopatogov-debug/KAIRO/releases/download/` e redirecionamentos HTTPS→HTTP são bloqueados.
+- **Tráfego sem TLS (`KairoCleartextPolicy`):** todos os clientes OkHttp (APIs, imagens e streams) promovem automaticamente `http://` para `https://` em hosts públicos; HTTP puro fica restrito a `localhost`, IPs de LAN e `*.local` (servidores self-hosted).
+- **Backup:** sessão cifrada do Tomato (`kairo_tomato_session.xml`) excluída do backup em nuvem e da transferência entre aparelhos.
+- **`KairoAudioService`:** apps externos conectados à sessão de mídia recebem apenas controles de transporte (play/pause/próxima/anterior/seek); o controle completo fica restrito ao próprio KAIRO e a controladores confiáveis do sistema.
+
+### Manutenção
+- Arquivos de UI muito grandes divididos por tela (`HomeTabView`, `YouTubeTabView`, `OtakuTabsViews`, `MusicDetailOverlays`, `SettingsOverlay`, `AnimeDetailOverlay`, `MangaDetailOverlay`, `MangaReaderOverlay`, `VideoPlayerOverlay`), sem mudança de comportamento.
+- Removidos os operadores `!!` restantes (`AnimeProvider`, `MangasTabView`).
+- Novos testes para `KairoCleartextPolicy` e para a validação de checksum/origem do atualizador.
+
+## [1.5.1] — 2026-12-16
+- Escala responsiva revisada em cabeçalhos, HUDs, modais e áreas inferiores (*insets*).
+
+## [1.5.0] — 2026-12-16
+- **Biblioteca:** controles de histórico, fila de downloads e melhorias de UX nos favoritos.
+- **Cache inteligente:** pré-carregamento (`KairoSmartPrefetcher`) e presets de cache.
+- **Cine:** DNS-over-HTTPS e *failover* entre espelhos do RedeCanais.
+
+## [1.4.4] — 2026-12-16
+- Serviço de download em segundo plano (`KairoDownloadService`), prévia na aba Início, botão **Próxima** na tela de bloqueio e actions do CI atualizadas para Node 24.
+
+## [1.4.3] — 2026-12-16
+- Downloads do **Cine** em área isolada, telas de detalhe offline unificadas e remoção de faixas da playlist por toque longo.
+- YouTube: suporte ao novo padrão de assinatura no `YouTubeEjsParser`.
+
+## [1.4.2] — 2026-12-15
+- DNS IPv4-first por padrão; fallback **MWEB + PO Token + EJS** no YouTube.
+- Recuperação de capas de anime quebradas e pipelines de áudio/rede paralelizados.
+
+## [1.4.1] — 2026-12-15
+- Carregamento mais rápido em Cine/Música, melhores fallbacks de capas de anime e corrida entre hosts HiFi públicos (o primeiro a responder vence).
+
+## [1.4.0] — 2026-12-15
+- Movimento tátil, mini-player recolhível, *pager*, *pull-to-refresh* e modo de baixo consumo estrito.
+
+## [1.3.3] — 2026-12-13
+- YouTube: sincronização de canais inscritos e vídeos curtidos da Conta Google.
+- UI: *reflow* com `FlowRow`, validação de URLs, anéis de foco e transições de overlays.
+
 ## [1.3.2] — 2026-12-11
 
 ### Reforço de API (Otaku & Cine)

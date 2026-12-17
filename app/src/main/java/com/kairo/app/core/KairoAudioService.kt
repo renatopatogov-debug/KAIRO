@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommands
 import com.kairo.app.KairoApplication
 import com.kairo.app.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -112,6 +113,7 @@ class KairoAudioService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(openAppIntent)
+            .setCallback(ControllerGate())
             .build()
     }
 
@@ -124,6 +126,43 @@ class KairoAudioService : MediaSessionService() {
                 setTargetGain(350) // +3.5 dB subtle loudness normalization
                 enabled = normalizeEnabled
             }
+        }
+    }
+
+    /**
+     * O serviço precisa ser exportado para notificação, Bluetooth, Wear e Android Auto.
+     * Controladores do próprio app ou confiáveis pelo sistema recebem acesso completo; qualquer
+     * outro app só recebe controles de transporte (play/pause/próxima/anterior/seek) e leitura de
+     * metadados — sem poder trocar a fila ou injetar URLs para o player reproduzir.
+     */
+    @OptIn(UnstableApi::class)
+    private inner class ControllerGate : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            if (controller.packageName == packageName || controller.isTrusted) {
+                return super.onConnect(session, controller)
+            }
+            val transportOnly = Player.Commands.Builder()
+                .addAll(
+                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_STOP,
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_METADATA,
+                    Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+                )
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailablePlayerCommands(transportOnly)
+                .setAvailableSessionCommands(SessionCommands.EMPTY)
+                .build()
         }
     }
 

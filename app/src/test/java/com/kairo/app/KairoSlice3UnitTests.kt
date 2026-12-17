@@ -119,6 +119,41 @@ class KairoSlice3UnitTests {
         )
     }
 
+    @Test
+    fun `AppUpdateVersionPolicy validates checksum assets, sha256 text and download origin`() {
+        val apk = GitHubReleaseAssetDto(
+            name = "KAIRO-v1.0.1-release.apk",
+            size = 18_500_000L,
+            browserDownloadUrl = "${AppUpdateVersionPolicy.TRUSTED_DOWNLOAD_PREFIX}v1.0.1/KAIRO-v1.0.1-release.apk",
+        )
+        val sha = GitHubReleaseAssetDto(
+            name = "KAIRO-v1.0.1-release.apk.sha256",
+            size = 96L,
+            browserDownloadUrl = "${AppUpdateVersionPolicy.TRUSTED_DOWNLOAD_PREFIX}v1.0.1/KAIRO-v1.0.1-release.apk.sha256",
+        )
+        assertEquals(sha, AppUpdateVersionPolicy.selectChecksumAsset(listOf(apk, sha), apk.name))
+        assertNull(AppUpdateVersionPolicy.selectChecksumAsset(listOf(apk), apk.name))
+
+        val hash = "A".repeat(64)
+        assertEquals("a".repeat(64), AppUpdateVersionPolicy.parseSha256("$hash  KAIRO-v1.0.1-release.apk\n"))
+        assertNull(AppUpdateVersionPolicy.parseSha256("not a hash"))
+        assertNull(AppUpdateVersionPolicy.parseSha256("abc123"))
+
+        assertEquals(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            AppUpdateVersionPolicy.sha256Hex(ByteArray(0)),
+        )
+
+        assertTrue(AppUpdateVersionPolicy.isTrustedDownloadUrl(apk.browserDownloadUrl))
+        assertFalse(AppUpdateVersionPolicy.isTrustedDownloadUrl("https://evil.example/KAIRO.apk"))
+        assertFalse(AppUpdateVersionPolicy.isTrustedDownloadUrl("http://github.com/renatopatogov-debug/KAIRO/releases/download/v1/a.apk"))
+        assertFalse(AppUpdateVersionPolicy.isTrustedDownloadUrl("https://github.com/other/KAIRO/releases/download/v1/a.apk"))
+
+        assertTrue(AppUpdateVersionPolicy.signersCompatible(setOf("a", "b"), setOf("b")))
+        assertTrue(AppUpdateVersionPolicy.signersCompatible(setOf("a"), emptySet()))
+        assertFalse(AppUpdateVersionPolicy.signersCompatible(setOf("a"), setOf("z")))
+    }
+
     // ==================== YoutubeChunkRangePlanner ====================
 
     @Test

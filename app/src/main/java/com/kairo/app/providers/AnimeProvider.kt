@@ -321,7 +321,8 @@ object AnimeEpisodeNumbering {
                 if (n > 0) return n
             }
         }
-        return if (allRawSame || (rawNumber ?: 0) <= 0) fallbackIndex else rawNumber!!
+        val raw = rawNumber ?: 0
+        return if (allRawSame || raw <= 0) fallbackIndex else raw
     }
 
     fun sortSeasons(seasons: List<AnimeSeason>): List<AnimeSeason> {

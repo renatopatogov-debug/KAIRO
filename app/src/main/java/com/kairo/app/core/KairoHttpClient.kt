@@ -91,6 +91,51 @@ class TtlMemoryCache(private val maxEntries: Int = 300) {
  * - Only domains commonly blocked by Brazilian ISPs (MangaDex, RedeCanais, Plenoflu)
  *   proactively use Cloudflare DoH, with automatic DoH fallback if system DNS fails on non-Google hosts.
  */
+/**
+ * Política de tráfego sem criptografia aplicada em todos os clientes OkHttp (APIs, imagens via Coil
+ * e streams via `OkHttpDataSource`).
+ *
+ * O `network_security_config.xml` precisa continuar aceitando HTTP no nível do sistema porque o
+ * Android não permite curingas de IP (ex.: servidores self-hosted em `192.168.x.x`). Por isso a
+ * restrição real fica aqui: HTTP só é usado para hosts locais/LAN; qualquer host público é
+ * promovido automaticamente para HTTPS.
+ */
+object KairoCleartextPolicy {
+
+    private val localSuffixes = listOf(".localhost", ".local", ".lan", ".home.arpa", ".internal")
+
+    fun isLocalHost(rawHost: String): Boolean {
+        val host = rawHost.lowercase().trim().removePrefix("[").removeSuffix("]")
+        if (host.isEmpty()) return false
+        if (host == "localhost" || localSuffixes.any { host.endsWith(it) }) return true
+        if (host.contains(':')) {
+            // IPv6: loopback, unique-local (fc00::/7) e link-local (fe80::/10).
+            return host == "::1" || host.startsWith("fc") || host.startsWith("fd") ||
+                host.startsWith("fe8") || host.startsWith("fe9") ||
+                host.startsWith("fea") || host.startsWith("feb")
+        }
+        val octets = host.split('.')
+        if (octets.size != 4) return false
+        val nums = octets.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return false }
+        return when {
+            nums[0] == 127 -> true
+            nums[0] == 10 -> true
+            nums[0] == 192 && nums[1] == 168 -> true
+            nums[0] == 172 && nums[1] in 16..31 -> true
+            nums[0] == 169 && nums[1] == 254 -> true
+            else -> false
+        }
+    }
+
+    /** Retorna `null` quando a URL pode seguir como está; senão, a URL equivalente em HTTPS. */
+    fun upgradedUrlOrNull(url: okhttp3.HttpUrl): okhttp3.HttpUrl? {
+        if (url.scheme != "http" || isLocalHost(url.host)) return null
+        val builder = url.newBuilder().scheme("https")
+        if (url.port == 80) builder.port(443)
+        return builder.build()
+    }
+}
+
 object KairoDnsPolicy {
     fun isRedeCanaisHost(hostname: String): Boolean {
         val lower = hostname.lowercase()
@@ -185,6 +230,16 @@ class KairoHttpClient(context: Context) {
         .includeIPv6(false)
         .build()
 
+    private val cleartextUpgradeInterceptor = Interceptor { chain ->
+        val req = chain.request()
+        val upgraded = KairoCleartextPolicy.upgradedUrlOrNull(req.url)
+        if (upgraded == null) {
+            chain.proceed(req)
+        } else {
+            chain.proceed(req.newBuilder().url(upgraded).build())
+        }
+    }
+
     private val smartHeaderInterceptor = Interceptor { chain ->
         val req = chain.request()
         val host = req.url.host.lowercase()
@@ -246,6 +301,8 @@ class KairoHttpClient(context: Context) {
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
+        .addInterceptor(cleartextUpgradeInterceptor)
         .build()
 
     fun clearDnsCache() {
@@ -303,6 +360,8 @@ class KairoHttpClient(context: Context) {
                 }
             },
         )
+        .followSslRedirects(false)
+        .addInterceptor(cleartextUpgradeInterceptor)
         .addInterceptor(smartHeaderInterceptor)
         .build()
 

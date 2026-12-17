@@ -2,11 +2,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="kairo_google_session.xml" />
+        <exclude domain="sharedpref" path="kairo_tomato_session.xml" />
         <exclude domain="file" path="offline" />
         <exclude domain="file" path="kairo_last_crash.txt" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="kairo_google_session.xml" />
+        <exclude domain="sharedpref" path="kairo_tomato_session.xml" />
         <exclude domain="file" path="offline" />
         <exclude domain="file" path="kairo_last_crash.txt" />
     </device-transfer>
