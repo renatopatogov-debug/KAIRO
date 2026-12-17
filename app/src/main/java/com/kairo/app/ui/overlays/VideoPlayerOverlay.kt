@@ -282,7 +282,8 @@ fun VideoPlayerOverlay(
 
         // YouTube MUST use directOkHttp + KairoYoutubeDataSource (chunked range + client UA); Anime uses okHttp + offline SimpleCache
         val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
-            if (session.mediaType == ContinueMediaType.YOUTUBE) {
+            if (session.mediaType == ContinueMediaType.YOUTUBE || isYouTubeMediaUrl(cand.url)) {
+                // Inclui a reserva do Cine que toca um filme publicado no YouTube.
                 KairoYoutubeDataSource.Factory(httpClient.directOkHttp, cand.headers)
             } else {
                 val httpFactory = OkHttpDataSource.Factory(httpClient.okHttp).apply {
@@ -1140,4 +1141,9 @@ private fun PlayerDrawerEpisodeRow(
         }
         KairoBadge(if (isCurrent) "REPRODUZINDO" else "PLAY", hot = isCurrent)
     }
+}
+
+private fun isYouTubeMediaUrl(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: return false
+    return host.endsWith("googlevideo.com") || host.endsWith("youtube.com")
 }

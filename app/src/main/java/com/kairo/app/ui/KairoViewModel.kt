@@ -55,6 +55,7 @@ import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.TomatoParser
 import com.kairo.app.providers.MangaFilter
 import com.kairo.app.providers.PlutoTvSource
+import com.kairo.app.providers.YouTubeMovieMatcher
 import com.kairo.app.providers.RedeCanaisParser
 import com.kairo.app.providers.WpMangaHelper
 import com.kairo.app.providers.YouTubeParser
@@ -1338,6 +1339,32 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    private suspend fun resolveCineViaYouTube(item: CineItem, episode: CineEpisode): List<VideoStreamCandidate> {
+        if (PlutoTvSource.isPlutoPage(episode.pageUrl)) return emptyList()
+        val cfg = store.settings.value
+        val titles = listOfNotNull(item.title, item.originalTitle).filter { it.isNotBlank() }
+        if (titles.isEmpty()) return emptyList()
+        for (query in YouTubeMovieMatcher.queries(titles, item.year, item.isMovie, episode.seasonNumber, episode.number)) {
+            val videos = app.youtubeProvider.search(query, cfg.youtubeEndpoint, cfg.youtubeMode).videos
+            val pick = YouTubeMovieMatcher.pick(
+                videos = videos,
+                titles = titles,
+                year = item.year,
+                isMovie = item.isMovie,
+                runtimeMinutes = if (item.isMovie) item.runtimeMinutes else null,
+                season = episode.seasonNumber,
+                episode = episode.number,
+            ) ?: continue
+            val streams = app.youtubeProvider.resolveVideoStreams(pick.videoId, cfg.youtubeEndpoint, cfg.youtubeMode)
+            if (streams.isEmpty()) continue
+            KairoDiagnosticLog.record("CINE", "'${item.title}' tocando pelo YouTube ('${pick.title}' · ${pick.channel})")
+            val idx = YouTubeQualityPolicy.selectDefaultVideoIndex(streams, cfg.videoDataSaver)
+            val best = streams.getOrNull(idx) ?: streams.first()
+            return (listOf(best) + streams.filter { it !== best }).map { it.copy(label = "YouTube · ${it.label}") }
+        }
+        return emptyList()
     }
 
     /** Vídeo liberado depois que o usuário passou pela verificação do site no navegador interno. */
@@ -2634,7 +2661,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { t ->
                 KairoDiagnosticLog.record("CINE", "Falha stream '${item.title}'", t)
             }
-            val streams = res.getOrDefault(emptyList())
+            val streams = res.getOrDefault(emptyList()).ifEmpty {
+                // Penúltima reserva: filme/episódio inteiro publicado no YouTube.
+                runCatching { resolveCineViaYouTube(item, episode) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull().orEmpty()
+            }
             val cur = _videoSession.value ?: return@launch
             if (cur.mediaType == ContinueMediaType.CINE && cur.cineEpisode?.id == episode.id) {
                 _videoSession.value = if (streams.isEmpty()) {
