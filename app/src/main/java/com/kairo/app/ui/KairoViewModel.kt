@@ -54,6 +54,7 @@ import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.TomatoParser
 import com.kairo.app.providers.MangaFilter
+import com.kairo.app.providers.PlutoTvSource
 import com.kairo.app.providers.RedeCanaisParser
 import com.kairo.app.providers.WpMangaHelper
 import com.kairo.app.providers.YouTubeParser
@@ -92,6 +93,8 @@ data class VideoPlayerSession(
     val isMinimized: Boolean = false,
     val failoverAttempted: Boolean = false,
     val error: String? = null,
+    /** Cine: página para o usuário abrir e passar pela verificação do site (última reserva). */
+    val verifyPageUrl: String? = null,
 )
 
 data class MangaReaderSession(
@@ -241,7 +244,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     // Tab Data: Cine (Filmes & Séries via RedeCanais)
     private val _cineCatalog = MutableStateFlow<List<CineItem>>(emptyList())
     val cineCatalog: StateFlow<List<CineItem>> = _cineCatalog.asStateFlow()
-    val cineCategories: List<CineCategory> = RedeCanaisParser.CATEGORIES
+    val cineCategories: List<CineCategory> = RedeCanaisParser.CATEGORIES + PlutoTvSource.CATEGORY
     private val _selectedCineCategoryId = MutableStateFlow("all")
     val selectedCineCategoryId: StateFlow<String> = _selectedCineCategoryId.asStateFlow()
     private val _cineLoading = MutableStateFlow(false)
@@ -1335,6 +1338,20 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    /** Vídeo liberado depois que o usuário passou pela verificação do site no navegador interno. */
+    fun onVerifiedStream(candidate: VideoStreamCandidate) {
+        val cur = _videoSession.value ?: return
+        if (cur.mediaType != ContinueMediaType.CINE) return
+        KairoDiagnosticLog.record("CINE", "Vídeo liberado via verificação manual · '${cur.title}'")
+        _videoSession.value = cur.copy(
+            streams = listOf(candidate),
+            selectedStreamIdx = 0,
+            isLoading = false,
+            error = null,
+            verifyPageUrl = null,
+        )
     }
 
     fun selectVideoStream(index: Int) {
@@ -2621,7 +2638,22 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val cur = _videoSession.value ?: return@launch
             if (cur.mediaType == ContinueMediaType.CINE && cur.cineEpisode?.id == episode.id) {
                 _videoSession.value = if (streams.isEmpty()) {
-                    cur.copy(isLoading = false, error = "Não foi possível extrair o vídeo deste título agora.")
+                    val verifyUrl = app.cineProvider.verificationPageUrl(
+                        pageUrl = episode.pageUrl,
+                        imdbId = item.imdbId,
+                        isMovie = item.isMovie,
+                        season = episode.seasonNumber,
+                        episode = episode.number,
+                    )
+                    cur.copy(
+                        isLoading = false,
+                        error = if (verifyUrl != null) {
+                            "As fontes automáticas não têm este título. Dá para tentar pelos servidores com verificação."
+                        } else {
+                            "Não foi possível extrair o vídeo deste título agora."
+                        },
+                        verifyPageUrl = verifyUrl,
+                    )
                 } else {
                     cur.copy(streams = streams, isLoading = false, error = null)
                 }

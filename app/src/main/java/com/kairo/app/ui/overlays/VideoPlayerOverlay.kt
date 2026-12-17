@@ -128,6 +128,7 @@ import com.kairo.app.model.CineEpisode
 import com.kairo.app.model.ContinueMediaType
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaReadingMode
+import com.kairo.app.model.VideoStreamCandidate
 import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.ui.MangaReaderSession
 import com.kairo.app.ui.VideoPlayerSession
@@ -163,8 +164,10 @@ fun VideoPlayerOverlay(
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
     onPlayNextEpisode: (AnimeEpisode) -> Unit,
     onPlayNextCineEpisode: (CineEpisode) -> Unit = {},
+    onVerifiedStream: (VideoStreamCandidate) -> Unit = {},
     onClose: () -> Unit,
 ) {
+    var verifyDialogUrl by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val activity = context as? Activity
     val accent = LocalKairoAccent.current
@@ -624,9 +627,24 @@ fun VideoPlayerOverlay(
                             onSelectStream(nextIdx)
                         }
                     }
+                    session.verifyPageUrl?.let { url ->
+                        KairoActionChip("ABRIR COM VERIFICAÇÃO", accentActive = true) { verifyDialogUrl = url }
+                    }
                     KairoActionChip("FECHAR", onClick = onClose)
                 }
             }
+        }
+
+        verifyDialogUrl?.let { url ->
+            VerifiedPlayerDialog(
+                pageUrl = url,
+                referer = "https://boraassistir.com/",
+                onCaptured = { cand ->
+                    verifyDialogUrl = null
+                    onVerifiedStream(cand)
+                },
+                onDismiss = { verifyDialogUrl = null },
+            )
         }
 
         // AniSkip floating chip (hidden when compact PiP or mini window is active)

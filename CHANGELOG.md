@@ -6,7 +6,9 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
 ### Novidades
 - **Música — reserva pelo SoundCloud:** se YouTube, JioSaavn e servidores próprios falharem, o app procura a faixa completa no SoundCloud (API pública). O casamento é estrito: duração dentro de ±6 s, nada de prévias de 30 s, remix, cover, *sped up* ou ao vivo que o pedido não tenha. Sem correspondência confiável, não toca nada em vez de tocar a música errada. Em teste com 14 músicas, 9 foram encontradas e nenhuma veio errada.
-- **Ajustes → Saúde das fontes:** inclui o SoundCloud.
+- **Cine — Pluto TV (grátis e legal):** nova categoria "Pluto TV · Grátis" com ~3.100 filmes e séries dublados do catálogo brasileiro da Pluto TV, sem conta. As buscas do Cine também mostram até 8 resultados da Pluto TV no fim da lista.
+- **Cine — "Abrir com verificação" (última reserva):** quando nenhuma fonte automática tem o título, o player oferece abrir a página do Plenoflu num navegador interno. O próprio usuário escolhe o servidor e confirma a verificação do site; quando o vídeo começa, ele passa para o player do KAIRO. O app não resolve nem contorna captcha: só observa o endereço do vídeo depois da verificação. Pop-ups e trocas de página por anúncios ficam bloqueados.
+- **Ajustes → Saúde das fontes:** inclui o SoundCloud e a Pluto TV.
 
 ### Correções
 - **Cine — catálogo alternativo:** quando o vaiquecol não tem um título que o Plenoflu lista (ex.: *Misery*), o app procura o mesmo filme ou episódio no RedeCanais pelo nome e ano exato (ex.: "Louca Obsessão", 1990) antes de desistir.
@@ -14,6 +16,7 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 ### Investigado e descartado
 - Instâncias públicas de Piped/Invidious: as 14 testadas estavam fora do ar ou recusando acesso (dez/2026).
 - Servidores superflix, streambetter e vidsrc do Plenoflu: exigem captcha.
+- Varredura de players brasileiros (dez/2026): WarezCDN, PlayerFlix, Pobreflix e EmbedFlix estão fora do ar ou com domínio à venda/estacionado; Megacineon e BoraAssistir usam só o Plenoflu. Internet Archive tem só 4 filmes em português.
 
 ## [1.5.3] — 2026-12-17
 

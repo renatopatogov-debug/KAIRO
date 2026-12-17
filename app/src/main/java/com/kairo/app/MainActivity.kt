@@ -1002,6 +1002,7 @@ private fun KairoRootScreen(
                 onSelectStream = { viewModel.selectVideoStream(it) },
                 onRequestFailover = { viewModel.requestAnimeFailoverStreams() },
                 onSaveProgress = { pos, dur -> viewModel.saveVideoProgress(pos, dur) },
+                onVerifiedStream = { viewModel.onVerifiedStream(it) },
                 onPlayNextEpisode = { nextEp ->
                     session.anime?.let { anime ->
                         viewModel.playAnimeEpisode(anime, nextEp, session.animeEpisodesList)

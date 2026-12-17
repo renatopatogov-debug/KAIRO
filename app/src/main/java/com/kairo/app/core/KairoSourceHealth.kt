@@ -42,6 +42,7 @@ class KairoSourceHealth(
             add(Probe("CINE", "RedeCanais") { cine.probeRedeCanais(redecanaisEndpoint) })
             add(Probe("CINE", "Plenoflu → vaiquecol") { cine.probePlenoflu() })
             add(Probe("CINE", "Catálogo alternativo (Cinemeta)") { cine.probeCinemeta() })
+            add(Probe("CINE", "Pluto TV (grátis)") { cine.probePluto() })
         }
         val results = coroutineScope {
             probes.map { probe -> async { runProbe(probe) } }.awaitAll()

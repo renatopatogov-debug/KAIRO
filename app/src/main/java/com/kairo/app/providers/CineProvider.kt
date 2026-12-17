@@ -959,7 +959,7 @@ class CineProvider(private val http: KairoHttpClient) {
         )
         .build()
 
-    fun categories(): List<CineCategory> = RedeCanaisParser.CATEGORIES
+    fun categories(): List<CineCategory> = RedeCanaisParser.CATEGORIES + PlutoTvSource.CATEGORY
 
     fun resetSessionHost() {
         discoveredLiveBaseUrl = null
@@ -1054,6 +1054,7 @@ class CineProvider(private val http: KairoHttpClient) {
         category: CineCategory,
         endpointOverride: String,
     ): List<CineItem> {
+        if (category.id == PlutoTvSource.CATEGORY_ID) return loadPlutoCatalog()
         val primary = attempt { loadRedeCanaisCatalog(category, endpointOverride) }
         primary.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         val fallback = attempt { loadCinemetaCatalog(category) }.getOrNull().orEmpty()
@@ -1125,12 +1126,16 @@ class CineProvider(private val http: KairoHttpClient) {
         limit: Int = 24,
     ): List<CineItem> {
         if (query.isBlank()) return emptyList()
-        val primary = attempt { searchRedeCanais(query, endpointOverride, limit) }
-        primary.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val fallback = attempt { searchCinemeta(query, limit) }.getOrNull().orEmpty()
-        if (fallback.isNotEmpty()) return fallback
-        primary.exceptionOrNull()?.let { throw it }
-        return emptyList()
+        // O Pluto TV roda em paralelo: entra no fim da lista como opção gratuita e legal.
+        return coroutineScope {
+            val pluto = async { attempt { searchPluto(query) }.getOrNull().orEmpty().take(PLUTO_SEARCH_EXTRA) }
+            val primary = attempt { searchRedeCanais(query, endpointOverride, limit) }
+            val main = primary.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: attempt { searchCinemeta(query, limit) }.getOrNull().orEmpty()
+            val merged = (main + pluto.await()).distinctBy { it.id }
+            if (merged.isEmpty()) primary.exceptionOrNull()?.let { throw it }
+            merged
+        }
     }
 
     private suspend fun searchRedeCanais(
@@ -1160,6 +1165,9 @@ class CineProvider(private val http: KairoHttpClient) {
     ): CineDetailData {
         if (CinemetaFallback.isCinemetaItem(item.id) || CinemetaFallback.isCinemetaPage(item.pageUrl)) {
             return fetchCinemetaDetail(item)
+        }
+        if (PlutoTvSource.isPlutoItem(item.id) || PlutoTvSource.isPlutoPage(item.pageUrl)) {
+            return fetchPlutoDetail(item)
         }
         val normalizedKeyBase = if (endpointOverride.isBlank()) "auto" else RedeCanaisParser.normalizeBaseUrl(endpointOverride)
         val cacheKey = "cine:detail:$normalizedKeyBase:${item.id}"
@@ -1339,6 +1347,9 @@ class CineProvider(private val http: KairoHttpClient) {
         seasonNumber: Int = 1,
         episodeNumber: Int = 1,
     ): List<VideoStreamCandidate> = withContext(Dispatchers.IO) {
+        PlutoTvSource.pageRef(pageUrl)?.let { ref ->
+            return@withContext listOf(resolvePlutoStream(ref))
+        }
         val resolvedImdb = imdbId?.takeIf { it.isNotBlank() } ?: CinemetaFallback.imdbIdFromPage(pageUrl)
         if (CinemetaFallback.isCinemetaPage(pageUrl)) {
             // Título do catálogo alternativo: não existe página no RedeCanais.
@@ -1397,6 +1408,76 @@ class CineProvider(private val http: KairoHttpClient) {
             http.getText(CinemetaFallback.catalogUrl(CinemetaFallback.CatalogRef("movie", "top"))),
         )
         return if (items.isEmpty()) false to "Catálogo vazio" else true to "${items.size} títulos"
+    }
+
+    /**
+     * Página do Plenoflu para a última reserva: o usuário abre num navegador interno, escolhe um
+     * servidor e passa ele mesmo pela verificação do site. `null` quando não há como montar a página.
+     */
+    fun verificationPageUrl(pageUrl: String, imdbId: String?, isMovie: Boolean, season: Int, episode: Int): String? {
+        if (PlutoTvSource.isPlutoPage(pageUrl)) return null
+        val id = imdbId?.takeIf { IMDB_ID_REGEX.matches(it) } ?: CinemetaFallback.imdbIdFromPage(pageUrl) ?: return null
+        val (s, e) = CinemetaFallback.episodeFromPage(pageUrl) ?: (season to episode)
+        return if (isMovie) "https://plenoflu.com/movie/$id" else "https://plenoflu.com/tvshow/$id/$s/$e"
+    }
+
+    /** Diagnóstico: o Pluto TV abre sessão e entrega o catálogo? */
+    suspend fun probePluto(): Pair<Boolean, String> {
+        val items = PlutoTvSource.parseCategoriesItems(http.getText(PlutoTvSource.categoriesUrl(), PlutoTvSource.authHeaders(plutoSession())), 200)
+        return if (items.isEmpty()) false to "Catálogo vazio" else true to "${items.size} títulos"
+    }
+
+    private val PLUTO_SEARCH_EXTRA = 8
+    private val IMDB_ID_REGEX = Regex("""^tt\d{5,10}$""")
+    private val plutoClientId: String = java.util.UUID.randomUUID().toString()
+    @Volatile private var plutoSessionCache: PlutoTvSource.Session? = null
+
+    /** Sessão anônima do Pluto TV (sem conta), renovada antes do JWT vencer. */
+    private suspend fun plutoSession(): PlutoTvSource.Session {
+        plutoSessionCache?.takeIf { it.expiresAtMs > System.currentTimeMillis() }?.let { return it }
+        val fresh = PlutoTvSource.parseBoot(http.getText(PlutoTvSource.bootUrl(plutoClientId)))
+            ?: throw IllegalStateException("Pluto TV não abriu sessão.")
+        plutoSessionCache = fresh
+        return fresh
+    }
+
+    private suspend fun plutoGet(url: String): String = http.getText(url, PlutoTvSource.authHeaders(plutoSession()))
+
+    private suspend fun loadPlutoCatalog(): List<CineItem> =
+        http.cached("cine:pluto:cat", 60 * 60_000L) {
+            PlutoTvSource.parseCategoriesItems(plutoGet(PlutoTvSource.categoriesUrl())).takeIf { it.isNotEmpty() }
+        } ?: throw IllegalStateException("Pluto TV indisponível agora.")
+
+    private suspend fun searchPluto(query: String): List<CineItem> {
+        val q = query.trim()
+        if (q.length < 2) return emptyList()
+        return http.cached("cine:pluto:search:${q.lowercase()}", 10 * 60_000L) {
+            val ids = PlutoTvSource.parseSearchIds(plutoGet(PlutoTvSource.searchUrl(q))).take(PLUTO_SEARCH_EXTRA)
+            if (ids.isEmpty()) null
+            else PlutoTvSource.parseItems(plutoGet(PlutoTvSource.itemsUrl(ids))).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+    }
+
+    private suspend fun fetchPlutoDetail(item: CineItem): CineDetailData {
+        val ref = PlutoTvSource.pageRef(item.pageUrl) ?: throw IllegalStateException("Título do Pluto TV inválido.")
+        if (ref.isMovie) {
+            return PlutoTvSource.movieDetail(item) ?: throw IllegalStateException("Filme do Pluto TV inválido.")
+        }
+        return http.cached("cine:pluto:series:${ref.contentId}", 60 * 60_000L) {
+            PlutoTvSource.parseSeriesDetail(plutoGet(PlutoTvSource.seasonsUrl(ref.contentId)), item)
+        } ?: throw IllegalStateException("Série indisponível no Pluto TV agora.")
+    }
+
+    private suspend fun resolvePlutoStream(ref: PlutoTvSource.PageRef): VideoStreamCandidate {
+        val episodeId = if (ref.isMovie) ref.contentId else ref.episodeId
+            ?: throw IllegalStateException("Escolha um episódio para assistir.")
+        val session = plutoSession()
+        return VideoStreamCandidate(
+            label = "${PlutoTvSource.SOURCE_LABEL} · Dublado · HLS",
+            provider = PlutoTvSource.SOURCE_LABEL,
+            url = PlutoTvSource.streamUrl(session, episodeId),
+            isHls = true,
+        )
     }
 
     /** Como [runCatching], mas deixa o cancelamento da coroutine se propagar. */
