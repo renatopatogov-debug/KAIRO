@@ -71,6 +71,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +87,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -120,6 +123,8 @@ import androidx.media3.ui.PlayerView
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoYoutubeDataSource
@@ -145,6 +150,32 @@ import com.kairo.app.ui.views.KairoActionChip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.io.File
+
+/**
+ * Regras do modo Webtoon (rolagem vertical).
+ *
+ * Coil 3.0.x não limita o tamanho do bitmap: dentro de uma LazyColumn a altura é ilimitada e
+ * cada tira longa seria decodificada na altura total (dezenas de MB, acima do limite de textura
+ * da GPU), o que trava a rolagem rápida e deixa páginas em branco. Por isso cada página é
+ * decodificada no máximo em largura da tela × [MAX_DECODE_HEIGHT_PX] e ocupa uma altura
+ * reservada (proporção conhecida ou estimada) antes mesmo de carregar.
+ */
+internal object WebtoonPagePolicy {
+    /** Proporção largura/altura usada antes da primeira página carregar (página retrato). */
+    const val PLACEHOLDER_RATIO = 0.7f
+
+    /** Altura máxima decodificada; 4096 px cabe no limite de textura de qualquer GPU Android. */
+    const val MAX_DECODE_HEIGHT_PX = 4096
+
+    private const val MIN_RATIO = 0.02f
+    private const val MAX_RATIO = 4f
+
+    /** Proporção largura/altura válida para `Modifier.aspectRatio`, ou `null` se inválida. */
+    fun ratioOf(width: Int, height: Int): Float? {
+        if (width <= 0 || height <= 0) return null
+        return (width.toFloat() / height.toFloat()).coerceIn(MIN_RATIO, MAX_RATIO)
+    }
+}
 
 /* ============================================================================
    1. LEITOR IMERSIVO DE MANGÁ (Esconde barras + HUD ao toque + Áudio Inline)
@@ -172,6 +203,13 @@ fun ImmersiveMangaReaderOverlay(
         if (session.offlineFiles.isNotEmpty()) session.offlineFiles else session.onlinePages
     }
     val totalPages = pageModels.size
+
+    // Webtoon: proporção real de cada página (após carregar) e estimativa para as demais,
+    // para que nenhuma página tenha altura zero durante uma rolagem rápida.
+    val webtoonRatios = remember(pageModels) { mutableStateMapOf<Int, Float>() }
+    var webtoonTypicalRatio by remember(pageModels) { mutableFloatStateOf(WebtoonPagePolicy.PLACEHOLDER_RATIO) }
+    val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
+        .coerceAtLeast(1)
 
     // Hide Android status/nav bars in immersive mode
     DisposableEffect(hudVisible) {
@@ -252,11 +290,29 @@ fun ImmersiveMangaReaderOverlay(
                         key = { idx, _ -> "page_$idx" },
                         contentType = { _, _ -> "manga_page" },
                     ) { idx, model ->
+                        val ratio = webtoonRatios[idx] ?: webtoonTypicalRatio
+                        val request = remember(model, screenWidthPx) {
+                            ImageRequest.Builder(context)
+                                .data(model)
+                                .size(screenWidthPx, WebtoonPagePolicy.MAX_DECODE_HEIGHT_PX)
+                                .scale(Scale.FIT)
+                                .precision(Precision.INEXACT)
+                                .build()
+                        }
                         AsyncImage(
-                            model = model,
+                            model = request,
                             contentDescription = "Página ${idx + 1}",
                             contentScale = ContentScale.FillWidth,
-                            modifier = Modifier.fillMaxWidth(),
+                            onSuccess = { state ->
+                                val img = state.result.image
+                                WebtoonPagePolicy.ratioOf(img.width, img.height)?.let { r ->
+                                    if (webtoonRatios[idx] != r) webtoonRatios[idx] = r
+                                    webtoonTypicalRatio = r
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(ratio),
                         )
                     }
                 }

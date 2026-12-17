@@ -10,6 +10,9 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 - **Backup:** sessão cifrada do Tomato (`kairo_tomato_session.xml`) excluída do backup em nuvem e da transferência entre aparelhos.
 - **`KairoAudioService`:** apps externos conectados à sessão de mídia recebem apenas controles de transporte (play/pause/próxima/anterior/seek); o controle completo fica restrito ao próprio KAIRO e a controladores confiáveis do sistema.
 
+### Correções
+- **Leitor de mangá (modo Webtoon):** rolagem rápida não trava mais nem deixa páginas em branco. Cada página reserva sua altura antes de carregar e é decodificada no máximo na largura da tela × 4096 px (o Coil 3.0 não limita o tamanho do bitmap; tiras longas estouravam memória e o limite de textura da GPU).
+
 ### Manutenção
 - Arquivos de UI muito grandes divididos por tela (`HomeTabView`, `YouTubeTabView`, `OtakuTabsViews`, `MusicDetailOverlays`, `SettingsOverlay`, `AnimeDetailOverlay`, `MangaDetailOverlay`, `MangaReaderOverlay`, `VideoPlayerOverlay`), sem mudança de comportamento.
 - Removidos os operadores `!!` restantes (`AnimeProvider`, `MangasTabView`).

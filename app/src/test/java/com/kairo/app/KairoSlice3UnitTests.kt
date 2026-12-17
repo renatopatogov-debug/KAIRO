@@ -41,6 +41,7 @@ import com.kairo.app.providers.YouTubeParser
 import com.kairo.app.providers.YouTubeProvider
 import com.kairo.app.providers.YouTubeQualityPolicy
 import com.kairo.app.providers.YtmCatalogParser
+import com.kairo.app.ui.overlays.WebtoonPagePolicy
 import com.kairo.app.core.KairoJson
 import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
@@ -152,6 +153,21 @@ class KairoSlice3UnitTests {
         assertTrue(AppUpdateVersionPolicy.signersCompatible(setOf("a", "b"), setOf("b")))
         assertTrue(AppUpdateVersionPolicy.signersCompatible(setOf("a"), emptySet()))
         assertFalse(AppUpdateVersionPolicy.signersCompatible(setOf("a"), setOf("z")))
+    }
+
+    // ==================== WebtoonPagePolicy ====================
+
+    @Test
+    fun `WebtoonPagePolicy keeps reserved heights valid and decode height GPU-safe`() {
+        assertEquals(0.5f, WebtoonPagePolicy.ratioOf(800, 1600)!!, 0.0001f)
+        // Tira muito longa (800x40000) continua com proporção positiva para aspectRatio().
+        val tall = WebtoonPagePolicy.ratioOf(800, 40_000)
+        assertNotNull(tall)
+        assertTrue(tall!! > 0f)
+        assertNull(WebtoonPagePolicy.ratioOf(0, 1200))
+        assertNull(WebtoonPagePolicy.ratioOf(800, 0))
+        assertTrue(WebtoonPagePolicy.PLACEHOLDER_RATIO > 0f)
+        assertTrue(WebtoonPagePolicy.MAX_DECODE_HEIGHT_PX <= 4096)
     }
 
     // ==================== YoutubeChunkRangePlanner ====================
