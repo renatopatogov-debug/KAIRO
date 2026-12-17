@@ -11,6 +11,7 @@ import com.kairo.app.model.CineEpisode
 import com.kairo.app.model.CineItem
 import com.kairo.app.model.CineSeason
 import com.kairo.app.model.VideoStreamCandidate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -995,10 +996,14 @@ class CineProvider(private val http: KairoHttpClient) {
         val candidates = candidateBases(endpointOverride)
         var firstErr: Throwable? = null
         for (base in candidates) {
-            val res = runCatching { block(base) }
-            if (res.isSuccess) return res.getOrThrow()
-            val err = res.exceptionOrNull()
-            if (firstErr == null && err != null) firstErr = err
+            try {
+                return block(base)
+            } catch (c: CancellationException) {
+                // Tela fechada / requisição cancelada: não continua tentando os outros espelhos.
+                throw c
+            } catch (e: Exception) {
+                if (firstErr == null) firstErr = e
+            }
         }
         throw (firstErr ?: IllegalStateException("Nenhum espelho do RedeCanais respondeu."))
     }
@@ -1262,6 +1267,7 @@ class CineProvider(private val http: KairoHttpClient) {
         val primaryAttempt = runCatching {
             resolveRedeCanaisStreams(pageUrl, endpointOverride, audioPref)
         }
+        (primaryAttempt.exceptionOrNull() as? CancellationException)?.let { throw it }
         val primary = primaryAttempt.getOrNull().orEmpty()
         if (primary.isNotEmpty()) return@withContext primary
 

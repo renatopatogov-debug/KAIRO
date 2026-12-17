@@ -194,6 +194,29 @@ class KairoCoreAndParsersTest {
     }
 
     @Test
+    fun `HifiMusicHelper reads millisecond durations from Monochrome-style search and still matches`() {
+        // Formato real de apiv2.monochrome.st/default/search/tracks (duration em ms).
+        val raw = """
+            {"tracks":[
+              {"artistNames":["Luis Fonsi","Daddy Yankee"],"duration":229360,"id":"156920592019402752",
+               "isrc":"USUM71607007","playable":true,"title":"Despacito","trackId":"156920592019402752"},
+              {"artistNames":["Luis Fonsi"],"duration":228546,"id":"166710136962748416","playable":false,
+               "title":"Despacito","trackId":"166710136962748416"}
+            ]}
+        """.trimIndent()
+        val songs = HifiMusicHelper.parseHifiRestSongs(raw)
+        assertEquals(1, songs.size)
+        assertEquals(229L, songs[0].durationSec)
+        val best = HifiMusicHelper.pickBestMatch("Despacito", "Luis Fonsi", songs, targetDurationSec = 229L)
+        assertEquals("156920592019402752", best?.id)
+
+        assertEquals(0L, HifiMusicHelper.normalizeDurationSec(-5L))
+        assertEquals(245L, HifiMusicHelper.normalizeDurationSec(245L))
+        assertEquals(36_000L, HifiMusicHelper.normalizeDurationSec(36_000L))
+        assertEquals(60L, HifiMusicHelper.normalizeDurationSec(60_000L))
+    }
+
+    @Test
     fun `KairoCleartextPolicy keeps LAN http and upgrades public hosts to https`() {
         assertTrue(KairoCleartextPolicy.isLocalHost("localhost"))
         assertTrue(KairoCleartextPolicy.isLocalHost("127.0.0.1"))

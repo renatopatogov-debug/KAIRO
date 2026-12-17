@@ -13,6 +13,7 @@ import com.kairo.app.model.MusicSearchFilter
 import com.kairo.app.model.MusicTrack
 import com.kairo.app.model.PodcastEpisode
 import com.kairo.app.model.PodcastShow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -581,10 +582,22 @@ object HifiMusicHelper {
                 ?: o["suffix"]?.jsonPrimitive?.contentOrNull?.lowercase()
                 ?: "flac"
             val br = o["bitRate"]?.jsonPrimitive?.intOrNull ?: 1411
-            val dur = o["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+            val dur = normalizeDurationSec(o["duration"]?.jsonPrimitive?.longOrNull ?: 0L)
             HifiTrackMatch(id = id, title = title, artist = artist, suffix = quality, bitRateKbps = br, directStreamUrl = direct, durationSec = dur)
         }
     }
+
+    /**
+     * Alguns servidores (ex.: Monochrome/Tidal) devolvem `duration` em milissegundos.
+     * Nenhuma faixa passa de 10 h, então valores acima disso são tratados como ms.
+     */
+    fun normalizeDurationSec(raw: Long): Long = when {
+        raw <= 0L -> 0L
+        raw > MAX_TRACK_SECONDS -> raw / 1000L
+        else -> raw
+    }
+
+    private const val MAX_TRACK_SECONDS = 36_000L
 
     fun decodeBase64ManifestText(rawManifest: String): String {
         val cleaned = rawManifest.trim()
@@ -1294,7 +1307,7 @@ class MusicProvider(
                             val channel = Channel<ResolvedAudioStream?>(activeHosts.size)
                             val jobs = activeHosts.map { publicHost ->
                                 launch {
-                                    val res = runCatching {
+                                    val res = try {
                                         resolveViaHifiServer(
                                             endpoint = publicHost,
                                             trackTitle = matchTitle,
@@ -1304,7 +1317,12 @@ class MusicProvider(
                                             isrc = deezerMeta?.isrc,
                                             timeoutMs = 2_200L,
                                         )
-                                    }.getOrNull()
+                                    } catch (c: CancellationException) {
+                                        // Outro host venceu a corrida ou o tempo acabou: não é falha deste host.
+                                        throw c
+                                    } catch (e: Exception) {
+                                        null
+                                    }
                                     if (res == null) {
                                         publicHifiCooldownUntilMs[publicHost] = now + PUBLIC_HIFI_COOLDOWN_MS
                                     }

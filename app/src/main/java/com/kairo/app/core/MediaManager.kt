@@ -143,8 +143,11 @@ class MediaManager(
                         // Auto-refresh expired/IP-changed googlevideo URL once before surfacing error
                         if (curTrack != null && retriedTrackId != curTrack.id && !coordinator.state.isPlayingOfflineFile) {
                             retriedTrackId = curTrack.id
+                            // Retoma do ponto onde parou (URL expirada após pausa longa, troca de rede etc.)
+                            val resumeAtMs = controller?.currentPosition?.takeIf { it > 0L }
+                                ?: _progress.value.positionMs
                             musicProvider.invalidateAudioCache(curTrack.id)
-                            loadAndStartTrack(curTrack)
+                            loadAndStartTrack(curTrack, initialPositionMs = resumeAtMs)
                         } else {
                             _state.value = coordinator.setError("Falha ao reproduzir áudio: ${error.errorCodeName}")
                         }

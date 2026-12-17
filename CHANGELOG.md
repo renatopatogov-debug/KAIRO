@@ -12,6 +12,9 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
 ### Correções
 - **Leitor de mangá (modo Webtoon):** rolagem rápida não trava mais nem deixa páginas em branco. Cada página reserva sua altura antes de carregar e é decodificada no máximo na largura da tela × 4096 px (o Coil 3.0 não limita o tamanho do bitmap; tiras longas estouravam memória e o limite de textura da GPU).
+- **Música — retomada após erro:** quando a URL de áudio expira (pausa longa, troca de rede), a nova tentativa automática continua do ponto onde parou em vez de reiniciar a faixa.
+- **Música — HiFi:** durações em milissegundos (formato Monochrome/Tidal) eram lidas como segundos e todos os candidatos eram descartados; agora são normalizadas. Hosts públicos mais lentos não entram mais em *cooldown* só por perderem a corrida para outro host.
+- **Cine:** fechar a tela durante o carregamento não dispara mais tentativas em todos os espelhos nem o fallback Plenoflu (o cancelamento era engolido).
 
 ### Manutenção
 - Arquivos de UI muito grandes divididos por tela (`HomeTabView`, `YouTubeTabView`, `OtakuTabsViews`, `MusicDetailOverlays`, `SettingsOverlay`, `AnimeDetailOverlay`, `MangaDetailOverlay`, `MangaReaderOverlay`, `VideoPlayerOverlay`), sem mudança de comportamento.
