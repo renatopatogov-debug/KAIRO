@@ -30,6 +30,7 @@ object CinemetaFallback {
     private val IMDB_ID_REGEX = Regex("""^tt\d{5,10}$""")
     private val IMDB_PAGE_REGEX = Regex("""imdb\.com/title/(tt\d{5,10})""", RegexOption.IGNORE_CASE)
     private val YEAR_REGEX = Regex("""(\d{4})""")
+    private val PLENO_TITLE_REGEX = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
 
     data class CatalogRef(val type: String, val path: String)
 
@@ -66,9 +67,37 @@ object CinemetaFallback {
      * diferir (ex.: "Misery" × "Louca Obsessão"), então o critério é o ano exato, na ordem de
      * relevância da busca. Sem ano conhecido, não arrisca.
      */
-    fun pickRedeCanaisMatch(cards: List<CineItem>, year: Int?): CineItem? {
+    /**
+     * Card do RedeCanais para o mesmo título. Com [titles], exige nome igual (ignorando acento,
+     * caixa e "(Dublado)") e aceita ano ±1, porque o RedeCanais às vezes usa o ano de estreia no Brasil.
+     * Sem [titles], cai no critério antigo: primeiro card do mesmo ano.
+     */
+    fun pickRedeCanaisMatch(cards: List<CineItem>, year: Int?, titles: List<String> = emptyList()): CineItem? {
         if (year == null) return null
-        return cards.firstOrNull { it.year == year && !isCinemetaItem(it.id) }
+        val pool = cards.filterNot { isCinemetaItem(it.id) }
+        val keys = titles.flatMap { titleKeys(it) }.filter { it.length >= 2 }.toSet()
+        if (keys.isEmpty()) return pool.firstOrNull { it.year == year }
+        val sameTitle = pool.filter { card -> titleKeys(card.title).any { it in keys } }
+        return sameTitle.firstOrNull { it.year == year }
+            ?: sameTitle.firstOrNull { y -> y.year != null && kotlin.math.abs(y.year - year) <= 1 }
+    }
+
+    /** Nome normalizado e, quando houver subtítulo ("Pulp Fiction: Tempo de Violência"), só a parte principal. */
+    fun titleKeys(raw: String): List<String> {
+        val clean = YouTubeMovieMatcher.cleanTitle(raw)
+        val full = YouTubeMovieMatcher.key(clean)
+        val main = YouTubeMovieMatcher.key(clean.substringBefore(':').substringBefore(" - "))
+        return listOf(full, main).filter { it.isNotBlank() }.distinct()
+    }
+
+    /** Título em português que o Plenoflu mostra na `<title>` ("Louca Obsessão (1990) - SuperCDN"). */
+    fun parsePlenofluTitle(html: String): String? {
+        val raw = PLENO_TITLE_REGEX.find(html)?.groupValues?.get(1) ?: return null
+        val title = raw.replace("&amp;", "&").replace("&#039;", "'").replace("&quot;", "\"")
+            .replace(Regex("""\s*-\s*SuperCDN\s*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\((19|20)\d{2}\)\s*$"""), "")
+            .trim()
+        return title.takeIf { it.length >= 2 && !it.contains("404") && !it.equals("SuperCDN", ignoreCase = true) }
     }
 
     fun catalogUrl(ref: CatalogRef): String = "$BASE/catalog/${ref.type}/${ref.path}.json"

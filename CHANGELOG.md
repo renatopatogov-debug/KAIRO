@@ -12,7 +12,7 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 - **Ajustes → Saúde das fontes:** inclui o SoundCloud e a Pluto TV.
 
 ### Correções
-- **Cine — catálogo alternativo:** quando o vaiquecol não tem um título que o Plenoflu lista (ex.: *Misery*), o app procura o mesmo filme ou episódio no RedeCanais pelo nome e ano exato (ex.: "Louca Obsessão", 1990) antes de desistir.
+- **Cine — catálogo alternativo:** quando o vaiquecol não tem um título que o Plenoflu lista (ex.: *Misery*), o app procura o mesmo filme ou episódio no RedeCanais antes de desistir. A busca usa primeiro o **nome brasileiro** que o Plenoflu mostra na página ("Louca Obsessão", "A Origem", "Coringa"), depois o nome original, e só aceita um resultado com o mesmo nome e o ano igual (ou ±1). Antes, buscava pelo nome em inglês e conferia só o ano, então podia não achar nada ou pegar o filme errado. Em teste, 3 dos 5 títulos que o vaiquecol não tinha passaram a tocar pelo RedeCanais.
 
 ### Investigado e descartado
 - Instâncias públicas de Piped/Invidious: as 14 testadas estavam fora do ar ou recusando acesso (dez/2026).

@@ -96,4 +96,27 @@ class SoundCloudFallbackTest {
         assertNull(CinemetaFallback.pickRedeCanaisMatch(cards, 2001))
         assertNull(CinemetaFallback.pickRedeCanaisMatch(cards, null))
     }
+
+    @Test
+    fun `RedeCanais match requires the same title when titles are known`() {
+        fun card(id: String, title: String, year: Int?) = CineItem(id = id, title = title, pageUrl = "https://www.redecanais.ca/x_$id.html", year = year)
+        val cards = listOf(
+            card("rc_guard", "A Origem dos Guardiões (Dublado)", 2010),
+            card("rc_ok", "A Origem (Dublado)", 2010),
+        )
+        assertEquals("rc_ok", CinemetaFallback.pickRedeCanaisMatch(cards, 2010, listOf("A Origem", "Inception"))?.id)
+        // Ano de estreia no Brasil um ano depois ainda vale quando o nome é idêntico.
+        assertEquals("rc_ok", CinemetaFallback.pickRedeCanaisMatch(cards, 2009, listOf("A Origem"))?.id)
+        assertNull(CinemetaFallback.pickRedeCanaisMatch(cards, 2010, listOf("Inception")))
+        val pulp = listOf(card("rc_p", "Pulp Fiction (Dublado)", 1994))
+        assertEquals("rc_p", CinemetaFallback.pickRedeCanaisMatch(pulp, 1994, listOf("Pulp Fiction: Tempo de Violência"))?.id)
+    }
+
+    @Test
+    fun `Plenoflu page title gives the Brazilian name`() {
+        assertEquals("Louca Obsessão", CinemetaFallback.parsePlenofluTitle("<html><title>Louca Obsessão (1990) - SuperCDN</title>"))
+        assertEquals("Breaking Bad", CinemetaFallback.parsePlenofluTitle("<title>Breaking Bad (2008) - SuperCDN</title>"))
+        assertNull(CinemetaFallback.parsePlenofluTitle("<title>SuperCDN</title>"))
+        assertNull(CinemetaFallback.parsePlenofluTitle("<html>sem título</html>"))
+    }
 }

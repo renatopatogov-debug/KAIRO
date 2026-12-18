@@ -1545,9 +1545,21 @@ class CineProvider(private val http: KairoHttpClient) {
             imdbId = imdbId,
         )
         val meta = fetchCinemetaDetail(stub).item
-        if (meta.title.isBlank()) return emptyList()
-        val cards = searchRedeCanais(meta.title, endpointOverride, 24)
-        val card = CinemetaFallback.pickRedeCanaisMatch(cards, meta.year) ?: return emptyList()
+        // O Cinemeta dá o nome em inglês ("The Shining"); o RedeCanais é em português. O Plenoflu
+        // mostra o nome brasileiro na página ("O Iluminado"), então ele vem primeiro na busca.
+        val ptTitle = attempt { plenofluPtTitle(imdbId, isMovie) }.getOrNull()
+        val titles = listOfNotNull(ptTitle, meta.title.takeIf { it.isNotBlank() }, meta.originalTitle).distinct()
+        if (titles.isEmpty()) return emptyList()
+        val queries = titles.flatMap { t ->
+            listOf(YouTubeMovieMatcher.cleanTitle(t), YouTubeMovieMatcher.cleanTitle(t).substringBefore(':').trim())
+        }.filter { it.length >= 2 }.distinctBy { it.lowercase() }.take(4)
+        var card: CineItem? = null
+        for (q in queries) {
+            val cards = attempt { searchRedeCanais(q, endpointOverride, 24) }.getOrNull().orEmpty()
+            card = CinemetaFallback.pickRedeCanaisMatch(cards, meta.year, titles)
+            if (card != null) break
+        }
+        if (card == null) return emptyList()
         val detail = fetchDetail(card, endpointOverride)
         val target = if (isMovie) {
             detail.episodes.firstOrNull()
@@ -1557,6 +1569,13 @@ class CineProvider(private val http: KairoHttpClient) {
         KairoDiagnosticLog.record("CINE", "Título alternativo '${meta.title}' tocando via RedeCanais ('${card.title}')")
         return resolveRedeCanaisStreams(target.pageUrl, endpointOverride, audioPref)
     }
+
+    /** Nome brasileiro do título, tirado da `<title>` da página do Plenoflu (cache de 24 h). */
+    private suspend fun plenofluPtTitle(imdbId: String, isMovie: Boolean): String? =
+        http.cached("cine:pleno:title:$imdbId", 24 * 60 * 60_000L) {
+            val url = if (isMovie) "https://plenoflu.com/movie/$imdbId" else "https://plenoflu.com/tvshow/$imdbId/1/1"
+            withContext(Dispatchers.IO) { plenofluGet(url) }?.let { CinemetaFallback.parsePlenofluTitle(it) }
+        }
 
     private suspend fun tmdbIdFor(imdbId: String, isMovie: Boolean): Int? =
         http.cached("cine:cm:tmdb:$imdbId", 24 * 60 * 60_000L) {
