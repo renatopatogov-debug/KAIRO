@@ -4,6 +4,10 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
 ## [Não lançado]
 
+### Usabilidade
+- **Ajustes sem rótulos cortados:** qualidade do áudio, cor de destaque e modo de leitura de mangá agora quebram linha em vez de cortar o texto ("Auto · Padrão (OPUS/AAC)", "Industrial Orange", "Ocidental (LTR)"), incluindo a opção selecionada.
+- **Status de mangá em português:** "completed"/"ongoing" viram "Completo"/"Em andamento" no catálogo, na ficha e no Continuar.
+
 ### Correções (Cine)
 - **"Abrir com verificação" só aparece quando funciona:** antes surgia para qualquer título do catálogo alternativo, mesmo os que o Plenoflu não tem (ex.: *Caveman*), e a página só dizia "conteúdo não disponível". Agora o app confere antes se a página tem servidores. Sem nenhuma fonte, a mensagem diz isso claramente.
 - **Player com erro mais limpo:** o botão de play central e a barra de tempo (00:00 / --:--, ±10 s, velocidade) não aparecem mais quando não há vídeo; o play ficava por cima da mensagem de erro.

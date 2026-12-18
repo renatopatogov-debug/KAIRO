@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.kairo.app.providers.mangaStatusPt
 import com.kairo.app.core.ActiveDownloadItem
 import com.kairo.app.core.AudioSessionState
 import com.kairo.app.core.FailedDownloadItem
@@ -712,7 +713,7 @@ fun MangasTabView(
                 val hasOffline = library.downloadedChapters.any { it.mangaId == manga.id }
                 PosterArtCard(
                     title = manga.title,
-                    subtitle = manga.status ?: (manga.year?.toString() ?: "MangaDex"),
+                    subtitle = mangaStatusPt(manga.status) ?: (manga.year?.toString() ?: "MangaDex"),
                     imageUrl = manga.coverUrl,
                     topLeftBadge = if (hasOffline) "OFFLINE" else "ONLINE",
                     topLeftSaved = hasOffline,

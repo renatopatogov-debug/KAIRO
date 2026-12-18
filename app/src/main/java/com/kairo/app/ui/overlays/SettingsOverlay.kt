@@ -565,9 +565,9 @@ fun SettingsOverlay(
                         fontSize = 12.sp,
                         color = KairoColors.Muted,
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         AudioQuality.entries.forEach { q ->
                             KairoFilterChip(
@@ -797,15 +797,16 @@ fun SettingsOverlay(
                         fontSize = 12.sp,
                         color = KairoColors.Muted,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         KairoAccent.entries.forEach { opt ->
-                            Box(modifier = Modifier.weight(1f)) {
-                                KairoFilterChip(
-                                    label = "● ${opt.label}",
-                                    selected = settings.accent == opt,
-                                    onClick = { onSetAccent(opt) },
-                                )
-                            }
+                            KairoFilterChip(
+                                label = "● ${opt.label}",
+                                selected = settings.accent == opt,
+                                onClick = { onSetAccent(opt) },
+                            )
                         }
                     }
                     Row(
@@ -854,9 +855,9 @@ fun SettingsOverlay(
                         fontSize = 12.sp,
                         color = KairoColors.Muted,
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         MangaReadingMode.entries.forEach { mode ->
                             KairoFilterChip(

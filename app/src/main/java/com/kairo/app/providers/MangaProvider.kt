@@ -1011,3 +1011,13 @@ class MangaProvider(
         } ?: emptyList()
     }
 }
+
+/** Status do MangaDex (inglês) em português para mostrar na tela; desconhecido fica como veio. */
+fun mangaStatusPt(raw: String?): String? = when (raw?.trim()?.lowercase()) {
+    null, "" -> null
+    "ongoing" -> "Em andamento"
+    "completed" -> "Completo"
+    "hiatus" -> "Em hiato"
+    "cancelled" -> "Cancelado"
+    else -> raw.trim()
+}

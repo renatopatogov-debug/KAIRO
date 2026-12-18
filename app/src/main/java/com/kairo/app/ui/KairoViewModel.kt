@@ -3,6 +3,7 @@ package com.kairo.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kairo.app.providers.mangaStatusPt
 import com.kairo.app.BuildConfig
 import com.kairo.app.KairoApplication
 import com.kairo.app.core.HttpException
@@ -2770,7 +2771,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 id = manga.id,
                 mediaType = ContinueMediaType.MANGA,
                 title = manga.title,
-                subtitle = manga.status ?: "Mangá",
+                subtitle = mangaStatusPt(manga.status) ?: "Mangá",
                 coverUrl = manga.coverUrl,
                 source = _selectedManga.value?.takeIf { it.manga.id == manga.id }?.source
                     ?: WpMangaHelper.parseItemId(manga.id)?.first?.sourceId

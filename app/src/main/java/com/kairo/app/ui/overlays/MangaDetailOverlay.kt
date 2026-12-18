@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.kairo.app.providers.mangaStatusPt
 import com.kairo.app.BuildConfig
 import com.kairo.app.core.AppUpdateState
 import com.kairo.app.core.AppUpdateStatus
@@ -243,7 +244,7 @@ fun MangaDetailOverlay(
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(manga.title, fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = KairoColors.Text)
-                        val meta = listOfNotNull(detail.author, manga.status, manga.year?.toString()).joinToString(" · ")
+                        val meta = listOfNotNull(detail.author, mangaStatusPt(manga.status), manga.year?.toString()).joinToString(" · ")
                         if (meta.isNotEmpty()) {
                             Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
                         }
