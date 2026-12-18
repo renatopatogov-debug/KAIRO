@@ -9,6 +9,7 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 - **Status de mangá em português:** "completed"/"ongoing" viram "Completo"/"Em andamento" no catálogo, na ficha e no Continuar.
 
 ### Correções (Cine)
+- **Tela não apaga mais no meio do vídeo:** filmes, séries, animes e YouTube mantêm a tela acesa enquanto tocam (ou carregam para tocar). Pausado, a tela volta a apagar no tempo normal do aparelho.
 - **"Abrir com verificação" só aparece quando funciona:** antes surgia para qualquer título do catálogo alternativo, mesmo os que o Plenoflu não tem (ex.: *Caveman*), e a página só dizia "conteúdo não disponível". Agora o app confere antes se a página tem servidores. Sem nenhuma fonte, a mensagem diz isso claramente.
 - **Player com erro mais limpo:** o botão de play central e a barra de tempo (00:00 / --:--, ±10 s, velocidade) não aparecem mais quando não há vídeo; o play ficava por cima da mensagem de erro.
 - **Tela de verificação:** cabeçalho com fundo próprio e texto legível, fundo escuro enquanto a página carrega (antes ficava uma faixa branca) e ocupação correta da tela.

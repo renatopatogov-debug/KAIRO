@@ -88,6 +88,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -187,6 +188,7 @@ fun VideoPlayerOverlay(
 
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
+
     var positionMs by remember { mutableLongStateOf(session.initialPositionMs) }
     var pendingResumeMs by remember { mutableLongStateOf(session.initialPositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -225,6 +227,16 @@ fun VideoPlayerOverlay(
                 true,
             )
             .build()
+    }
+
+    // O vídeo é desenhado numa superfície própria (sem PlayerView), então nada impedia o Android
+    // de apagar a tela no meio do filme. Mantém acesa só enquanto toca (ou carrega para tocar);
+    // pausado, a tela volta a apagar no tempo normal do aparelho.
+    val hostView = LocalView.current
+    val keepAwake = isPlaying || (isBuffering && exoPlayer.playWhenReady)
+    DisposableEffect(hostView, keepAwake) {
+        hostView.keepScreenOn = keepAwake
+        onDispose { hostView.keepScreenOn = false }
     }
 
     // Lifecycle cleanup on true exit only (stays alive across fullscreen <-> in-app PiP transitions)
