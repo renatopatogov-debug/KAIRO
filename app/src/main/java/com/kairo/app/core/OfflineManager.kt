@@ -179,6 +179,8 @@ object DownloadQueuePolicy {
 /**
  * Pure JVM policy deciding when automatic cache pruning / low-space protection should run.
  */
+private const val STARTUP_MAINTENANCE_DELAY_MS = 8_000L
+
 object SmartCachePolicy {
     const val LOW_DEVICE_FREE_BYTES = 500L * 1024L * 1024L
     const val LOW_STORAGE_MIN_CACHE_BYTES = 24L * 1024L * 1024L
@@ -1041,6 +1043,8 @@ class OfflineManager(
      */
     fun runSmartCacheMaintenance(force: Boolean = false, onComplete: ((freedBytes: Long) -> Unit)? = null) {
         scope.launch {
+            // Na abertura do app a manutenção espera: as primeiras telas e capas têm prioridade de disco.
+            if (!force) delay(STARTUP_MAINTENANCE_DELAY_MS)
             val before = computeStorageStats()
             val now = System.currentTimeMillis()
             cleanStaleTempFiles(now, removeAllUpdates = false)
@@ -1048,28 +1052,31 @@ class OfflineManager(
                 cleanOrphanOfflineFiles(now)
             }
 
-            val stats = computeStorageStats()
+            val cleanedFiles = force || store.settings.value.autoSmartCacheClean
+            val stats = if (cleanedFiles) computeStorageStats() else before
             val cfg = store.settings.value
             val nonUpdateCacheBytes = (stats.cacheBytes - stats.updatesCacheBytes).coerceAtLeast(0L)
             val lowDisk = stats.availableDeviceBytes in 1L until SmartCachePolicy.LOW_DEVICE_FREE_BYTES
             val imageSoftLimit = (cfg.cachePreset.imageMaxMb.toLong() * 1024L * 1024L * 1.4).toLong()
             val httpLimit = cfg.cachePreset.httpMaxMb.toLong() * 1024L * 1024L
-            if (force || SmartCachePolicy.shouldAutoPrune(
+            val prune = force || SmartCachePolicy.shouldAutoPrune(
                     cacheBytes = nonUpdateCacheBytes,
                     availableDeviceBytes = stats.availableDeviceBytes,
                     preset = cfg.cachePreset,
                     autoCleanEnabled = cfg.autoSmartCacheClean,
                 )
-            ) {
+            if (prune) {
                 val protected = KairoBehaviorPolicy.protectedCachePrefixes(store.library.value)
                 evictManagedCaches(
                     clearAllMemory = false,
                     protectedPrefixes = protected,
-                    clearOkHttpDisk = force || stats.httpCacheBytes > httpLimit || lowDisk,
-                    clearCoilDisk = lowDisk || stats.imageCacheBytes > imageSoftLimit,
+                    // OkHttp e Coil já respeitam o próprio limite de disco (LRU): apagar tudo só quando
+                    // o aparelho está sem espaço, senão as capas somem e voltam a ser baixadas.
+                    clearOkHttpDisk = force || lowDisk || stats.httpCacheBytes > httpLimit * 2,
+                    clearCoilDisk = lowDisk || stats.imageCacheBytes > imageSoftLimit * 2,
                 )
             }
-            val after = computeStorageStats()
+            val after = if (prune) computeStorageStats() else stats
             _storageStats.value = after
             onComplete?.invoke((before.usedBytes - after.usedBytes).coerceAtLeast(0L))
         }
@@ -1105,7 +1112,9 @@ class OfflineManager(
         }
         runCatching {
             val loader = SingletonImageLoader.get(context)
-            if (clearAllMemory || clearCoilDisk) {
+            // A memória só é limpa a pedido do usuário: limpar por causa do disco fazia as capas
+            // da tela piscarem e recarregarem.
+            if (clearAllMemory) {
                 loader.memoryCache?.clear()
             }
             if (clearCoilDisk) {

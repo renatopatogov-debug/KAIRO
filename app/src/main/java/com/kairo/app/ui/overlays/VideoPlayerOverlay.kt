@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -368,6 +369,7 @@ fun VideoPlayerOverlay(
     // Ticker for progress bar, AniSkip check & periodic save
     LaunchedEffect(exoPlayer) {
         var tickCount = 0
+        var wasPlaying = exoPlayer.isPlaying
         while (isActive) {
             val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             positionMs = curPos
@@ -376,22 +378,32 @@ fun VideoPlayerOverlay(
             }
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tickCount++
-            if (tickCount % 10 == 0 && durationMs > 0L) {
+            // Salvar mexe na biblioteca, o que redesenha a tela principal atrás do player: a cada
+            // 15 s basta, e na hora em que o vídeo é pausado (fechar também salva, no onDispose).
+            val playingNow = exoPlayer.isPlaying
+            val justPaused = wasPlaying && !playingNow
+            wasPlaying = playingNow
+            if (durationMs > 0L && (tickCount % 30 == 0 || justPaused)) {
                 onSaveProgress(positionMs, durationMs)
             }
             delay(500)
         }
     }
 
-    val posSec = positionMs / 1000.0
-    val activeSkip = remember(posSec, session.skipTimes) {
-        val skips = session.skipTimes ?: return@remember null
-        when {
+    // derivedStateOf: a posição muda a cada 500 ms, mas o player só se redesenha quando o botão
+    // de pular aparece ou some (antes a tela inteira se refazia duas vezes por segundo).
+    val currentSkipTimes by rememberUpdatedState(session.skipTimes)
+    val activeSkip by remember {
+        derivedStateOf {
+            val posSec = positionMs / 1000.0
+            val skips = currentSkipTimes ?: return@derivedStateOf null
+            when {
             skips.op != null && posSec in skips.op.startTimeSec..skips.op.endTimeSec ->
                 "PULAR ABERTURA →" to (skips.op.endTimeSec * 1000L).toLong()
             skips.ed != null && posSec in skips.ed.startTimeSec..skips.ed.endTimeSec ->
                 "PULAR ENCERRAMENTO →" to (skips.ed.endTimeSec * 1000L).toLong()
-            else -> null
+                else -> null
+            }
         }
     }
 
@@ -589,16 +601,12 @@ fun VideoPlayerOverlay(
                     }
                 }
 
-                val miniProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                if (miniProgress > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth(miniProgress)
-                            .height(2.dp)
-                            .background(accent),
-                    )
-                }
+                MiniProgressLine(
+                    position = { positionMs },
+                    duration = { durationMs },
+                    color = accent,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
             }
         }
 
@@ -649,7 +657,8 @@ fun VideoPlayerOverlay(
         }
 
         // AniSkip floating chip (hidden when compact PiP or mini window is active)
-        if (activeSkip != null && !isInPipMode && !isMiniInApp) {
+        val skipChip = activeSkip
+        if (skipChip != null && !isInPipMode && !isMiniInApp) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -657,12 +666,12 @@ fun VideoPlayerOverlay(
                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(accent)
-                    .clickable { exoPlayer.seekTo(activeSkip.second) }
+                    .clickable { exoPlayer.seekTo(skipChip.second) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = activeSkip.first,
+                    text = skipChip.first,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
@@ -822,29 +831,18 @@ fun VideoPlayerOverlay(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (durationMs > 0L) {
-                    Slider(
-                        value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                        onValueChange = { exoPlayer.seekTo(it.toLong()) },
-                        valueRange = 0f..durationMs.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = accent,
-                            activeTrackColor = accent,
-                            inactiveTrackColor = KairoColors.LineStrong,
-                        ),
-                    )
-                }
+                VideoSeekBar(
+                    position = { positionMs },
+                    duration = { durationMs },
+                    accent = accent,
+                    onSeek = { exoPlayer.seekTo(it) },
+                )
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "${YouTubeParser.formatDuration(positionMs / 1000L).ifEmpty { "00:00" }} / ${YouTubeParser.formatDuration(durationMs / 1000L).ifEmpty { "--:--" }}",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        color = KairoColors.Muted,
-                    )
+                    VideoTimeLabel(position = { positionMs }, duration = { durationMs })
 
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1146,4 +1144,46 @@ private fun PlayerDrawerEpisodeRow(
 private fun isYouTubeMediaUrl(url: String): Boolean {
     val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: return false
     return host.endsWith("googlevideo.com") || host.endsWith("youtube.com")
+}
+
+// Os três abaixo leem a posição por lambda: só eles se redesenham a cada atualização do player.
+
+@Composable
+private fun MiniProgressLine(position: () -> Long, duration: () -> Long, color: Color, modifier: Modifier = Modifier) {
+    val dur = duration()
+    val fraction = if (dur > 0L) (position().toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+    if (fraction > 0f) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth(fraction)
+                .height(2.dp)
+                .background(color),
+        )
+    }
+}
+
+@Composable
+private fun VideoSeekBar(position: () -> Long, duration: () -> Long, accent: Color, onSeek: (Long) -> Unit) {
+    val dur = duration()
+    if (dur <= 0L) return
+    Slider(
+        value = position().toFloat().coerceIn(0f, dur.toFloat()),
+        onValueChange = { onSeek(it.toLong()) },
+        valueRange = 0f..dur.toFloat(),
+        colors = SliderDefaults.colors(
+            thumbColor = accent,
+            activeTrackColor = accent,
+            inactiveTrackColor = KairoColors.LineStrong,
+        ),
+    )
+}
+
+@Composable
+private fun VideoTimeLabel(position: () -> Long, duration: () -> Long) {
+    Text(
+        text = "${YouTubeParser.formatDuration(position() / 1000L).ifEmpty { "00:00" }} / ${YouTubeParser.formatDuration(duration() / 1000L).ifEmpty { "--:--" }}",
+        fontFamily = JetBrainsMonoFamily,
+        fontSize = 11.sp,
+        color = KairoColors.Muted,
+    )
 }

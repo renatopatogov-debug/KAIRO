@@ -316,7 +316,8 @@ class MediaManager(
         val dur = ctrl.duration.takeIf { it > 0L } ?: coordinator.state.durationMs
         val pos = if (forceCompleted && dur > 0L) dur else ctrl.currentPosition.coerceAtLeast(0L)
         if (!PodcastProgressPolicy.shouldPersistProgress(track.source, dur)) return
-        if (!force && kotlin.math.abs(pos - lastSavedPodcastPosMs) < 5_000L) return
+        // 15 s: cada gravação mexe na biblioteca (e redesenha a tela principal); pausar/fechar força.
+        if (!force && kotlin.math.abs(pos - lastSavedPodcastPosMs) < 15_000L) return
         lastSavedPodcastPosMs = pos
         store.savePodcastProgress(track.id, pos, dur)
     }
