@@ -2,7 +2,7 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
-## [Não lançado]
+## [1.5.4] — 2026-12-18
 
 ### Novidades
 - **Música — reserva pelo SoundCloud:** se YouTube, JioSaavn e servidores próprios falharem, o app procura a faixa completa no SoundCloud (API pública). O casamento é estrito: duração dentro de ±6 s, nada de prévias de 30 s, remix, cover, *sped up* ou ao vivo que o pedido não tenha. Sem correspondência confiável, não toca nada em vez de tocar a música errada. Em teste com 14 músicas, 9 foram encontradas e nenhuma veio errada.
