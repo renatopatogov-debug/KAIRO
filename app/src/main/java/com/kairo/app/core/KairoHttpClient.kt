@@ -1,7 +1,10 @@
 package com.kairo.app.core
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -28,59 +31,116 @@ val KairoJson = Json {
     encodeDefaults = true
 }
 
+/**
+ * Cache em memória com validade (TTL) e remoção LRU: quando lota, sai primeiro o que venceu e depois
+ * o item usado há mais tempo, nunca um item qualquer (o catálogo aberto na tela fica).
+ */
 class TtlMemoryCache(private val maxEntries: Int = 300) {
     private data class Entry(val value: Any, val expiresAtMs: Long)
-    private val map = ConcurrentHashMap<String, Entry>()
+    // accessOrder = true: cada get() move a entrada para o fim, então a mais antiga é a menos usada.
+    private val map = LinkedHashMap<String, Entry>(64, 0.75f, true)
+    private val lock = Any()
+
+    val size: Int get() = synchronized(lock) { map.size }
 
     @Suppress("UNCHECKED_CAST")
     fun <T : Any> get(key: String): T? {
-        val entry = map[key] ?: return null
-        if (System.currentTimeMillis() > entry.expiresAtMs) {
-            map.remove(key)
-            return null
+        synchronized(lock) {
+            val entry = map[key] ?: return null
+            if (System.currentTimeMillis() > entry.expiresAtMs) {
+                map.remove(key)
+                return null
+            }
+            return entry.value as? T
         }
-        return entry.value as? T
     }
 
     fun <T : Any> put(key: String, value: T, ttlMs: Long) {
-        if (map.size >= maxEntries) {
+        synchronized(lock) {
             val now = System.currentTimeMillis()
-            map.entries.removeIf { it.value.expiresAtMs < now }
-            if (map.size >= maxEntries) {
-                map.keys.take(maxEntries / 4).forEach { map.remove(it) }
+            if (!map.containsKey(key) && map.size >= maxEntries) {
+                map.entries.removeIf { it.value.expiresAtMs < now }
+                val it = map.entries.iterator()
+                while (map.size >= maxEntries && it.hasNext()) {
+                    it.next()
+                    it.remove()
+                }
             }
+            map[key] = Entry(value, now + ttlMs)
         }
-        map[key] = Entry(value, System.currentTimeMillis() + ttlMs)
     }
 
     fun remove(key: String) {
-        map.remove(key)
+        synchronized(lock) { map.remove(key) }
     }
 
     fun removeByPrefix(prefix: String) {
-        map.keys.removeIf { it.startsWith(prefix) }
+        synchronized(lock) { map.keys.removeIf { it.startsWith(prefix) } }
     }
 
     /**
      * Evicts expired entries first, then trims oldest/non-protected cold keys
      * without destroying active details or protected prefixes.
      */
-    fun evictColdEntries(protectedPrefixes: Set<String> = emptySet()): Int {
+    fun evictColdEntries(protectedPrefixes: Set<String> = emptySet()): Int = synchronized(lock) {
         val before = map.size
         val now = System.currentTimeMillis()
         map.entries.removeIf { it.value.expiresAtMs < now }
         if (protectedPrefixes.isEmpty()) {
             map.clear()
-            return before
+            return@synchronized before
         }
         val toRemove = map.keys.filter { key ->
             protectedPrefixes.none { prefix -> key.startsWith(prefix) || key.contains(prefix) }
         }
         toRemove.forEach { map.remove(it) }
-        return (before - map.size).coerceAtLeast(0)
+        (before - map.size).coerceAtLeast(0)
     }
 
-    fun clear() = map.clear()
+    fun clear() = synchronized(lock) { map.clear() }
+}
+
+/**
+ * Cache com "single-flight": se a mesma chave já está sendo buscada (tela + pré-carregamento +
+ * busca ao mesmo tempo), as outras chamadas esperam o mesmo resultado em vez de repetir a rede.
+ */
+class SingleFlightCache(private val cache: TtlMemoryCache) {
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Any?>>()
+
+    suspend fun <T : Any> cached(
+        key: String,
+        ttlMs: Long,
+        loader: suspend () -> T?,
+    ): T? {
+        while (true) {
+            cache.get<T>(key)?.let { return it }
+            val mine = CompletableDeferred<Any?>()
+            val leader = inFlight.putIfAbsent(key, mine)
+            if (leader != null) {
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    return leader.await() as T?
+                } catch (c: CancellationException) {
+                    // Quem buscava foi cancelado (ex.: saiu da tela). Se nós seguimos ativos, buscamos nós mesmos.
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            try {
+                val loaded = loader()
+                if (loaded != null && !(loaded is Collection<*> && loaded.isEmpty())) {
+                    cache.put(key, loaded, ttlMs)
+                }
+                mine.complete(loaded)
+                return loaded
+            } catch (t: Throwable) {
+                if (t is CancellationException) mine.cancel(t) else mine.completeExceptionally(t)
+                throw t
+            } finally {
+                inFlight.remove(key, mine)
+            }
+        }
+    }
 }
 
 /**
@@ -551,17 +611,14 @@ class KairoHttpClient(context: Context) {
         }
     }
 
+    private val singleFlight = SingleFlightCache(cache)
+
+    /** Ver [SingleFlightCache.cached]. */
     suspend fun <T : Any> cached(
         key: String,
         ttlMs: Long,
         loader: suspend () -> T?,
-    ): T? {
-        cache.get<T>(key)?.let { return it }
-        val loaded = loader() ?: return null
-        if (loaded is Collection<*> && loaded.isEmpty()) return loaded
-        cache.put(key, loaded, ttlMs)
-        return loaded
-    }
+    ): T? = singleFlight.cached(key, ttlMs, loader)
 }
 
 class HttpException(

@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -185,6 +186,9 @@ class KairoStore(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val snapshotFile = File(context.filesDir, "kairo_library_v1.json")
     private val writeLock = Any()
+    /** Só a gravação em disco usa esta trava; a interface nunca espera por ela. */
+    private val PERSIST_DEBOUNCE_MS = 700L
+    private val fileLock = Any()
     private val persistSignals = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
@@ -261,7 +265,9 @@ class KairoStore(private val context: Context) {
         }
         scope.launch {
             for (signal in persistSignals) {
-                writeLatestSnapshotLocked()
+                // Junta rajadas (progresso a cada 5 s, % de download, vários toques) numa gravação só.
+                delay(PERSIST_DEBOUNCE_MS)
+                writeLatestSnapshot()
             }
         }
     }
@@ -288,10 +294,18 @@ class KairoStore(private val context: Context) {
         }
     }
 
-    private fun writeLatestSnapshotLocked() {
-        synchronized(writeLock) {
+    /** Grava já o que estiver pendente (app indo para segundo plano). */
+    fun flushPending() {
+        if (!snapshotLoaded) return
+        scope.launch { writeLatestSnapshot() }
+    }
+
+    private fun writeLatestSnapshot() {
+        synchronized(fileLock) {
+            // Lê dentro da trava de arquivo (nunca grava uma versão mais velha por cima da nova), mas
+            // fora da trava da interface: a biblioteca é imutável, então serializar não bloqueia a UI.
+            val latest = _library.value
             runCatching {
-                val latest = _library.value
                 val json = KairoJson.encodeToString(KairoLibrarySnapshot.serializer(), latest)
                 val tmp = File(context.filesDir, "kairo_library_v1.tmp")
                 tmp.writeText(json, Charsets.UTF_8)

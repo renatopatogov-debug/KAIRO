@@ -478,18 +478,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             isWifi = isWifi,
         ) { topTab, prefCat ->
             when (topTab) {
-                KairoTab.CINE -> if (!prefCat.isNullOrBlank() && prefCat != _selectedCineCategoryId.value) {
-                    val catObj = cineCategories.firstOrNull { it.id == prefCat }
-                    if (catObj != null) {
-                        val items = app.cineProvider.loadCatalog(catObj, cfg.redecanaisEndpoint)
-                        app.smartPrefetcher.prefetchCovers(
-                            catalogCovers = items.map { it.posterUrl },
-                            settings = store.settings.value,
-                            offlineMode = offlineManager.offlineMode.value,
-                            isWifi = offlineManager.isWifi.value,
-                        )
-                    }
-                }
+                // Cine fica de fora: raspar o RedeCanais em segundo plano aumenta o risco do bloqueio
+                // anti-robô da Cloudflare, que derruba justamente o vídeo que o usuário quer ver.
+                KairoTab.CINE -> Unit
                 KairoTab.OTAKU -> if (!prefCat.isNullOrBlank() && prefCat != _selectedAnimeCategoryId.value) {
                     val items = app.animeProvider.fetchByCategory(prefCat, 0, 24, cfg.animeAudioPref)
                     app.smartPrefetcher.prefetchCovers(

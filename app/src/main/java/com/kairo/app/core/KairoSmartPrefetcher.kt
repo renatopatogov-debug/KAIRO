@@ -195,6 +195,7 @@ class KairoSmartPrefetcher(
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     private val detailSem = Semaphore(2)
+    private val coverSem = Semaphore(2)
 
     private val warmedCovers = ConcurrentHashMap<String, Long>()
     private val warmedDetails = ConcurrentHashMap<String, Long>()
@@ -203,6 +204,15 @@ class KairoSmartPrefetcher(
         private const val COVER_COOLDOWN_MS = 30 * 60_000L
         private const val DETAIL_COOLDOWN_MS = 12 * 60_000L
         private const val MAX_TRACKED_URLS = 400
+
+        /** Capas do topo do catálogo já estão sendo baixadas pela própria tela. */
+        const val VISIBLE_CATALOG_COVERS = 8
+
+        /** Deixa a tela pedir as imagens dela antes de o pré-carregamento entrar na fila. */
+        private const val COVER_START_DELAY_MS = 2_500L
+
+        /** Só aquece o disco: decodifica num tamanho mínimo para não gastar CPU/bateria. */
+        private const val WARM_DECODE_PX = 32
     }
 
     fun prefetchCovers(
@@ -228,7 +238,7 @@ class KairoSmartPrefetcher(
         val targets = KairoBehaviorPolicy.prioritizeCoverUrls(
             continueCovers = continueCovers,
             favoriteCovers = favoriteCovers,
-            catalogCovers = catalogCovers,
+            catalogCovers = catalogCovers.drop(VISIBLE_CATALOG_COVERS),
             maxCount = cap,
         )
         if (targets.isEmpty()) return
@@ -238,18 +248,31 @@ class KairoSmartPrefetcher(
             warmedCovers.entries.removeIf { (now - it.value) > COVER_COOLDOWN_MS }
         }
 
+        val pending = targets.filter { url ->
+            val prev = warmedCovers[url]
+            prev == null || (now - prev) >= COVER_COOLDOWN_MS
+        }
+        if (pending.isEmpty()) return
+        pending.forEach { warmedCovers[it] = now }
+
         scope.launch {
+            delay(COVER_START_DELAY_MS)
             val loader = runCatching { SingletonImageLoader.get(context) }.getOrNull() ?: return@launch
-            for (url in targets) {
-                val prev = warmedCovers[url]
-                if (prev != null && (now - prev) < COVER_COOLDOWN_MS) continue
-                warmedCovers[url] = now
-                runCatching {
-                    val req = ImageRequest.Builder(context)
-                        .data(url)
-                        .memoryCachePolicy(CachePolicy.DISABLED)
-                        .build()
-                    loader.enqueue(req)
+            // execute() (não enqueue()) dentro do semáforo: no máximo 2 downloads de capa de cada vez.
+            for (url in pending) {
+                coverSem.withPermit {
+                    try {
+                        val req = ImageRequest.Builder(context)
+                            .data(url)
+                            .size(WARM_DECODE_PX, WARM_DECODE_PX)
+                            .memoryCachePolicy(CachePolicy.DISABLED)
+                            .build()
+                        loader.execute(req)
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        warmedCovers.remove(url)
+                    }
                 }
             }
         }

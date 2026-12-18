@@ -103,6 +103,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        (application as? KairoApplication)?.store?.flushPending()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (viewModel.videoSession.value != null) {

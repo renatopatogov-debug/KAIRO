@@ -2,6 +2,14 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [Não lançado]
+
+### Desempenho
+- **Menos engasgos ao gravar a biblioteca:** a gravação do arquivo da biblioteca (progresso, favoritos, histórico) prendia uma trava que a própria tela usa, e a interface esperava o disco a cada 5 s durante vídeos e a cada % de download. Agora a gravação acontece fora dessa trava, junta várias mudanças em uma só (700 ms) e é feita na hora quando o app vai para segundo plano.
+- **Sem pedidos repetidos na rede:** quando a tela, o pré-carregamento e a busca pedem a mesma coisa ao mesmo tempo, sai só uma requisição e todos usam o resultado. Isso também diminui o risco de bloqueio anti-robô no RedeCanais.
+- **Cache em memória mais esperto:** quando lota, remove primeiro o que venceu e depois o que foi usado há mais tempo (LRU). Antes, removia itens quaisquer, às vezes o catálogo aberto na tela.
+- **Pré-carregamento que não atrapalha a tela:** espera 2,5 s, pula as 8 primeiras capas (a tela já baixa essas), baixa no máximo 2 por vez (antes saíam até 24 juntas) e só aquece o disco, sem decodificar a imagem inteira. O aquecimento por hábito não raspa mais o RedeCanais em segundo plano.
+
 ## [1.5.4] — 2026-12-18
 
 ### Novidades
