@@ -202,9 +202,9 @@ fun YouTubeTabView(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface)
-                                .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                                 .clickable(onClick = onRefreshFeed),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -278,7 +278,7 @@ fun YouTubeTabView(
                             Text(
                                 text = "RECENTES:",
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                             recentSearches.forEach { term ->
@@ -294,9 +294,9 @@ fun YouTubeTabView(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(KairoColors.Surface2)
-                                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                                     .clickable(onClick = onClearSearchHistory),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -333,7 +333,7 @@ fun YouTubeTabView(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(ch.name, fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = KairoColors.Text)
-                                        Text("${ch.handle ?: ch.channelId} · abrir canal ›", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                        Text("${ch.handle ?: ch.channelId} · abrir canal ›", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
                                     KairoActionChip(
@@ -405,7 +405,7 @@ fun YouTubeTabView(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Histórico da Conta Google", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = KairoColors.Text)
-                                Text("Conecte para trazer seu histórico do YouTube", fontFamily = InterFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                Text("Conecte para trazer seu histórico do YouTube", fontFamily = InterFamily, fontSize = 12.sp, color = KairoColors.Muted)
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             KairoActionChip("CONECTAR", onClick = onConnectGoogle)
@@ -430,7 +430,7 @@ fun YouTubeTabView(
                             Text(
                                 text = "${combinedHistory.size} vídeo(s) no histórico",
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -496,7 +496,7 @@ fun YouTubeTabView(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Conectar Conta Google", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = KairoColors.Text)
-                                    Text("Sincronize inscrições, histórico e Assistir Mais Tarde", fontFamily = InterFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                    Text("Sincronize inscrições, histórico e Assistir Mais Tarde", fontFamily = InterFamily, fontSize = 12.sp, color = KairoColors.Muted)
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 KairoActionChip("ENTRAR", accentActive = true, onClick = onConnectGoogle)
@@ -527,9 +527,9 @@ fun YouTubeTabView(
                                     Row(
                                         modifier = Modifier
                                             .defaultMinSize(minHeight = 44.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(KairoColors.Surface)
-                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                                             .padding(start = 10.dp, end = if (isLocalChannel) 2.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -545,7 +545,7 @@ fun YouTubeTabView(
                                             Text(
                                                 text = "${ch.name} ›",
                                                 fontFamily = JetBrainsMonoFamily,
-                                                fontSize = 11.sp,
+                                                fontSize = 12.sp,
                                                 color = KairoColors.Text,
                                             )
                                         }
@@ -629,10 +629,10 @@ private fun YouTubeVideoCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KairoColors.Surface)
-            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
-            .kairoFocusRing(RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
+            .kairoFocusRing(RoundedCornerShape(14.dp))
             .clickable(onClick = onPlay),
     ) {
         Box(
@@ -728,7 +728,7 @@ private fun YouTubeVideoCard(
                             video.publishedText.takeIf { it.isNotBlank() },
                         ).joinToString(" · "),
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -740,9 +740,9 @@ private fun YouTubeVideoCard(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface2)
-                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                         .clickable(onClick = onToggleQueue),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -757,7 +757,7 @@ private fun YouTubeVideoCard(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { menuExpanded = true },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -900,7 +900,7 @@ fun YouTubeChannelDetailOverlay(
                             }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("CANAL YOUTUBE", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = accentText)
+                            Text("CANAL YOUTUBE", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accentText)
                             Text(
                                 text = detail.channel.name,
                                 fontFamily = InterFamily,
@@ -918,7 +918,7 @@ fun YouTubeChannelDetailOverlay(
                                 Text(
                                     text = subMeta,
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

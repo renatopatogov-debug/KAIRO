@@ -159,14 +159,14 @@ fun MusicPlaylistDetailOverlay(
                 Text(
                     text = collection.sourceLabel,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                 )
                 if (onDeleteLocalPlaylist != null && collection.localPlaylistId != null) {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { confirmDeletePlaylist = true },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -203,7 +203,7 @@ fun MusicPlaylistDetailOverlay(
                         Text(
                             text = collection.tag,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             letterSpacing = 0.8.sp,
                             color = LocalKairoAccentText.current,
                         )
@@ -220,7 +220,7 @@ fun MusicPlaylistDetailOverlay(
                         Text(
                             text = "${collection.tracks.size} faixas · ${if (allDownloaded) "Disponível offline" else "Streaming"}",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                         )
                     }
@@ -448,9 +448,9 @@ fun PodcastShowDetailOverlay(
                     Box(
                         modifier = Modifier
                             .size(96.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(KairoColors.Skeleton)
-                            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp)),
+                            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp)),
                     ) {
                         if (!show.thumbnailUrl.isNullOrBlank()) {
                             AsyncImage(
@@ -462,7 +462,7 @@ fun PodcastShowDetailOverlay(
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("PODCAST", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = LocalKairoAccentText.current)
+                        Text("PODCAST", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = LocalKairoAccentText.current)
                         Text(
                             text = show.title,
                             fontFamily = InterFamily,
@@ -476,7 +476,7 @@ fun PodcastShowDetailOverlay(
                             Text(
                                 text = show.author,
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -616,7 +616,7 @@ fun MusicArtistDetailOverlay(
                             }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("ARTISTA", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = LocalKairoAccentText.current)
+                            Text("ARTISTA", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = LocalKairoAccentText.current)
                             Text(
                                 text = artist.name,
                                 fontFamily = InterFamily,
@@ -630,7 +630,7 @@ fun MusicArtistDetailOverlay(
                                 Text(
                                     text = artist.subtitle,
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -704,7 +704,7 @@ fun MusicArtistDetailOverlay(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(KairoColors.Skeleton),
                                     ) {
                                         if (!album.thumbnailUrl.isNullOrBlank()) {
@@ -729,7 +729,7 @@ fun MusicArtistDetailOverlay(
                                         Text(
                                             text = album.yearText,
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
                                             color = KairoColors.Muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,

@@ -115,7 +115,7 @@ fun TomatoLoginOverlay(
                 Text(
                     text = "Opcional · Animes & Mangás · criptografado no aparelho",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -155,15 +155,15 @@ fun TomatoLoginOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface2)
-                        .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
                         .padding(10.dp),
                 ) {
                     Text(
                         text = statusMessage,
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Text,
                     )
                 }
@@ -213,7 +213,7 @@ fun TomatoLoginOverlay(
                     Text(
                         text = if (captchaToken.isNotBlank()) "hCaptcha validado!" else "Verificação hCaptcha",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = if (captchaToken.isNotBlank()) KairoColors.SavedGreen else KairoColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

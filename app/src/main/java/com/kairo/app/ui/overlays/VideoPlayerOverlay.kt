@@ -478,10 +478,10 @@ fun VideoPlayerOverlay(
                 .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
                 .width(miniWidthDp)
                 .height(miniHeightDp)
-                .shadow(14.dp, RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp))
+                .shadow(14.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
-                .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
                 .pointerInput(minX, maxX, minY, maxY) {
                     detectDragGestures(
                         onDragStart = { isDraggingMini = true },
@@ -676,7 +676,7 @@ fun VideoPlayerOverlay(
                     .align(Alignment.BottomEnd)
                     .padding(end = 18.dp, bottom = 110.dp)
                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(accent)
                     .clickable { exoPlayer.seekTo(skipChip.second) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -686,7 +686,7 @@ fun VideoPlayerOverlay(
                     text = skipChip.first,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = onAccent,
                 )
             }
@@ -760,9 +760,9 @@ fun VideoPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface2)
-                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                                 .clickable { onToggleMinimize(true) },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -778,9 +778,9 @@ fun VideoPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface2)
-                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                                 .clickable { onEnterPip() },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -795,9 +795,9 @@ fun VideoPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(KairoColors.Surface2)
-                            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                             .clickable { isLandscape = !isLandscape },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -867,9 +867,9 @@ fun VideoPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface2)
-                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                                 .clickable {
                                     exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
                                 },
@@ -885,9 +885,9 @@ fun VideoPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface2)
-                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                                 .clickable {
                                     val maxPos = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
                                     exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(maxPos))
@@ -1148,7 +1148,7 @@ private fun PlayerDrawerEpisodeRow(
             Text(
                 text = subtitleText,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
             )
         }
@@ -1198,7 +1198,7 @@ private fun VideoTimeLabel(position: () -> Long, duration: () -> Long) {
     Text(
         text = "${YouTubeParser.formatDuration(position() / 1000L).ifEmpty { "00:00" }} / ${YouTubeParser.formatDuration(duration() / 1000L).ifEmpty { "--:--" }}",
         fontFamily = JetBrainsMonoFamily,
-        fontSize = 11.sp,
+        fontSize = 12.sp,
         color = KairoColors.Muted,
     )
 }

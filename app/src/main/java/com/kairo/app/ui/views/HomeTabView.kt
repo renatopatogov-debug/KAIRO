@@ -234,9 +234,9 @@ fun HomeTabView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(KairoColors.Surface)
-                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -244,7 +244,7 @@ fun HomeTabView(
                     Box(
                         modifier = Modifier
                             .size(width = 48.dp, height = 64.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(KairoColors.Bg),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -281,7 +281,7 @@ fun HomeTabView(
                                     text = dl.progressPercent?.let { "$it%" } ?: dl.statusText,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = accentText,
                                 )
                                 Box(
@@ -321,7 +321,7 @@ fun HomeTabView(
                         Text(
                             text = dl.subtitle,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -364,9 +364,9 @@ fun HomeTabView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(KairoColors.Surface)
-                                .border(1.dp, Color(0xFFCF6679).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFFCF6679).copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                 .padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -385,7 +385,7 @@ fun HomeTabView(
                                 Text(
                                     text = "${f.subtitle} · ${f.errorReason}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = Color(0xFFCF6679),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -454,9 +454,9 @@ fun HomeTabView(
                         Column(
                             modifier = Modifier
                                 .width(220.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(KairoColors.Surface)
-                                .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
                                 .clickable { onOpenOfflineManga(ch) }
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -481,7 +481,7 @@ fun HomeTabView(
                                 Text(
                                     text = "${ch.label} · ${formatBytes(ch.sizeBytes)}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -543,7 +543,7 @@ fun HomeTabView(
                                 Text(
                                     text = "${ch.label} · ${ch.pageCount} págs · ${formatBytes(ch.sizeBytes)}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                 )
                             }
@@ -555,7 +555,7 @@ fun HomeTabView(
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteOfflineChapter(ch.chapterId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -606,7 +606,7 @@ fun HomeTabView(
                                 Text(
                                     text = "${ep.label} · ${formatBytes(ep.sizeBytes)}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                 )
                             }
@@ -618,7 +618,7 @@ fun HomeTabView(
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteOfflineAnime(ep.episodeId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -669,7 +669,7 @@ fun HomeTabView(
                                 Text(
                                     text = "${ep.label} · ${formatBytes(ep.sizeBytes)}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                 )
                             }
@@ -681,7 +681,7 @@ fun HomeTabView(
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteOfflineCine(ep.episodeId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -934,7 +934,7 @@ private fun FavoritePosterCard(
             Text(
                 text = subLabel,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
                 color = if (progressLabel != null) KairoColors.Text.copy(alpha = 0.78f) else KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1131,9 +1131,9 @@ private fun ContinueResumeCard(
     Column(
         modifier = Modifier
             .width(228.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KairoColors.Surface)
-            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1195,7 +1195,7 @@ private fun ContinueResumeCard(
             Text(
                 text = item.subtitle,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

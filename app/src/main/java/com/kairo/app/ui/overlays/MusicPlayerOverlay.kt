@@ -308,7 +308,7 @@ fun FullMusicPlayerOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { pipelineOpen = true }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -331,7 +331,7 @@ fun FullMusicPlayerOverlay(
                                 audio.sourceLabel
                             },
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             letterSpacing = 0.8.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
@@ -342,7 +342,7 @@ fun FullMusicPlayerOverlay(
                     Text(
                         text = "${audio.codecLabel} · $accentTag · PIPELINE",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -351,7 +351,7 @@ fun FullMusicPlayerOverlay(
                         Text(
                             text = audio.hifiFallbackNote,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = accentText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -369,7 +369,7 @@ fun FullMusicPlayerOverlay(
                             text = "${audio.sleepTimerMinutes}M",
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Text,
                         )
                     } else {
@@ -546,7 +546,7 @@ fun FullMusicPlayerOverlay(
                         text = "VOLTAR PARA O VÍDEO (1º PLANO)",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         letterSpacing = 0.5.sp,
                         color = KairoColors.Text,
                     )
@@ -724,7 +724,7 @@ fun FullMusicPlayerOverlay(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { pipelineOpen = true }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -739,7 +739,7 @@ fun FullMusicPlayerOverlay(
                         Text(
                             text = outputDeviceLabel,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -800,9 +800,9 @@ private fun AudioPipelineDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(KairoColors.Surface)
-                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(16.dp))
+                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp))
                 .verticalScroll(rememberScrollState())
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -871,7 +871,7 @@ private fun AudioPipelineDialog(
                 Text(
                     text = fallbackNote,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = LocalKairoAccentText.current,
                 )
             }
@@ -927,7 +927,7 @@ private fun PipelineStageCard(
                 text = stage,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 letterSpacing = 0.8.sp,
             )
@@ -947,7 +947,7 @@ private fun PipelineStageCard(
                 Text(
                     text = v,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Text,
                     textAlign = TextAlign.End,
                     maxLines = 2,
@@ -1143,13 +1143,13 @@ private fun CoverStage(
                 Text(
                     text = trkLabel,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Text.copy(alpha = 0.82f),
                 )
                 Text(
                     text = if (isOffline) "OFFLINE OK" else "STREAMING",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = if (isOffline) KairoColors.SavedGreen else KairoColors.Text.copy(alpha = 0.82f),
                 )
             }
@@ -1225,14 +1225,14 @@ private fun LyricsStage(
             Text(
                 text = "LETRA SINCRONIZADA",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 letterSpacing = 0.8.sp,
                 color = KairoColors.Muted,
             )
             Text(
                 text = if ((lyrics.firstOrNull()?.timeMs ?: -1L) >= 0L) "TOQUE PARA PULAR" else "LRCLIB",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
             )
         }
@@ -1337,7 +1337,7 @@ private fun QueueStage(
             Text(
                 text = "A SEGUIR NA FILA · ${queue.size}",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 letterSpacing = 0.8.sp,
                 color = KairoColors.Muted,
             )
@@ -1345,7 +1345,7 @@ private fun QueueStage(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             if (!savedFeedback) {
                                 savedFeedback = true
@@ -1359,7 +1359,7 @@ private fun QueueStage(
                         text = if (savedFeedback) "PLAYLIST SALVA ✓" else "+ SALVAR FILA",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = if (savedFeedback) KairoColors.SavedGreen else accentText,
                     )
                 }
@@ -1420,14 +1420,14 @@ private fun QueueStage(
                         Text(
                             text = item.durationText.ifBlank { "--:--" },
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                         )
                         if (queue.size > 1) {
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { onRemoveIndex(idx) },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1584,7 +1584,7 @@ private fun TactileRulerScrubber(
             Text(
                 text = YouTubeParser.formatDuration(displayedPosMs / 1000L).ifEmpty { "00:00" },
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
             )
             Text(
@@ -1594,7 +1594,7 @@ private fun TactileRulerScrubber(
                     "--:--"
                 },
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
             )
         }
@@ -1631,12 +1631,12 @@ private fun TransportIconButton(
     Box(
         modifier = Modifier
             .size(48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (toggled) accent.copy(alpha = 0.16f) else Color.Transparent)
             .border(
                 1.dp,
                 if (toggled) accent.copy(alpha = 0.45f) else Color.Transparent,
-                RoundedCornerShape(12.dp),
+                RoundedCornerShape(14.dp),
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1657,9 +1657,9 @@ private fun ModeDockButton(
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = heightDp.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (active) KairoColors.Text else KairoColors.Surface)
-            .border(1.dp, if (active) KairoColors.Text else KairoColors.Line, RoundedCornerShape(9.dp))
+            .border(1.dp, if (active) KairoColors.Text else KairoColors.Line, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
@@ -1680,7 +1680,7 @@ private fun ModeDockButton(
                 text = label,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 letterSpacing = 0.6.sp,
                 color = if (active) KairoColors.Bg else KairoColors.Muted,
             )

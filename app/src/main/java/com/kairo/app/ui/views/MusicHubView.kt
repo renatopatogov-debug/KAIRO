@@ -303,7 +303,7 @@ fun MusicHubTabView(
                                     else -> "LOCAL · DIRECT"
                                 },
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = if (googleConnected && !offlineMode) KairoColors.SavedGreen else KairoColors.Muted,
                             )
                         }
@@ -353,7 +353,7 @@ fun MusicHubTabView(
                                 "ESCOPO ATIVO · MÚSICA, ARTISTAS & ÁLBUNS"
                             },
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                         )
                         Row(
@@ -380,7 +380,7 @@ fun MusicHubTabView(
                                 Text(
                                     text = "RECENTES:",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                 )
                                 recentSearches.forEach { term ->
@@ -397,9 +397,9 @@ fun MusicHubTabView(
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(KairoColors.Surface2)
-                                        .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp))
+                                        .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
                                         .clickable(onClick = onClearSearchHistory),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -462,9 +462,9 @@ fun MusicHubTabView(
                                     Column(
                                         modifier = Modifier
                                             .width(116.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(KairoColors.Surface)
-                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+                                            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
                                             .clickable { onOpenArtist(artist) }
                                             .padding(10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -507,7 +507,7 @@ fun MusicHubTabView(
                                         Text(
                                             text = artist.subtitle,
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
                                             color = KairoColors.Muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -538,7 +538,7 @@ fun MusicHubTabView(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .aspectRatio(1f)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .background(KairoColors.Skeleton),
                                         ) {
                                             if (!album.thumbnailUrl.isNullOrBlank()) {
@@ -562,7 +562,7 @@ fun MusicHubTabView(
                                         Text(
                                             text = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, album.yearText.takeIf { it.isNotBlank() }).joinToString(" · "),
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
                                             color = KairoColors.Muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -655,7 +655,7 @@ fun MusicHubTabView(
                                     Text(
                                         text = "Traga suas playlists e curtidas da conta Google",
                                         fontFamily = InterFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = KairoColors.Muted,
                                     )
                                 }
@@ -945,15 +945,15 @@ fun MusicHubTabView(
                         )
                         KairoActionChip("FECHAR") { playlistPickerTrack = null }
                     }
-                    Text(track.title, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     library.playlists.forEach { pl ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Surface2)
-                                .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                                 .clickable {
                                     onAddToPlaylist(pl.id, track)
                                     playlistPickerTrack = null
@@ -1047,7 +1047,7 @@ private fun PinnedDeckCard(
                 Text(
                     text = card.subtitleOverride ?: "${card.tracks.size} faixas",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1066,9 +1066,9 @@ private fun PlaylistCartridgeCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KairoColors.Surface)
-            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
             .clickable(onClick = onOpen)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1077,8 +1077,8 @@ private fun PlaylistCartridgeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp)),
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp)),
         ) {
             PlaylistMosaicFill(
                 coverUrls = card.coverUrls,
@@ -1090,9 +1090,9 @@ private fun PlaylistCartridgeCard(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(7.dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .background(Color.Black.copy(alpha = 0.82f))
-                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(5.dp))
+                    .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1103,7 +1103,7 @@ private fun PlaylistCartridgeCard(
                 Text(
                     text = if (card.isOfflineReady) "OFFLINE" else card.tag,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Text,
                 )
             }
@@ -1142,7 +1142,7 @@ private fun PlaylistCartridgeCard(
             Text(
                 text = card.subtitleOverride?.uppercase() ?: "${card.tracks.size} FAIXAS · ${card.sourceLabel}",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1160,8 +1160,8 @@ internal fun PlaylistMosaicCover(
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(8.dp)),
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp)),
     ) {
         PlaylistMosaicFill(coverUrls = coverUrls, fallbackLabel = fallbackLabel)
     }
@@ -1268,7 +1268,7 @@ private fun RecentTrackSquareCard(
         Text(
             text = track.artist,
             fontFamily = InterFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             color = KairoColors.Muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1316,9 +1316,9 @@ internal fun MusicRichTrackRow(
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(KairoColors.Surface2)
-                .border(1.dp, KairoColors.Line, RoundedCornerShape(7.dp)),
+                .border(1.dp, KairoColors.Line, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (!track.artworkUrl.isNullOrBlank()) {
@@ -1339,7 +1339,7 @@ internal fun MusicRichTrackRow(
                 Text(
                     text = "%02d".format(index),
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                 )
             }
@@ -1373,7 +1373,7 @@ internal fun MusicRichTrackRow(
                 Text(
                     text = "${track.artist} · ${track.durationText}",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1383,7 +1383,7 @@ internal fun MusicRichTrackRow(
                     Text(
                         text = "· $resumeLabel",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.SavedGreen,
                         maxLines = 1,
                     )
@@ -1398,7 +1398,7 @@ internal fun MusicRichTrackRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = !isDownloading, onClick = onDownloadOrDelete),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1417,7 +1417,7 @@ internal fun MusicRichTrackRow(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { menuExpanded = true },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1587,7 +1587,7 @@ private fun CreateOrImportPlaylistModal(
                 Text(
                     text = "NOME DA PLAYLIST LOCAL",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                 )
                 KairoSearchBar(
@@ -1603,7 +1603,7 @@ private fun CreateOrImportPlaylistModal(
                 Text(
                     text = "URL DO SPOTIFY OU YOUTUBE MUSIC",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                 )
                 KairoSearchBar(
@@ -1687,7 +1687,7 @@ private fun PodcastShowSquareCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(KairoColors.Skeleton),
         ) {
             if (!show.thumbnailUrl.isNullOrBlank()) {
@@ -1712,7 +1712,7 @@ private fun PodcastShowSquareCard(
             Text(
                 text = show.author,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

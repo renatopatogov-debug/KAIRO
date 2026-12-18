@@ -167,7 +167,7 @@ fun OmniSearchOverlay(
                 Text(
                     text = if (offlineMode) "modo offline · apenas biblioteca local" else "5 módulos + biblioteca local · sem algoritmo",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                 )
             }
@@ -300,12 +300,12 @@ fun OmniSearchOverlay(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(KairoColors.Surface)
                                     .border(
                                         width = 1.dp,
                                         color = if (isSelected) accent else KairoColors.Line,
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                     )
                                     .clickable {
                                         priorityScope = if (isSelected) null else section
@@ -315,7 +315,7 @@ fun OmniSearchOverlay(
                                 Text(
                                     text = line,
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = if (isSelected) KairoColors.Text else KairoColors.Muted,
                                 )
                             }
@@ -323,7 +323,7 @@ fun OmniSearchOverlay(
                         Text(
                             text = "DICA // toque em um módulo acima para priorizá-lo no topo",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = accentText,
                         )
                     }
@@ -562,7 +562,7 @@ private fun OmniLibraryRow(
             Text(
                 text = subtitle,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -605,12 +605,12 @@ private fun OmniVideoRow(video: YouTubeVideo, onPlay: () -> Unit) {
                 Text(
                     text = video.durationText,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Text,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(Color.Black.copy(alpha = 0.72f))
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
@@ -630,7 +630,7 @@ private fun OmniVideoRow(video: YouTubeVideo, onPlay: () -> Unit) {
             Text(
                 text = video.channel,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

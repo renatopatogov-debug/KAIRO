@@ -341,9 +341,9 @@ fun CineDetailOverlay(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface)
-                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                         .clickable(onClick = onToggleFavorite),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -433,13 +433,13 @@ fun CineDetailOverlay(
                             item.rating?.let { "★ ${String.format(Locale.ROOT, "%.1f", it)}" },
                         ).joinToString(" · ")
                         if (meta.isNotEmpty()) {
-                            Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                            Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                         }
                         if (item.genres.isNotEmpty()) {
                             Text(
                                 text = item.genres.take(4).joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = accentText,
                             )
                         }
@@ -455,7 +455,7 @@ fun CineDetailOverlay(
                                 Row(
                                     modifier = Modifier
                                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(accent)
                                         .clickable { onPlayEpisode(movieEp) }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -472,7 +472,7 @@ fun CineDetailOverlay(
                                         text = "ASSISTIR AGORA",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = onAccent,
                                         maxLines = 1,
                                         softWrap = false,
@@ -482,12 +482,12 @@ fun CineDetailOverlay(
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(if (isSaved) KairoColors.SavedBg else KairoColors.Surface)
                                         .border(
                                             1.dp,
                                             if (isSaved) KairoColors.SavedGreen else KairoColors.LineStrong,
-                                            RoundedCornerShape(8.dp),
+                                            RoundedCornerShape(10.dp),
                                         )
                                         .clickable(enabled = dlPct == null) {
                                             if (isSaved) onDeleteDownloadedEpisode(movieEp.id)
@@ -549,7 +549,7 @@ fun CineDetailOverlay(
                                     text = if (synopsisExpanded) "VER MENOS" else "VER MAIS",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = accentText,
                                 )
                             }
@@ -596,7 +596,7 @@ fun CineDetailOverlay(
                                     Text(
                                         text = label.uppercase(),
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = KairoColors.Muted,
                                     )
                                     Text(
@@ -615,7 +615,7 @@ fun CineDetailOverlay(
                                     Text(
                                         text = label.uppercase(),
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = KairoColors.Muted,
                                         modifier = Modifier.width(92.dp),
                                     )
@@ -751,7 +751,7 @@ fun CineDetailOverlay(
                                     "MP4",
                                 ).joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -764,12 +764,12 @@ fun CineDetailOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSaved) KairoColors.SavedBg else KairoColors.Bg)
                                     .border(
                                         1.dp,
                                         if (isSaved) KairoColors.SavedGreen else KairoColors.LineStrong,
-                                        RoundedCornerShape(8.dp),
+                                        RoundedCornerShape(10.dp),
                                     )
                                     .clickable(enabled = dlPct == null) {
                                         if (isSaved) onDeleteDownloadedEpisode(ep.id)

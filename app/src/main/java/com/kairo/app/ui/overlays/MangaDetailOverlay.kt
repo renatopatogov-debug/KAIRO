@@ -201,9 +201,9 @@ fun MangaDetailOverlay(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface)
-                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                         .clickable(onClick = onToggleFavorite),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -246,10 +246,10 @@ fun MangaDetailOverlay(
                         Text(manga.title, fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = KairoColors.Text)
                         val meta = listOfNotNull(detail.author, mangaStatusPt(manga.status), manga.year?.toString()).joinToString(" · ")
                         if (meta.isNotEmpty()) {
-                            Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                            Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                         }
                         if (manga.tags.isNotEmpty()) {
-                            Text(manga.tags.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = accentText)
+                            Text(manga.tags.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accentText)
                         }
                     }
                 }
@@ -438,7 +438,7 @@ fun MangaDetailOverlay(
                                 text = listOfNotNull(ch.group, ch.lang.uppercase(), if (isOff) "OFFLINE" else null)
                                     .joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = if (isOff) KairoColors.SavedGreen else KairoColors.Muted,
                                 maxLines = 1,
                             )
@@ -449,7 +449,7 @@ fun MangaDetailOverlay(
                                 Text(
                                     text = if (prog.indeterminate) "..." else "${prog.done}/${prog.total}",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = accentText,
                                 )
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
@@ -468,7 +468,7 @@ fun MangaDetailOverlay(
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteChapter(ch.id) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -484,7 +484,7 @@ fun MangaDetailOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { onDownloadChapter(ch) },
                                 contentAlignment = Alignment.Center,
                             ) {

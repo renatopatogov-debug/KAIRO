@@ -165,7 +165,7 @@ fun TrackRowItem(
         Text(
             text = track.durationText,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             color = KairoColors.Muted,
         )
     }
@@ -231,10 +231,10 @@ fun KairoFilterChip(
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (selected) accent.copy(alpha = 0.16f) else KairoColors.Surface)
-            .border(1.dp, if (selected) accent else KairoColors.Line, RoundedCornerShape(8.dp))
-            .kairoFocusRing(RoundedCornerShape(8.dp))
+            .border(1.dp, if (selected) accent else KairoColors.Line, RoundedCornerShape(10.dp))
+            .kairoFocusRing(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -242,7 +242,7 @@ fun KairoFilterChip(
         Text(
             text = label,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) KairoColors.Text else KairoColors.Muted,
             maxLines = 1,
@@ -263,10 +263,10 @@ fun KairoActionChip(
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (accentActive) accent.copy(alpha = 0.16f) else KairoColors.Surface2)
-            .border(1.dp, if (accentActive) accent else KairoColors.LineStrong, RoundedCornerShape(8.dp))
-            .kairoFocusRing(RoundedCornerShape(8.dp))
+            .border(1.dp, if (accentActive) accent else KairoColors.LineStrong, RoundedCornerShape(10.dp))
+            .kairoFocusRing(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -274,7 +274,7 @@ fun KairoActionChip(
         Text(
             text = label,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = KairoColors.Text,
             maxLines = 1,
@@ -322,7 +322,7 @@ fun LoadingRow(text: String) {
                         modifier = Modifier
                             .fillMaxWidth(0.75f)
                             .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(KairoColors.Skeleton),
                     )
                 }

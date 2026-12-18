@@ -386,7 +386,7 @@ fun ImmersiveMangaReaderOverlay(
                         Text(
                             text = "$chText · PÁG ${session.currentPage + 1}/${totalPages.coerceAtLeast(1)}",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -454,9 +454,9 @@ fun ImmersiveMangaReaderOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(KairoColors.Surface)
-                            .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -466,7 +466,7 @@ fun ImmersiveMangaReaderOverlay(
                         Text(
                             text = trackLabel,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -477,7 +477,7 @@ fun ImmersiveMangaReaderOverlay(
                             Box(
                                 modifier = Modifier
                                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(KairoColors.Text)
                                     .semantics {
                                         role = Role.Button
@@ -491,16 +491,16 @@ fun ImmersiveMangaReaderOverlay(
                                     text = if (audioState.isPlaying) "PAUSE" else "PLAY",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Bg,
                                 )
                             }
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(KairoColors.Surface2)
-                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                    .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                                     .clickable(enabled = audioState.queue.size > 1, onClick = onNextAudioTrack),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -541,7 +541,7 @@ fun ImmersiveMangaReaderOverlay(
                         Text(
                             text = if (session.offlineFiles.isNotEmpty()) "OFFLINE LOCAL" else "PRÓX. PÁGINAS EM CACHE",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Muted,
                         )
                         if (nextChapter != null) {
@@ -616,7 +616,7 @@ fun ImmersiveMangaReaderOverlay(
                                     Text(
                                         text = listOfNotNull(ch.group, ch.lang.uppercase()).joinToString(" · "),
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = KairoColors.Muted,
                                     )
                                 }

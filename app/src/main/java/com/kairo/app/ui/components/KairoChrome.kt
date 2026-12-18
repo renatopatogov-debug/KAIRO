@@ -162,7 +162,7 @@ fun KairoHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(KairoColors.Bg.copy(alpha = 0.94f))
+            .background(KairoColors.Bg)
             .statusBarsPadding(),
     ) {
         Row(
@@ -175,7 +175,7 @@ fun KairoHeader(
             Row(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onBrandClick)
                     .padding(vertical = 8.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -335,7 +335,7 @@ fun OfflineBanner(usedFormatted: String, isNetworkOnline: Boolean) {
             Text(
                 text = if (isNetworkOnline) "MODO OFFLINE ATIVO" else "SEM REDE · OFFLINE AUTO",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = KairoColors.Text,
                 maxLines = 1,
@@ -345,7 +345,7 @@ fun OfflineBanner(usedFormatted: String, isNetworkOnline: Boolean) {
             Text(
                 text = "$usedFormatted em disco",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 softWrap = false,
@@ -390,15 +390,15 @@ fun KairoBadge(
     Text(
         text = text.uppercase(),
         fontFamily = JetBrainsMonoFamily,
-        fontSize = 11.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         color = fg,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(4.dp))
+            .border(1.dp, border, RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 3.dp),
     )
 }
@@ -445,7 +445,7 @@ fun KairoSectionHeader(title: String, meta: String, modifier: Modifier = Modifie
                 Text(
                     text = meta,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     softWrap = false,
@@ -470,7 +470,7 @@ fun KairoSectionHeader(title: String, meta: String, modifier: Modifier = Modifie
                 Text(
                     text = meta,
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -634,9 +634,9 @@ fun KairoMiniPlayer(
                     },
                 )
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KairoColors.Surface.copy(alpha = 0.96f))
-            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp))
             .clickable(onClick = onOpenMusic),
     ) {
         if (onCollapse != null) {
@@ -702,7 +702,7 @@ fun KairoMiniPlayer(
                 Text(
                     text = "${track.artist} · $status · $codecPill",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -714,9 +714,9 @@ fun KairoMiniPlayer(
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(accent.copy(alpha = 0.18f))
-                            .border(1.dp, accent, RoundedCornerShape(8.dp))
+                            .border(1.dp, accent, RoundedCornerShape(10.dp))
                             .clickable(onClick = onReturnToVideo)
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
@@ -725,7 +725,7 @@ fun KairoMiniPlayer(
                             text = "VÍDEO",
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Text,
                         )
                     }
@@ -733,7 +733,7 @@ fun KairoMiniPlayer(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Text)
                         .semantics {
                             role = Role.Button
@@ -747,16 +747,16 @@ fun KairoMiniPlayer(
                         text = if (audio.isPlaying) "PAUSE" else "PLAY",
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Bg,
                     )
                 }
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface2)
-                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                         .clickable(onClick = onNext),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -827,7 +827,7 @@ fun KairoBottomNav(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(KairoColors.Bg.copy(alpha = 0.96f))
+            .background(KairoColors.Bg)
             .then(
                 if (hasHiddenMiniPlayer && onExpandMiniPlayer != null) {
                     Modifier.pointerInput(hasHiddenMiniPlayer, onExpandMiniPlayer) {
@@ -944,7 +944,7 @@ fun KairoBottomNav(
                             text = tab.label,
                             fontFamily = InterFamily,
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -955,7 +955,7 @@ fun KairoBottomNav(
                         Text(
                             text = count.toString(),
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Text,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -1010,10 +1010,10 @@ fun PosterArtCard(
     }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KairoColors.Surface)
-            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
-            .kairoFocusRing(RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
+            .kairoFocusRing(RoundedCornerShape(14.dp))
             .then(
                 if (onLongClick != null) {
                     Modifier.combinedClickable(
@@ -1126,7 +1126,7 @@ fun PosterArtCard(
             Text(
                 text = subtitle,
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = KairoColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1174,8 +1174,8 @@ fun EmptyBox(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp))
             .background(KairoColors.Bg)
             .padding(horizontal = 16.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1191,9 +1191,9 @@ fun EmptyBox(
             Box(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(accent.copy(alpha = 0.16f))
-                    .border(1.dp, accent, RoundedCornerShape(8.dp))
+                    .border(1.dp, accent, RoundedCornerShape(10.dp))
                     .clickable(onClick = onAction)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -1202,7 +1202,7 @@ fun EmptyBox(
                     text = actionLabel,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Text,
                 )
             }
@@ -1248,7 +1248,7 @@ fun KairoToastPill(
         Text(
             text = message,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             color = KairoColors.Text,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -1258,7 +1258,7 @@ fun KairoToastPill(
             Text(
                 text = "FECHAR",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = KairoColors.ErrorText,
             )

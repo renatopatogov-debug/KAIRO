@@ -182,7 +182,7 @@ fun SettingsOverlay(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(KairoColors.Bg.copy(alpha = 0.98f))
+            .background(KairoColors.Bg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -261,7 +261,7 @@ fun SettingsOverlay(
                                     Text(
                                         text = googleAccount.accountHandle ?: "Sessão local ativa",
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = KairoColors.SavedGreen,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -334,7 +334,7 @@ fun SettingsOverlay(
                                 Text(
                                     text = if (isSuspended) "Suspenso 24h (status_code 12 · fallback ativo)" else "$modeLabel · sessão criptografada",
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = if (isSuspended) KairoColors.ErrorText else KairoColors.SavedGreen,
                                 )
                             }
@@ -401,7 +401,7 @@ fun SettingsOverlay(
                         Text(
                             text = "Versão atual · v${appUpdate.currentVersionName}",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Text,
                         )
                         when (appUpdate.status) {
@@ -486,7 +486,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Baixando atualização · $progressLabel",
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Text,
                             )
                             KairoProgressBar(appUpdate.progressPercent.coerceAtLeast(4))
@@ -641,14 +641,14 @@ fun SettingsOverlay(
                             Text(
                                 text = hifiTestResult.message,
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = if (hifiTestResult.ok) KairoColors.SavedGreen else KairoColors.ErrorText,
                             )
                         } else {
                             Text(
                                 text = "Compatível com add-ons Opentune/BitChord (/manifest.json), hifi-api e OpenSubsonic. Se ausente ou sem match, cai para Saavn 320k / YouTube.",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -668,7 +668,7 @@ fun SettingsOverlay(
                                 Text(
                                     text = "No 4G/5G alterna para OPUS automaticamente (fallback seguro)",
                                     fontFamily = InterFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                 )
                             }
@@ -696,7 +696,7 @@ fun SettingsOverlay(
                                 Text(
                                     text = "Usa AAC 320k quando bater título, artista e duração exatos; senão toca YouTube",
                                     fontFamily = InterFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = KairoColors.Muted,
                                 )
                             }
@@ -723,7 +723,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Prioriza até 480p ao abrir vídeos no YouTube",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -749,7 +749,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Equilibra faixas baixas entre YT Music e HiFi",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -775,7 +775,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Transição de volume gradual sem corte brusco",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -829,7 +829,7 @@ fun SettingsOverlay(
                                     "Desativa animações contínuas e reduz cache de imagens"
                                 },
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -900,7 +900,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Pula OP/ED automaticamente quando disponível",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -932,7 +932,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Monitora seus animes, mangás e podcasts favoritos",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -946,7 +946,7 @@ fun SettingsOverlay(
                         Text(
                             text = releaseCheckStatus,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.SavedGreen,
                         )
                     }
@@ -967,7 +967,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Ativa DoH em MangaDex e Cine (RedeCanais); YouTube segue direto",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -993,7 +993,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Prioriza rotas IPv4 para evitar travamentos e 403 no YouTube/Música",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -1027,7 +1027,7 @@ fun SettingsOverlay(
                     Text(
                         text = "Opcional: atualize aqui caso o domínio mude (padrão https://www.redecanais.ca)",
                         fontFamily = InterFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Muted,
                     )
                     KairoSearchBar(
@@ -1075,7 +1075,7 @@ fun SettingsOverlay(
                         Text(
                             text = "Usado · ${formatBytes(storageStats.usedBytes)}",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.Text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1084,7 +1084,7 @@ fun SettingsOverlay(
                         Text(
                             text = "Livre · ${formatBytes(storageStats.availableDeviceBytes)}",
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = KairoColors.SavedGreen,
                             maxLines = 1,
                         )
@@ -1093,7 +1093,7 @@ fun SettingsOverlay(
                     Text(
                         text = "Mangás ${formatBytes(storageStats.mangaBytes)} · Animes ${formatBytes(storageStats.animeBytes)} · Cine ${formatBytes(storageStats.cineBytes)} · Áudio ${formatBytes(storageStats.audioBytes)}",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Muted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1101,7 +1101,7 @@ fun SettingsOverlay(
                     Text(
                         text = "Cache · Imagens ${formatBytes(storageStats.imageCacheBytes)} · HTTP ${formatBytes(storageStats.httpCacheBytes)} · Outros ${formatBytes(storageStats.otherCacheBytes)} · Updates ${formatBytes(storageStats.updatesCacheBytes)}",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Muted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1140,7 +1140,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Poda cache se ultrapassar o limite ou espaço < 500 MB",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -1166,7 +1166,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Antecipa capas e detalhes favoritos em Wi-Fi com base no uso local",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -1192,7 +1192,7 @@ fun SettingsOverlay(
                             Text(
                                 text = "Protege seus dados móveis ao baixar filmes, séries e animes",
                                 fontFamily = InterFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = KairoColors.Muted,
                             )
                         }
@@ -1265,12 +1265,12 @@ fun SettingsOverlay(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(ep.animeTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                                 }
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteAnimeEpisode(ep.episodeId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -1298,12 +1298,12 @@ fun SettingsOverlay(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(ep.cineTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                    Text("${ep.label} · ${formatBytes(ep.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                                 }
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteCineEpisode(ep.episodeId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -1331,12 +1331,12 @@ fun SettingsOverlay(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(ch.mangaTitle, fontFamily = InterFamily, fontSize = 13.sp, color = KairoColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${ch.label} · ${formatBytes(ch.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                                    Text("${ch.label} · ${formatBytes(ch.sizeBytes)}", fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                                 }
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { onDeleteChapter(ch.chapterId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -1359,13 +1359,13 @@ fun SettingsOverlay(
                     Text(
                         text = "${library.favorites.size} favoritos · ${library.followedChannels.size} canais · ${library.playlists.size} playlists · ${library.savedTracks.size} faixas",
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = KairoColors.Muted,
                     )
                     Text(
                         text = "Exporte seus favoritos, playlists e histórico para trocar de aparelho sem perder nada (downloads offline ficam apenas no aparelho atual).",
                         fontFamily = InterFamily,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         lineHeight = 16.sp,
                         color = KairoColors.Muted,
                     )
@@ -1402,7 +1402,7 @@ fun SettingsOverlay(
                                     "Nenhum crash salvo · segredos filtrados automaticamente"
                                 },
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = if (hasSavedCrash) KairoColors.ErrorText else KairoColors.Muted,
                             )
                         }
@@ -1465,15 +1465,15 @@ fun SettingsOverlay(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(KairoColors.Bg)
-                                .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                                .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                                 .padding(10.dp),
                         ) {
                             Text(
                                 text = previewText.takeLast(2000),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 lineHeight = 15.sp,
                                 color = KairoColors.Muted,
                             )
@@ -1535,7 +1535,7 @@ private fun SourceHealthRow(result: SourceHealthResult) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(if (result.ok) KairoColors.SavedGreen else KairoColors.ErrorText),
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -1548,7 +1548,7 @@ private fun SourceHealthRow(result: SourceHealthResult) {
             Text(
                 text = "${result.detail} · ${result.latencyMs} ms",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = if (result.ok) KairoColors.Muted else KairoColors.ErrorText,
             )
         }
@@ -1560,16 +1560,16 @@ private fun SettingGroup(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KairoColors.Surface)
-            .border(1.dp, KairoColors.Line, RoundedCornerShape(12.dp))
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = title,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             color = KairoColors.Muted,
         )
         content()

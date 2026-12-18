@@ -166,9 +166,9 @@ fun AnimeDetailOverlay(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(KairoColors.Surface)
-                        .border(1.dp, KairoColors.Line, RoundedCornerShape(8.dp))
+                        .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
                         .clickable(onClick = onToggleFavorite),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -215,10 +215,10 @@ fun AnimeDetailOverlay(
                             anime.score?.let { "AniList $it%" },
                         ).joinToString(" · ")
                         if (meta.isNotEmpty()) {
-                            Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = KairoColors.Muted)
+                            Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                         }
                         if (anime.genres.isNotEmpty()) {
-                            Text(anime.genres.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = accentText)
+                            Text(anime.genres.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accentText)
                         }
                     }
                 }
@@ -347,7 +347,7 @@ fun AnimeDetailOverlay(
                                     if (isEpOffline) "CACHE OFFLINE" else null,
                                 ).joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = if (isEpOffline) KairoColors.SavedGreen else KairoColors.Muted,
                             )
                         }
@@ -360,7 +360,7 @@ fun AnimeDetailOverlay(
                                     Text(
                                         text = if (epProg > 0) "${epProg}%" else "...",
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = accentText,
                                     )
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
@@ -375,7 +375,7 @@ fun AnimeDetailOverlay(
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { onDeleteOfflineEpisode(ep.id) },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -391,7 +391,7 @@ fun AnimeDetailOverlay(
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { onDownloadEpisode(ep) },
                                         contentAlignment = Alignment.Center,
                                     ) {

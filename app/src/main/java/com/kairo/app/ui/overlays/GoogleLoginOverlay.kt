@@ -71,7 +71,7 @@ fun GoogleLoginOverlay(
                 Text(
                     text = "Login oficial · cookies salvos apenas no aparelho",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = KairoColors.Muted,
                 )
             }

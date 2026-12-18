@@ -189,14 +189,14 @@ fun OtakuHubTabView(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(if (active) accent.copy(alpha = 0.18f) else Color.Transparent)
                         .border(
                             1.dp,
                             if (active) accent else Color.Transparent,
-                            RoundedCornerShape(7.dp),
+                            RoundedCornerShape(6.dp),
                         )
-                        .kairoFocusRing(RoundedCornerShape(7.dp))
+                        .kairoFocusRing(RoundedCornerShape(6.dp))
                         .clickable(enabled = tabEnabled) {
                             section = idx
                             if (!offlineMode) {
@@ -212,7 +212,7 @@ fun OtakuHubTabView(
                         text = label,
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         letterSpacing = 0.8.sp,
                         color = if (active) KairoColors.Text else KairoColors.Muted,
                     )
