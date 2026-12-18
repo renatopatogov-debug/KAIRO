@@ -2,6 +2,21 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.5.6] — 2026-12-18
+
+### Visual
+- **Barras sem transparência:** a barra de abas, o cabeçalho e os Ajustes têm fundo sólido; títulos dos cartões não aparecem mais "fantasmas" por trás.
+- **Texto mais legível:** nenhum texto abaixo de 12 (selos DUB/1080P, metadados dos cartões).
+- **Cantos uniformes:** de 17 arredondamentos diferentes para 3 (selos, botões, cartões).
+- **Rótulos mais claros:** "BUSCANDO EM" na Música, saída "CELULAR" no player, "Versão" na ficha do Cine.
+
+### Correções
+- **Séries tratadas como anime:** títulos como *O Conto da Aia* eram desviados para o Otaku e não tocavam; agora abrem e tocam no Cine.
+- **Ficha com dados errados:** a busca no IMDb não troca mais uma série por um curta de nome parecido (elenco, título original e nota corretos).
+- **Gêneros em português:** também nas séries (Ação e aventura, Ficção científica e fantasia) e nas fichas de anime e mangá.
+- **Títulos de episódio limpos:** sem o sufixo "- Assistir Episódio…".
+- **Mini player sem tranco:** ao arrastar para baixo, ele desce e some direto, sem voltar ao lugar antes de esconder.
+
 ## [1.5.5] — 2026-12-18
 
 ### Usabilidade
