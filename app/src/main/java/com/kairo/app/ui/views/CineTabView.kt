@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import java.util.Locale
 import com.kairo.app.model.CineCategory
+import com.kairo.app.providers.CinemetaFallback
 import com.kairo.app.model.CineDetailData
 import com.kairo.app.model.CineEpisode
 import com.kairo.app.model.CineItem
@@ -437,7 +438,7 @@ fun CineDetailOverlay(
                         }
                         if (item.genres.isNotEmpty()) {
                             Text(
-                                text = item.genres.take(4).joinToString(" · "),
+                                text = item.genres.map { CinemetaFallback.genrePt(it) }.distinct().take(4).joinToString(" · "),
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 12.sp,
                                 color = accentText,
@@ -571,9 +572,9 @@ fun CineDetailOverlay(
                         item.runtimeMinutes?.let { add("Duração" to if (item.isMovie) "$it min" else "$it min / ep") }
                         item.rating?.let { add("Avaliação" to "★ ${String.format(Locale.ROOT, "%.1f", it)}") }
                         listOfNotNull(item.audioLabel, item.quality).takeIf { it.isNotEmpty() }
-                            ?.let { add("Áudio / Vídeo" to it.joinToString(" · ")) }
+                            ?.let { add("Versão" to it.joinToString(" · ")) }
                         if (item.platforms.isNotEmpty()) add("Catálogo" to item.platforms.joinToString(", "))
-                        if (item.genres.isNotEmpty()) add("Gêneros" to item.genres.joinToString(" · "))
+                        if (item.genres.isNotEmpty()) add("Gêneros" to item.genres.map { CinemetaFallback.genrePt(it) }.distinct().joinToString(" · "))
                         item.director?.takeIf { it.isNotBlank() }?.let { add("Direção" to it) }
                         item.castSummary?.takeIf { it.isNotBlank() }?.let { add("Elenco" to it) }
                     }

@@ -597,7 +597,7 @@ object RedeCanaisParser {
         val arr = obj["d"] as? JsonArray ?: return null
         var bestScore = -1.0
         var best: CineExternalMetadata? = null
-        for (el in arr) {
+        for ((index, el) in arr.withIndex()) {
             val c = el as? JsonObject ?: continue
             val id = c["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (!id.startsWith("tt")) continue
@@ -605,13 +605,19 @@ object RedeCanaisParser {
             val candYear = c["y"]?.jsonPrimitive?.intOrNull
             val qid = c["qid"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
             val typeMatch = if (isMovie) qid == "movie" || qid == "tvmovie" else qid.contains("series") || qid == "tvminiseries"
-            if (qid.isNotEmpty() && !typeMatch && qid != "short") continue
 
             val sim = TitleMatcher.similarity(title, candTitle)
+            // Curtas só entram com título praticamente idêntico: um curta com nome parecido
+            // ("O Conto da Perda") não pode virar a ficha de uma série ("O Conto da Aia").
+            if (qid == "short" && sim < 0.9) continue
+            if (qid.isNotEmpty() && !typeMatch && qid != "short") continue
             if (year != null && candYear != null && abs(year - candYear) > 2 && sim < 0.85) continue
             if (sim < 0.35 && (year == null || candYear != year)) continue
             val yearBonus = if (year != null && candYear != null && abs(year - candYear) <= 1) 0.35 else 0.0
-            val score = sim + yearBonus + (if (typeMatch) 0.1 else 0.0)
+            // O IMDb já ordena por relevância/popularidade: o primeiro resultado tem um empurrão,
+            // o que acerta títulos brasileiros cujo nome original em inglês é bem diferente.
+            val rankBonus = if (index == 0) 0.2 else 0.0
+            val score = sim + yearBonus + rankBonus + (if (typeMatch) 0.1 else 0.0)
             if (score > bestScore) {
                 bestScore = score
                 best = CineExternalMetadata(
@@ -1193,7 +1199,8 @@ class CineProvider(private val http: KairoHttpClient) {
     }
 
     private suspend fun enrichCineItem(item: CineItem): CineItem {
-        val metaCacheKey = "cine:meta:${item.id}"
+        // v2: muda a chave para não reaproveitar fichas casadas com o critério antigo (curtas de nome parecido)
+        val metaCacheKey = "cine:meta:v2:${item.id}:${if (item.isMovie) "m" else "s"}"
         val meta = http.cached(metaCacheKey, 12 * 60 * 60_000L) {
             withTimeoutOrNull(3_200L) {
                 coroutineScope {

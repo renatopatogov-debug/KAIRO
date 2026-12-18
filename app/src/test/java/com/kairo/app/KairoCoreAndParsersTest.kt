@@ -560,6 +560,14 @@ class KairoCoreAndParsersTest {
         assertEquals("Zendaya, Robert Pattinson", imdbMeta?.castSummary)
         assertEquals("tt33071426", imdbMeta?.imdbId)
 
+        // Título brasileiro de série: o curta de nome parecido não pode ganhar da série certa
+        val aiaJson = """{"d":[
+            {"id":"tt5834204","l":"The Handmaid's Tale","qid":"tvSeries","s":"Elisabeth Moss, Yvonne Strahovski","y":2017},
+            {"id":"tt34201893","l":"O Conto da Sereia","qid":"short","s":"Hissa de Urkiola","y":2020},
+            {"id":"tt10727500","l":"O Conto da Perda","qid":"short","s":"Eduardo Lara, Lis Luciddi","y":2019}]}"""
+        assertEquals("tt5834204", RedeCanaisParser.parseImdbSuggestionJson(aiaJson, "O Conto da Aia", 2017, isMovie = false)?.imdbId)
+        assertEquals(null, RedeCanaisParser.parseImdbSuggestionJson(aiaJson, "O Conto da Aia", 2017, isMovie = true)?.imdbId)
+
         val itunesMeta = RedeCanaisParser.parseItunesMovieJson(
             """{"results":[{"trackName":"Coringa","releaseDate":"2019-10-03T07:00:00Z","primaryGenreName":"Drama","artistName":"Todd Phillips","trackTimeMillis":7320000,"longDescription":"Arthur Fleck trabalha como palhaço enquanto enfrenta o isolamento em Gotham City."}]}""",
             title = "Coringa",

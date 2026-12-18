@@ -99,6 +99,10 @@ object CinemetaFallback {
         "short" to "Curta", "sport" to "Esporte", "thriller" to "Suspense", "war" to "Guerra",
         "western" to "Faroeste", "reality-tv" to "Reality", "talk-show" to "Talk show", "game-show" to "Game show",
         "news" to "Notícias", "adult" to "Adulto",
+        // Séries (TMDB / TVMaze)
+        "action & adventure" to "Ação e aventura", "sci-fi & fantasy" to "Ficção científica e fantasia",
+        "war & politics" to "Guerra e política", "kids" to "Infantil", "soap" to "Novela", "reality" to "Reality",
+        "talk" to "Talk show", "science-fiction" to "Ficção científica",
         // Anime e mangá (AniList / MangaDex)
         "slice of life" to "Cotidiano", "supernatural" to "Sobrenatural", "psychological" to "Psicológico",
         "sports" to "Esporte", "magic" to "Magia", "martial arts" to "Artes marciais", "school life" to "Vida escolar",
