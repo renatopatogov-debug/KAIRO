@@ -4,6 +4,12 @@ Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
 ## [Não lançado]
 
+### Correções (Cine)
+- **"Abrir com verificação" só aparece quando funciona:** antes surgia para qualquer título do catálogo alternativo, mesmo os que o Plenoflu não tem (ex.: *Caveman*), e a página só dizia "conteúdo não disponível". Agora o app confere antes se a página tem servidores. Sem nenhuma fonte, a mensagem diz isso claramente.
+- **Player com erro mais limpo:** o botão de play central e a barra de tempo (00:00 / --:--, ±10 s, velocidade) não aparecem mais quando não há vídeo; o play ficava por cima da mensagem de erro.
+- **Tela de verificação:** cabeçalho com fundo próprio e texto legível, fundo escuro enquanto a página carrega (antes ficava uma faixa branca) e ocupação correta da tela.
+- **Ficha do catálogo alternativo:** gêneros em português (Comédia, Romance, Ficção científica...).
+
 ### Desempenho
 - **Menos engasgos ao gravar a biblioteca:** a gravação do arquivo da biblioteca (progresso, favoritos, histórico) prendia uma trava que a própria tela usa, e a interface esperava o disco a cada 5 s durante vídeos e a cada % de download. Agora a gravação acontece fora dessa trava, junta várias mudanças em uma só (700 ms) e é feita na hora quando o app vai para segundo plano.
 - **Sem pedidos repetidos na rede:** quando a tela, o pré-carregamento e a busca pedem a mesma coisa ao mesmo tempo, sai só uma requisição e todos usam o resultado. Isso também diminui o risco de bloqueio anti-robô no RedeCanais.

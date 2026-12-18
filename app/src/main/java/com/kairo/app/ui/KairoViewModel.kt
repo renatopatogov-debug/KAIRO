@@ -2673,7 +2673,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         error = if (verifyUrl != null) {
                             "As fontes automáticas não têm este título. Dá para tentar pelos servidores com verificação."
                         } else {
-                            "Não foi possível extrair o vídeo deste título agora."
+                            "Nenhuma fonte tem este título no momento. Tente de novo mais tarde ou escolha outro."
                         },
                         verifyPageUrl = verifyUrl,
                     )

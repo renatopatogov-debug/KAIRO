@@ -1414,12 +1414,21 @@ class CineProvider(private val http: KairoHttpClient) {
      * Página do Plenoflu para a última reserva: o usuário abre num navegador interno, escolhe um
      * servidor e passa ele mesmo pela verificação do site. `null` quando não há como montar a página.
      */
-    fun verificationPageUrl(pageUrl: String, imdbId: String?, isMovie: Boolean, season: Int, episode: Int): String? {
+    suspend fun verificationPageUrl(pageUrl: String, imdbId: String?, isMovie: Boolean, season: Int, episode: Int): String? {
         if (PlutoTvSource.isPlutoPage(pageUrl)) return null
         val id = imdbId?.takeIf { IMDB_ID_REGEX.matches(it) } ?: CinemetaFallback.imdbIdFromPage(pageUrl) ?: return null
         val (s, e) = CinemetaFallback.episodeFromPage(pageUrl) ?: (season to episode)
-        return if (isMovie) "https://plenoflu.com/movie/$id" else "https://plenoflu.com/tvshow/$id/$s/$e"
+        val url = if (isMovie) "https://plenoflu.com/movie/$id" else "https://plenoflu.com/tvshow/$id/$s/$e"
+        // Só oferece o botão se o Plenoflu tem a página com servidores: para títulos que ele não
+        // conhece, a página é um 404 ("não está disponível no momento") e o botão só frustraria.
+        return url.takeIf { plenofluHasPlayers(url) }
     }
+
+    private suspend fun plenofluHasPlayers(url: String): Boolean =
+        http.cached("cine:pleno:has:$url", 6 * 60 * 60_000L) {
+            val html = attempt { withContext(Dispatchers.IO) { plenofluGet(url) } }.getOrNull()
+            CinemetaFallback.plenofluPageHasPlayers(html)
+        } ?: false
 
     /** Diagnóstico: o Pluto TV abre sessão e entrega o catálogo? */
     suspend fun probePluto(): Pair<Boolean, String> {

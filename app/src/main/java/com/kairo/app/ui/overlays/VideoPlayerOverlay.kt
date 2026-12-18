@@ -800,6 +800,8 @@ fun VideoPlayerOverlay(
                 onClose = onClose,
             )
 
+            // Com erro, play central e barra de tempo não fazem sentido e cobriam a mensagem.
+            if (err == null) {
             // Center Play/Pause
             Box(
                 modifier = Modifier
@@ -969,6 +971,7 @@ fun VideoPlayerOverlay(
                     }
                 }
             }
+            } // fim: só sem erro
             }
         }
 

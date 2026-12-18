@@ -40,7 +40,7 @@ class CineFallbackTest {
         assertTrue(movie.isMovie)
         assertEquals(2014, movie.year)
         assertEquals(8.7, movie.rating!!, 0.001)
-        assertEquals(listOf("Adventure", "Drama", "Sci-Fi"), movie.genres)
+        assertEquals(listOf("Aventura", "Drama", "Ficção científica"), movie.genres)
         assertTrue(CinemetaFallback.isCinemetaItem(movie.id))
 
         val series = items[1]

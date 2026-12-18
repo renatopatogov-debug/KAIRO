@@ -90,6 +90,26 @@ object CinemetaFallback {
         return listOf(full, main).filter { it.isNotBlank() }.distinct()
     }
 
+    private val GENRES_PT = mapOf(
+        "action" to "Ação", "adventure" to "Aventura", "animation" to "Animação", "biography" to "Biografia",
+        "comedy" to "Comédia", "crime" to "Crime", "documentary" to "Documentário", "drama" to "Drama",
+        "family" to "Família", "fantasy" to "Fantasia", "film-noir" to "Noir", "history" to "História",
+        "horror" to "Terror", "music" to "Música", "musical" to "Musical", "mystery" to "Mistério",
+        "romance" to "Romance", "sci-fi" to "Ficção científica", "science fiction" to "Ficção científica",
+        "short" to "Curta", "sport" to "Esporte", "thriller" to "Suspense", "war" to "Guerra",
+        "western" to "Faroeste", "reality-tv" to "Reality", "talk-show" to "Talk show", "game-show" to "Game show",
+        "news" to "Notícias", "adult" to "Adulto",
+    )
+
+    /** Gênero do Cinemeta (inglês) em português; desconhecido fica como veio. */
+    fun genrePt(raw: String): String = GENRES_PT[raw.trim().lowercase()] ?: raw.trim()
+
+    /** A página do Plenoflu lista servidores (filmes: `data-id="dyn:..."`; séries: `TVSHOW_TOKEN`)? */
+    fun plenofluPageHasPlayers(html: String?): Boolean {
+        if (html.isNullOrBlank()) return false
+        return html.contains("player_token") || html.contains("TVSHOW_TOKEN") || html.contains("data-id=\"dyn:")
+    }
+
     /** Título em português que o Plenoflu mostra na `<title>` ("Louca Obsessão (1990) - SuperCDN"). */
     fun parsePlenofluTitle(html: String): String? {
         val raw = PLENO_TITLE_REGEX.find(html)?.groupValues?.get(1) ?: return null
@@ -208,6 +228,7 @@ object CinemetaFallback {
             ?.let { YEAR_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
         val genres = ((meta["genres"] ?: meta["genre"]) as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+            ?.map { genrePt(it) }?.distinct()
             ?.take(5).orEmpty()
         return CineItem(
             id = "$ID_PREFIX$imdbId",

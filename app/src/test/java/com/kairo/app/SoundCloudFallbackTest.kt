@@ -4,6 +4,7 @@ import com.kairo.app.model.CineItem
 import com.kairo.app.providers.CinemetaFallback
 import com.kairo.app.providers.SoundCloudFallback
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -118,5 +119,16 @@ class SoundCloudFallbackTest {
         assertEquals("Breaking Bad", CinemetaFallback.parsePlenofluTitle("<title>Breaking Bad (2008) - SuperCDN</title>"))
         assertNull(CinemetaFallback.parsePlenofluTitle("<title>SuperCDN</title>"))
         assertNull(CinemetaFallback.parsePlenofluTitle("<html>sem título</html>"))
+    }
+
+    @Test
+    fun `verification is offered only when the Plenoflu page has servers`() {
+        assertTrue(CinemetaFallback.plenofluPageHasPlayers("""<a data-id="dyn:movie:11553:vaiquecol">x</a> player_token = 'a'"""))
+        assertTrue(CinemetaFallback.plenofluPageHasPlayers("""var TVSHOW_TOKEN = '1.ab';"""))
+        assertFalse(CinemetaFallback.plenofluPageHasPlayers("<title>404 — Página não encontrada</title> Disponivel No Momento"))
+        assertFalse(CinemetaFallback.plenofluPageHasPlayers(null))
+        assertEquals("Comédia", CinemetaFallback.genrePt("Comedy"))
+        assertEquals("Ficção científica", CinemetaFallback.genrePt("Sci-Fi"))
+        assertEquals("Wuxia", CinemetaFallback.genrePt("Wuxia"))
     }
 }

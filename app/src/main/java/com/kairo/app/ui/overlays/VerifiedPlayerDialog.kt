@@ -82,7 +82,11 @@ fun VerifiedPlayerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -93,7 +97,8 @@ fun VerifiedPlayerDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(KairoColors.Surface2)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -102,7 +107,7 @@ fun VerifiedPlayerDialog(
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
-                    color = KairoColors.Muted,
+                    color = KairoColors.Text,
                     modifier = Modifier.weight(1f),
                 )
                 KairoActionChip("FECHAR", onClick = onDismiss)
@@ -119,6 +124,8 @@ fun VerifiedPlayerDialog(
                             )
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            // Fundo escuro enquanto a página carrega (antes ficava uma faixa branca).
+                            setBackgroundColor(android.graphics.Color.BLACK)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
