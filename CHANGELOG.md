@@ -2,7 +2,7 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
-## [Não lançado]
+## [1.5.5] — 2026-12-18
 
 ### Usabilidade
 - **Ajustes sem rótulos cortados:** qualidade do áudio, cor de destaque e modo de leitura de mangá agora quebram linha em vez de cortar o texto ("Auto · Padrão (OPUS/AAC)", "Industrial Orange", "Ocidental (LTR)"), incluindo a opção selecionada.
