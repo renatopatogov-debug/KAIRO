@@ -572,7 +572,9 @@ fun KairoMiniPlayer(
                             onDragEnd = {
                                 val current = if (lowPower) accY else dragY.value
                                 if (current >= collapseThresholdPx) {
-                                    scope.launch { dragY.snapTo(0f) }
+                                    // Não volta para 0 antes de esconder: o "pulo" de volta ao topo seguido
+                                    // da saída deixava o gesto travado. A saída continua de onde o dedo soltou;
+                                    // ao reaparecer o componente é recriado com dragY = 0.
                                     onCollapse()
                                 } else if (!lowPower) {
                                     scope.launch {

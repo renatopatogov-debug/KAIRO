@@ -510,12 +510,19 @@ object RedeCanaisParser {
             ?.groupValues?.get(1)
             ?.trim()
             ?.trimEnd('-', '–', ':', ' ')
+            ?.let(::cleanEpisodeTitle)
             ?.takeIf { it.isNotBlank() && !it.equals("Assistir", ignoreCase = true) }
         if (afterNum != null) return afterNum
-        return anchorText.takeIf {
+        return cleanEpisodeTitle(anchorText).takeIf {
             it.isNotBlank() && !it.equals("Assistir", ignoreCase = true) && it.length > 2
         }
     }
+
+    private val EPISODE_TITLE_JUNK_REGEX = Regex("""\s*[-–|]\s*Assistir\b.*$""", RegexOption.IGNORE_CASE)
+
+    /** "Offred - Assistir Episódio Online" → "Offred" (o sufixo vem do texto do link do site). */
+    fun cleanEpisodeTitle(raw: String): String =
+        raw.replace(EPISODE_TITLE_JUNK_REGEX, "").trim().trimEnd('-', '–', ':', '|', ' ')
 
     private fun extractSynopsis(html: String): String? {
         val ld = JSON_LD_DESC_REGEX.find(html)?.groupValues?.get(1)

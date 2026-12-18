@@ -560,6 +560,10 @@ class KairoCoreAndParsersTest {
         assertEquals("Zendaya, Robert Pattinson", imdbMeta?.castSummary)
         assertEquals("tt33071426", imdbMeta?.imdbId)
 
+        assertEquals("Offred", RedeCanaisParser.cleanEpisodeTitle("Offred - Assistir Episódio Online"))
+        assertEquals("Dia do Parto", RedeCanaisParser.cleanEpisodeTitle("Dia do Parto – Assistir Online Grátis"))
+        assertEquals("Nolite Te Bastardes Carborundorum", RedeCanaisParser.cleanEpisodeTitle("Nolite Te Bastardes Carborundorum"))
+
         // Título brasileiro de série: o curta de nome parecido não pode ganhar da série certa
         val aiaJson = """{"d":[
             {"id":"tt5834204","l":"The Handmaid's Tale","qid":"tvSeries","s":"Elisabeth Moss, Yvonne Strahovski","y":2017},
