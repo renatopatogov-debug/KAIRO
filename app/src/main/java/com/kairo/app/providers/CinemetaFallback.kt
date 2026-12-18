@@ -99,6 +99,19 @@ object CinemetaFallback {
         "short" to "Curta", "sport" to "Esporte", "thriller" to "Suspense", "war" to "Guerra",
         "western" to "Faroeste", "reality-tv" to "Reality", "talk-show" to "Talk show", "game-show" to "Game show",
         "news" to "Notícias", "adult" to "Adulto",
+        // Anime e mangá (AniList / MangaDex)
+        "slice of life" to "Cotidiano", "supernatural" to "Sobrenatural", "psychological" to "Psicológico",
+        "sports" to "Esporte", "magic" to "Magia", "martial arts" to "Artes marciais", "school life" to "Vida escolar",
+        "school" to "Escola", "monsters" to "Monstros", "award winning" to "Premiado", "long strip" to "Tira longa",
+        "web comic" to "Webcomic", "full color" to "Colorido", "historical" to "Histórico", "military" to "Militar",
+        "post-apocalyptic" to "Pós-apocalíptico", "reincarnation" to "Reencarnação", "time travel" to "Viagem no tempo",
+        "video games" to "Videogames", "survival" to "Sobrevivência", "tragedy" to "Tragédia", "medical" to "Médico",
+        "cooking" to "Culinária", "demons" to "Demônios", "ghosts" to "Fantasmas", "vampires" to "Vampiros",
+        "zombies" to "Zumbis", "villainess" to "Vilã", "harem" to "Harém", "superhero" to "Super-herói",
+        "crossdressing" to "Crossdressing", "delinquents" to "Delinquentes", "police" to "Policial",
+        "samurai" to "Samurai", "ninja" to "Ninja", "office workers" to "Escritório", "aliens" to "Alienígenas",
+        "animals" to "Animais", "philosophical" to "Filosófico", "official colored" to "Colorido oficial",
+        "4-koma" to "4-koma", "oneshot" to "One-shot", "adaptation" to "Adaptação", "anthology" to "Antologia",
     )
 
     /** Gênero do Cinemeta (inglês) em português; desconhecido fica como veio. */

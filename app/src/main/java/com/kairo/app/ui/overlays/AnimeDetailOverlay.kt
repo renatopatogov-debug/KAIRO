@@ -85,6 +85,7 @@ import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaItem
 import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.providers.AnimeDetailData
+import com.kairo.app.providers.CinemetaFallback
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.ui.components.EmptyBox
@@ -218,7 +219,7 @@ fun AnimeDetailOverlay(
                             Text(meta, fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = KairoColors.Muted)
                         }
                         if (anime.genres.isNotEmpty()) {
-                            Text(anime.genres.take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accentText)
+                            Text(anime.genres.map { CinemetaFallback.genrePt(it) }.distinct().take(4).joinToString(" · "), fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, color = accentText)
                         }
                     }
                 }

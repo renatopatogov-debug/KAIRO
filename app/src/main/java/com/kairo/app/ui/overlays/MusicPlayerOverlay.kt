@@ -1691,7 +1691,7 @@ private fun ModeDockButton(
 private fun detectAudioOutputDetail(context: Context): Triple<String, String, String> {
     return runCatching {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            ?: return Triple("ALTO-FALANTE", "Alto-falante", "Device Speaker")
+            ?: return Triple("CELULAR", "Alto-falante", "Device Speaker")
         val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         val usb = outputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
@@ -1714,8 +1714,8 @@ private fun detectAudioOutputDetail(context: Context): Triple<String, String, St
             val devName = wired.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "Fone com fio"
             return Triple("FONE · P2", devName, "Wired Audio")
         }
-        Triple("ALTO-FALANTE", "Alto-falante interno", "Device Speaker")
-    }.getOrDefault(Triple("ALTO-FALANTE", "Alto-falante interno", "Device Speaker"))
+        Triple("CELULAR", "Alto-falante interno", "Device Speaker")
+    }.getOrDefault(Triple("CELULAR", "Alto-falante interno", "Device Speaker"))
 }
 
 private fun parseDurationTextMs(text: String): Long {

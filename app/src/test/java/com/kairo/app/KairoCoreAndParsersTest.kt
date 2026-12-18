@@ -485,6 +485,14 @@ class KairoCoreAndParsersTest {
         assertFalse(RedeCanaisParser.isAnimeCategory("""var x = {category_str: "35,376,369,53"};"""))
         assertFalse(RedeCanaisParser.isAnimeCategory("""var x = {category_str: "11,73"};"""))
         assertTrue(RedeCanaisParser.isAnimeCategory("""<dd><a href="/browse-animes-videos-1-date.html">Animes</a></dd>"""))
+        // A <dd> sem link não pode "esticar" até o menu do site (que lista Animes) e marcar a série como anime
+        assertFalse(
+            RedeCanaisParser.isAnimeCategory(
+                """<dl><dd>2017</dd></dl>
+                   <nav><a href="/browse-animes-videos-1-date.html">Animes</a></nav>
+                   <dl><dd>Temporada 1</dd></dl>""",
+            ),
+        )
 
         val searchHtml = """
             <ul>

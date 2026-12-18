@@ -2512,7 +2512,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro detalhe '${item.id}'", t) }
             val detail = res.getOrNull()
             if (detail != null) {
-                if (detail.isAnimeTagged) {
+                // Só desvia para Otaku quando a página não tem o que tocar aqui:
+                // uma série com episódios abre no Cine mesmo marcada como anime.
+                if (detail.isAnimeTagged && detail.episodes.isEmpty()) {
                     _selectedCine.value = null
                     _cineDetailError.value = null
                     showToast("Este título é um Anime — abrindo em Otaku")

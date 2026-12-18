@@ -348,9 +348,9 @@ fun MusicHubTabView(
                         )
                         Text(
                             text = if (effectiveTab == 2) {
-                                "ESCOPO ATIVO · PODCASTS"
+                                "BUSCANDO EM · PODCASTS"
                             } else {
-                                "ESCOPO ATIVO · MÚSICA, ARTISTAS & ÁLBUNS"
+                                "BUSCANDO EM · MÚSICAS, ARTISTAS & ÁLBUNS"
                             },
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 12.sp,

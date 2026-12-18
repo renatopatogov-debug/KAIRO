@@ -127,7 +127,7 @@ object RedeCanaisParser {
 
     private val CATEGORY_STR_REGEX = Regex("""category_str\s*:\s*["']([^"']+)["']""")
     private val TAXONOMY_BLOCK_REGEX = Regex(
-        """<div\b[^>]*class=["'][^"']*rc-watch-taxonomy[^"']*["'][^>]*>(.*?)</div>|<dd\b[^>]*>(.*?/browse-[^<]*?.*?)</dd>""",
+        """<div\b[^>]*class=["'][^"']*rc-watch-taxonomy[^"']*["'][^>]*>(.*?)</div>|<dd\b[^>]*>((?:(?!</dd>).)*?/browse-(?:(?!</dd>).)*)</dd>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
     private val BROWSE_LINK_REGEX = Regex(
