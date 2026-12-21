@@ -2,6 +2,16 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.5.7] — 2026-12-21
+
+### Desempenho
+- **Disco, vinil e equalizador mais leves:** com música tocando e a tela parada, o app desenha cerca de 4 vezes menos quadros, e os enfeites param quando o app sai da frente.
+- **Player de música abre melhor:** é montado antes de começar a subir, e a consulta da saída de áudio não trava mais a tela.
+
+### Polimento
+- **Fichas de anime, filme e mangá** abrem crescendo a partir da capa tocada.
+- **Animações padronizadas:** mesmos tempos e a mesma resposta aos gestos em todo o app.
+
 ## [1.5.6] — 2026-12-18
 
 ### Visual
