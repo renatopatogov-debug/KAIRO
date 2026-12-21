@@ -2,6 +2,20 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.5.8] — 2026-12-21
+
+### YouTube
+- **Aviso claro quando o vídeo não abre:** estreias que ainda não começaram e vídeos restritos mostram o motivo informado pelo YouTube; tentar de novo volta a funcionar na hora.
+- **Datas amigáveis** ("há 3 dias") e **barra de progresso** nos vídeos já começados.
+- **Novidades de até 40 canais** seguidos (antes 12), carregadas aos poucos.
+- O "X" da busca também limpa os resultados.
+
+### Acabamento
+- Mini player sem transparência.
+- Cartões de anime sem texto cortado; o cartão do Cine não chuta mais "Filme".
+- Menos termos técnicos na Música.
+- Controles do vídeo respondem ao primeiro toque (o toque duplo continua avançando 10 s).
+
 ## [1.5.7] — 2026-12-21
 
 ### Desempenho
