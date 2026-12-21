@@ -332,7 +332,7 @@ fun FullMusicPlayerOverlay(
                             text = if (isDownloaded || audio.isPlayingOfflineFile) {
                                 "KAIRO AUDIO · LOCAL"
                             } else {
-                                audio.sourceLabel
+                                audio.sourceLabel.removeSuffix(" · DIRECT")
                             },
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 12.sp,
@@ -342,9 +342,8 @@ fun FullMusicPlayerOverlay(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val accentTag = if (accentChoice == KairoAccent.RED) "RED" else "ORG"
                     Text(
-                        text = "${audio.codecLabel} · $accentTag · PIPELINE",
+                        text = "${audio.codecLabel} · DETALHES",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 12.sp,
                         color = KairoColors.Text,

@@ -236,7 +236,9 @@ fun CineTabView(
         } else {
             items(items, key = { it.id }, contentType = { "cine_poster_card" }) { item ->
                 val sub = listOfNotNull(
-                    if (item.isMovie) "Filme" else "Série",
+                    // Na listagem "filme" é só um palpite pelo endereço (há séries que parecem filme),
+                    // então o cartão só afirma o tipo quando é série.
+                    if (item.isMovie) null else "Série",
                     item.audioLabel,
                     item.year?.toString(),
                 ).joinToString(" · ")

@@ -624,7 +624,7 @@ fun KairoMiniPlayer(
                 )
             }
             .clip(RoundedCornerShape(14.dp))
-            .background(KairoColors.Surface.copy(alpha = 0.96f))
+            .background(KairoColors.Surface)
             .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(14.dp))
             .clickable(onClick = onOpenMusic),
     ) {

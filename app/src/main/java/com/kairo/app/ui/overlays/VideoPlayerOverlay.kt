@@ -2,6 +2,7 @@
 
 package com.kairo.app.ui.overlays
 
+import android.os.SystemClock
 import com.kairo.app.ui.theme.KairoMotion
 import android.app.Activity
 import android.content.pm.ActivityInfo
@@ -182,6 +183,8 @@ fun VideoPlayerOverlay(
 
     val isMiniInApp = session.isMinimized && !isInPipMode
     var hudVisible by remember { mutableStateOf(true) }
+    var lastTapAt by remember { mutableStateOf(0L) }
+    var hudBeforeTap by remember { mutableStateOf(true) }
     var episodeDrawerOpen by remember { mutableStateOf(false) }
     var isLandscape by remember { mutableStateOf(false) }
     var speedIdx by remember { mutableIntStateOf(0) }
@@ -508,9 +511,19 @@ fun VideoPlayerOverlay(
                 .fillMaxSize()
                 .background(KairoColors.Bg)
                 .pointerInput(Unit) {
+                    // Sem onDoubleTap: ele faria todo toque simples esperar ~300 ms. O toque responde na
+                    // hora e, se vier o segundo, desfaz a troca dos controles e avança/volta 10 s.
                     detectTapGestures(
-                        onTap = { hudVisible = !hudVisible },
-                        onDoubleTap = { offset ->
+                        onTap = { offset ->
+                            val now = SystemClock.uptimeMillis()
+                            if (now - lastTapAt > viewConfiguration.doubleTapTimeoutMillis) {
+                                lastTapAt = now
+                                hudBeforeTap = hudVisible
+                                hudVisible = !hudVisible
+                                return@detectTapGestures
+                            }
+                            lastTapAt = 0L
+                            hudVisible = hudBeforeTap
                             val isRight = offset.x > size.width / 2f
                             val delta = if (isRight) 10_000L else -10_000L
                             exoPlayer.seekTo((exoPlayer.currentPosition + delta).coerceAtLeast(0L))

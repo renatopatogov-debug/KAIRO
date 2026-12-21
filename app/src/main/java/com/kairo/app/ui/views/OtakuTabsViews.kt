@@ -487,7 +487,8 @@ fun AnimesTabView(
             items(animes, key = { it.id }, contentType = { "poster_card" }) { anime ->
                 PosterArtCard(
                     title = anime.title,
-                    subtitle = listOfNotNull(anime.audioMix, anime.year?.toString(), anime.status)
+                    // Cabem ~19 caracteres: o status (quando há) vale mais que o ano, que está na ficha.
+                    subtitle = listOfNotNull(anime.audioMix, anime.status ?: anime.year?.toString())
                         .joinToString(" · ")
                         .ifBlank { anime.source.uppercase() },
                     imageUrl = anime.posterUrl,

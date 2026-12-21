@@ -296,12 +296,8 @@ fun MusicHubTabView(
                                 fontSize = 20.sp,
                                 color = KairoColors.Text,
                             )
-                            Text(
-                                text = when {
-                                    offlineMode -> "OFFLINE"
-                                    googleConnected -> "GOOGLE SYNC"
-                                    else -> "LOCAL · DIRECT"
-                                },
+                            if (offlineMode || googleConnected) Text(
+                                text = if (offlineMode) "OFFLINE" else "GOOGLE SYNC",
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 12.sp,
                                 color = if (googleConnected && !offlineMode) KairoColors.SavedGreen else KairoColors.Muted,
