@@ -1,5 +1,6 @@
 package com.kairo.app.ui.views
 
+import com.kairo.app.providers.YouTubeParser
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -220,7 +221,10 @@ fun YouTubeTabView(
                 if (!offlineMode) {
                     KairoSearchBar(
                         value = query,
-                        onValueChange = { query = it },
+                        onValueChange = {
+                            query = it
+                            if (it.isEmpty()) onSearch("")
+                        },
                         placeholder = "Buscar vídeos, canais ou colar link...",
                         onSubmit = {
                             focus.clearFocus()
@@ -691,6 +695,16 @@ private fun YouTubeVideoCard(
                     KairoBadge(video.durationText)
                 }
             }
+            // Barra de "continuar de onde parou".
+            if (video.progressPercent in 1..99) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(video.progressPercent / 100f)
+                        .height(3.dp)
+                        .background(LocalKairoAccent.current),
+                )
+            }
         }
         Row(
             modifier = Modifier
@@ -725,7 +739,7 @@ private fun YouTubeVideoCard(
                     Text(
                         text = listOfNotNull(
                             video.channel.takeIf { it.isNotBlank() }?.let { if (onOpenChannel != null) "$it ›" else it },
-                            video.publishedText.takeIf { it.isNotBlank() },
+                            YouTubeParser.friendlyPublished(video.publishedText).takeIf { it.isNotBlank() },
                         ).joinToString(" · "),
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 12.sp,

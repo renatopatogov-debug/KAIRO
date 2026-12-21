@@ -564,6 +564,13 @@ class KairoCoreAndParsersTest {
         assertEquals("Dia do Parto", RedeCanaisParser.cleanEpisodeTitle("Dia do Parto – Assistir Online Grátis"))
         assertEquals("Nolite Te Bastardes Carborundorum", RedeCanaisParser.cleanEpisodeTitle("Nolite Te Bastardes Carborundorum"))
 
+        val today = java.time.LocalDate.of(2026, 12, 21)
+        assertEquals("hoje", com.kairo.app.providers.YouTubeParser.friendlyPublished("2026-12-21", today))
+        assertEquals("há 3 dias", com.kairo.app.providers.YouTubeParser.friendlyPublished("2026-12-18", today))
+        assertEquals("há 1 mês", com.kairo.app.providers.YouTubeParser.friendlyPublished("2026-11-15", today))
+        assertEquals("há 2 anos", com.kairo.app.providers.YouTubeParser.friendlyPublished("2024-12-01", today))
+        assertEquals("há 2 dias", com.kairo.app.providers.YouTubeParser.friendlyPublished("há 2 dias", today))
+
         // Título brasileiro de série: o curta de nome parecido não pode ganhar da série certa
         val aiaJson = """{"d":[
             {"id":"tt5834204","l":"The Handmaid's Tale","qid":"tvSeries","s":"Elisabeth Moss, Yvonne Strahovski","y":2017},

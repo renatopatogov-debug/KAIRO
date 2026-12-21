@@ -1,5 +1,7 @@
 package com.kairo.app.ui
 
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -773,8 +775,10 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     } else emptyList()
                 }
                 val rssTask = async {
-                    channels.take(12).map { ch ->
-                        async { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) }
+                    // Até 40 canais, 6 por vez, para não disparar dezenas de requisições juntas.
+                    val gate = Semaphore(6)
+                    channels.take(40).map { ch ->
+                        async { gate.withPermit { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) } }
                     }.awaitAll().flatten().sortedByDescending { it.publishedText }
                 }
                 (googleTask.await() + rssTask.await()).distinctBy { it.videoId }
@@ -912,7 +916,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 val defaultIdx = YouTubeQualityPolicy.selectDefaultVideoIndex(streams, cfg.videoDataSaver)
                 _videoSession.value = if (streams.isEmpty()) {
                     KairoDiagnosticLog.record("YT", "Sem streams para ${video.videoId}")
-                    cur.copy(isLoading = false, error = "Nenhum stream encontrado para este vídeo. Verifique a instância Piped/Invidious nos Ajustes.")
+                    val reason = app.youtubeProvider.unavailableReason(video.videoId)
+                    cur.copy(
+                        isLoading = false,
+                        error = reason?.let { "O YouTube informou: $it" }
+                            ?: "Não foi possível obter este vídeo agora. Tente de novo; se persistir, configure uma instância Piped/Invidious nos Ajustes.",
+                    )
                 } else {
                     cur.copy(streams = streams, selectedStreamIdx = defaultIdx, isLoading = false, error = null)
                 }

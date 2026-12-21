@@ -113,6 +113,24 @@ object YouTubeParser {
     private val HANDLE_REGEX = Regex("(?:youtube\\.com/|@)([A-Za-z0-9_.-]{3,})")
     private val ATOM_ENTRY_REGEX = Regex("<entry>([\\s\\S]*?)</entry>")
 
+    /** "2026-12-18" (data crua do RSS dos canais) vira "há 3 dias"; outros textos passam direto. */
+    fun friendlyPublished(text: String, today: java.time.LocalDate = java.time.LocalDate.now()): String {
+        if (!ISO_DATE_REGEX.matches(text)) return text
+        val date = runCatching { java.time.LocalDate.parse(text) }.getOrNull() ?: return text
+        val days = java.time.temporal.ChronoUnit.DAYS.between(date, today)
+        fun ago(n: Long, one: String, many: String) = "há $n ${if (n == 1L) one else many}"
+        return when {
+            days <= 0L -> "hoje"
+            days == 1L -> "ontem"
+            days < 7L -> ago(days, "dia", "dias")
+            days < 30L -> ago(days / 7, "semana", "semanas")
+            days < 365L -> ago((days / 30).coerceAtMost(11), "mês", "meses")
+            else -> ago(days / 365, "ano", "anos")
+        }
+    }
+
+    private val ISO_DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
+
     fun extractVideoId(input: String): String? {
         val trimmed = input.trim()
         if (RAW_VIDEO_ID.matches(trimmed)) return trimmed
@@ -1004,6 +1022,12 @@ class YouTubeProvider(
 
     /* ==================== Stream Resolution (Direct InnerTube First) ==================== */
 
+    /** Motivo que o YouTube deu para não entregar o vídeo (estreia futura, restrição de idade etc.). */
+    private val unavailableReasons = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun unavailableReason(videoId: String): String? =
+        YouTubeParser.extractVideoId(videoId)?.let { unavailableReasons[it] }
+
     private suspend fun requestPlayerJson(videoId: String, profile: InnerTubeProfile): JsonObject? {
         val isVisionOs = profile === visionOsProfile
         val visitor = getVisitorData(forVisionOs = isVisionOs)
@@ -1045,6 +1069,7 @@ class YouTubeProvider(
         val cleanId = YouTubeParser.extractVideoId(videoId) ?: return emptyList()
         return http.cached("yt:streams_v3:$cleanId:${mode.name}", 20 * 60_000L) {
             val out = ArrayList<VideoStreamCandidate>()
+            unavailableReasons.remove(cleanId)
             if (mode == YouTubeProviderMode.AUTO || mode == YouTubeProviderMode.INNERTUBE) {
                 // VISIONOS 1.04 primary (verified unblocked HLS + H.264/OPUS/AAC),
                 // ANDROID secondary (progressive MP4 fallback), then IOS / ANDROID_VR.
@@ -1065,7 +1090,8 @@ class YouTubeProvider(
             if ((out.isEmpty() && hasCustomEndpoint(customEndpoint)) || mode == YouTubeProviderMode.INVIDIOUS) {
                 out.addAll(resolveViaInvidious(cleanId, customEndpoint))
             }
-            out.distinctBy { "${it.url}|${it.audioUrl}" }
+            // Lista vazia não vai para o cache: senão "tentar de novo" falharia por 20 minutos.
+            out.distinctBy { "${it.url}|${it.audioUrl}" }.takeIf { it.isNotEmpty() }
         } ?: emptyList()
     }
 
@@ -1077,6 +1103,9 @@ class YouTubeProvider(
         val playabilityStatus = (root["playabilityStatus"] as? JsonObject)
             ?.get("status")?.jsonPrimitive?.contentOrNull
         if (playabilityStatus != null && !playabilityStatus.equals("OK", ignoreCase = true)) {
+            (root["playabilityStatus"] as? JsonObject)?.get("reason")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { unavailableReasons[videoId] = it }
             return emptyList()
         }
         val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
