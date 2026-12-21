@@ -7,7 +7,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import com.kairo.app.ui.theme.KairoMotion
+import com.kairo.app.ui.theme.rememberKairoLoop
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -155,7 +156,7 @@ fun KairoHeader(
     val lowPower = LocalKairoLowPower.current
     val knobOffset by animateDpAsState(
         targetValue = if (offlineMode) 22.dp else 0.dp,
-        animationSpec = if (lowPower) snap() else tween(180),
+        animationSpec = if (lowPower) snap() else tween(KairoMotion.ENTER_MS),
         label = "offline_pill_knob",
     )
 
@@ -524,21 +525,7 @@ fun KairoMiniPlayer(
     val maxDragDownPx = with(density) { 120.dp.toPx() }
     val swipeThresholdPx = with(density) { 56.dp.toPx() }
 
-    val angle = if (audio.isPlaying && !lowPower) {
-        val transition = rememberInfiniteTransition(label = "disc")
-        val anim by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "disc_angle",
-        )
-        anim
-    } else {
-        0f
-    }
+    val angle = rememberKairoLoop(audio.isPlaying && !lowPower, periodMs = 5000)
 
     val shortCodec = audio.codecLabel.substringBefore(" · ").ifBlank { "ÁUDIO" }
     val codecPill = if (audio.hifiFallbackNote != null) "$shortCodec · Padrão" else shortCodec
@@ -593,7 +580,7 @@ fun KairoMiniPlayer(
                                 accY = 0f
                                 scope.launch {
                                     if (lowPower) dragY.snapTo(0f)
-                                    else dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                                    else dragY.animateTo(0f, KairoMotion.gesture())
                                 }
                             },
                         )
@@ -624,14 +611,14 @@ fun KairoMiniPlayer(
                         accX = 0f
                         scope.launch {
                             if (lowPower) dragX.snapTo(0f)
-                            else dragX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                            else dragX.animateTo(0f, KairoMotion.gesture())
                         }
                     },
                     onDragCancel = {
                         accX = 0f
                         scope.launch {
                             if (lowPower) dragX.snapTo(0f)
-                            else dragX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                            else dragX.animateTo(0f, KairoMotion.gesture())
                         }
                     },
                 )
@@ -666,7 +653,7 @@ fun KairoMiniPlayer(
         ) {
             // Spinning dot-disc
             Canvas(modifier = Modifier.size(34.dp)) {
-                val rot = if (audio.isPlaying) angle else 0f
+                val rot = if (audio.isPlaying) angle.floatValue else 0f
                 rotate(rot) {
                     drawCircle(
                         color = KairoColors.LineStrong,

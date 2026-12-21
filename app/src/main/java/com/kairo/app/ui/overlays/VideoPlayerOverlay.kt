@@ -2,6 +2,7 @@
 
 package com.kairo.app.ui.overlays
 
+import com.kairo.app.ui.theme.KairoMotion
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -695,8 +696,8 @@ fun VideoPlayerOverlay(
         // Double-tap seek visual pill (-10s / +10s)
         AnimatedVisibility(
             visible = !isMiniInApp && !isInPipMode && seekFeedbackLabel != null,
-            enter = if (lowPower) EnterTransition.None else fadeIn(tween(110)),
-            exit = if (lowPower) ExitTransition.None else fadeOut(tween(180)),
+            enter = if (lowPower) EnterTransition.None else fadeIn(tween(KairoMotion.EXIT_MS)),
+            exit = if (lowPower) ExitTransition.None else fadeOut(tween(KairoMotion.ENTER_MS)),
             modifier = Modifier
                 .align(if (seekFeedbackRight) Alignment.CenterEnd else Alignment.CenterStart)
                 .padding(horizontal = 36.dp),
@@ -721,8 +722,8 @@ fun VideoPlayerOverlay(
         // Top & Bottom Controls HUD (hidden cleanly when Android PiP floating window is active)
         AnimatedVisibility(
             visible = hudVisible && !isInPipMode && !isMiniInApp,
-            enter = if (lowPower) EnterTransition.None else fadeIn(tween(140)),
-            exit = if (lowPower) ExitTransition.None else fadeOut(tween(120)),
+            enter = if (lowPower) EnterTransition.None else fadeIn(tween(KairoMotion.EXIT_MS)),
+            exit = if (lowPower) ExitTransition.None else fadeOut(tween(KairoMotion.EXIT_MS)),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {

@@ -1,5 +1,12 @@
 package com.kairo.app
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.graphics.TransformOrigin
+import com.kairo.app.ui.theme.KairoSheetOverlay
+import com.kairo.app.ui.theme.KairoMotion
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
@@ -389,9 +396,23 @@ private fun KairoRootScreen(
         }
     }
 
+    // Último ponto tocado (fração da tela): as fichas abrem a partir dele.
+    val tapOrigin = remember { mutableStateOf(TransformOrigin.Center) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (size.width > 0 && size.height > 0) {
+                        tapOrigin.value = TransformOrigin(
+                            (down.position.x / size.width).coerceIn(0f, 1f),
+                            (down.position.y / size.height).coerceIn(0f, 1f),
+                        )
+                    }
+                }
+            }
             .background(KairoColors.Bg),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -421,10 +442,10 @@ private fun KairoRootScreen(
                         if (lowPower) {
                             EnterTransition.None togetherWith ExitTransition.None
                         } else {
-                            (fadeIn(tween(150, delayMillis = 40)) + scaleIn(
+                            (fadeIn(tween(KairoMotion.ENTER_MS, delayMillis = 40)) + scaleIn(
                                 initialScale = 0.985f,
-                                animationSpec = tween(150, delayMillis = 40),
-                            )).togetherWith(fadeOut(tween(90)))
+                                animationSpec = tween(KairoMotion.ENTER_MS, delayMillis = 40),
+                            )).togetherWith(fadeOut(tween(KairoMotion.EXIT_MS)))
                         }
                     },
                     label = "root_tab_fade_through",
@@ -610,8 +631,8 @@ private fun KairoRootScreen(
         ) {
             AnimatedVisibility(
                 visible = miniPlayerVisible,
-                enter = if (lowPower) EnterTransition.None else fadeIn(tween(150)) + slideInVertically(tween(180)) { it },
-                exit = if (lowPower) ExitTransition.None else fadeOut(tween(110)) + slideOutVertically(tween(140)) { it },
+                enter = if (lowPower) EnterTransition.None else fadeIn(tween(KairoMotion.ENTER_MS)) + slideInVertically(tween(KairoMotion.ENTER_MS)) { it },
+                exit = if (lowPower) ExitTransition.None else fadeOut(tween(KairoMotion.EXIT_MS)) + slideOutVertically(tween(KairoMotion.EXIT_MS)) { it },
             ) {
                 KairoMiniPlayer(
                     audio = audioState,
@@ -761,7 +782,7 @@ private fun KairoRootScreen(
         }
 
         // Detail Overlays (Anime & Manga)
-        KairoFadeModelOverlay(model = selectedAnime, lowPower = lowPower) { detail ->
+        KairoFadeModelOverlay(model = selectedAnime, lowPower = lowPower, origin = tapOrigin.value) { detail ->
             AnimeDetailOverlay(
                 detail = detail,
                 isLoading = animeDetailLoading,
@@ -780,7 +801,7 @@ private fun KairoRootScreen(
             )
         }
 
-        KairoFadeModelOverlay(model = selectedCine, lowPower = lowPower) { detail ->
+        KairoFadeModelOverlay(model = selectedCine, lowPower = lowPower, origin = tapOrigin.value) { detail ->
             CineDetailOverlay(
                 detail = detail,
                 isLoading = cineDetailLoading,
@@ -798,7 +819,7 @@ private fun KairoRootScreen(
             )
         }
 
-        KairoFadeModelOverlay(model = selectedManga, lowPower = lowPower) { detail ->
+        KairoFadeModelOverlay(model = selectedManga, lowPower = lowPower, origin = tapOrigin.value) { detail ->
             MangaDetailOverlay(
                 detail = detail,
                 isLoading = mangaDetailLoading,
@@ -929,11 +950,7 @@ private fun KairoRootScreen(
         }
 
         // Full Display Music Player Overlay (slides up from Mini-Player)
-        AnimatedVisibility(
-            visible = fullPlayerVisible,
-            enter = if (lowPower) EnterTransition.None else slideInVertically(initialOffsetY = { it }),
-            exit = if (lowPower) ExitTransition.None else slideOutVertically(targetOffsetY = { it }),
-        ) {
+        KairoSheetOverlay(visible = fullPlayerVisible, lowPower = lowPower) {
             FullMusicPlayerOverlay(
                 audio = audioState,
                 accentChoice = settings.accent,
@@ -1049,8 +1066,8 @@ private fun KairoFadeOverlay(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = if (lowPower) EnterTransition.None else fadeIn(tween(160)),
-        exit = if (lowPower) ExitTransition.None else fadeOut(tween(130)),
+        enter = if (lowPower) EnterTransition.None else fadeIn(tween(KairoMotion.ENTER_MS)),
+        exit = if (lowPower) ExitTransition.None else fadeOut(tween(KairoMotion.EXIT_MS)),
     ) {
         content()
     }
@@ -1060,6 +1077,7 @@ private fun KairoFadeOverlay(
 private fun <T> KairoFadeModelOverlay(
     model: T?,
     lowPower: Boolean,
+    origin: TransformOrigin? = null,
     content: @Composable (T) -> Unit,
 ) {
     val lastNonNull = remember { mutableStateOf(model) }
@@ -1068,8 +1086,14 @@ private fun <T> KairoFadeModelOverlay(
     }
     AnimatedVisibility(
         visible = model != null,
-        enter = if (lowPower) EnterTransition.None else fadeIn(tween(160)),
-        exit = if (lowPower) ExitTransition.None else fadeOut(tween(130)),
+        // Com origem, a ficha "cresce" do ponto tocado (a capa); sem origem, só esmaece.
+        enter = when {
+            lowPower -> EnterTransition.None
+            origin == null -> fadeIn(tween(KairoMotion.ENTER_MS))
+            else -> fadeIn(tween(KairoMotion.ENTER_MS)) +
+                scaleIn(tween(KairoMotion.SHEET_MS), initialScale = 0.86f, transformOrigin = origin)
+        },
+        exit = if (lowPower) ExitTransition.None else fadeOut(tween(KairoMotion.EXIT_MS)),
     ) {
         lastNonNull.value?.let { content(it) }
     }

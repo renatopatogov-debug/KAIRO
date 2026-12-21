@@ -13,7 +13,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import com.kairo.app.ui.theme.KairoMotion
+import com.kairo.app.ui.theme.rememberKairoLoop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -186,7 +189,11 @@ fun FullMusicPlayerOverlay(
     val isDownloaded = downloadedTrackIds.contains(track.id)
     val isDownloading = downloadingTrackIds.contains(track.id)
 
-    var outputDetail by remember { mutableStateOf(detectAudioOutputDetail(context)) }
+    // A consulta ao sistema de áudio sai da thread principal para não pesar na abertura do player.
+    var outputDetail by remember { mutableStateOf(Triple("CELULAR", "Alto-falante", "Device Speaker")) }
+    LaunchedEffect(context) {
+        outputDetail = withContext(Dispatchers.Default) { detectAudioOutputDetail(context) }
+    }
     DisposableEffect(context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val callback = object : AudioDeviceCallback() {
@@ -251,10 +258,7 @@ fun FullMusicPlayerOverlay(
                                 scope.launch {
                                     dragOffsetY.animateTo(
                                         0f,
-                                        spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        ),
+                                        KairoMotion.gesture(),
                                     )
                                 }
                             }
@@ -264,7 +268,7 @@ fun FullMusicPlayerOverlay(
                             accY = 0f
                             scope.launch {
                                 if (lowPower) dragOffsetY.snapTo(0f)
-                                else dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                else dragOffsetY.animateTo(0f, KairoMotion.gesture())
                             }
                         },
                         onVerticalDrag = { _, dragAmount ->
@@ -626,12 +630,12 @@ fun FullMusicPlayerOverlay(
                 // Industrial Squircle Play/Pause (72x72dp, 22dp radius)
                 val playBg by animateColorAsState(
                     targetValue = if (audio.isPlaying) KairoColors.Text else accent,
-                    animationSpec = tween(220),
+                    animationSpec = tween(KairoMotion.ENTER_MS),
                     label = "play_bg",
                 )
                 val playFg by animateColorAsState(
                     targetValue = if (audio.isPlaying) KairoColors.Bg else onAccent,
-                    animationSpec = tween(220),
+                    animationSpec = tween(KairoMotion.ENTER_MS),
                     label = "play_fg",
                 )
                 Box(
@@ -651,7 +655,7 @@ fun FullMusicPlayerOverlay(
                     }
                     Crossfade(
                         targetState = audio.isPlaying,
-                        animationSpec = if (lowPower) snap() else tween(180),
+                        animationSpec = if (lowPower) snap() else tween(KairoMotion.ENTER_MS),
                         label = "play_pause_icon",
                     ) { playing ->
                         Icon(
@@ -978,7 +982,7 @@ private fun CoverStage(
     } else {
         animateFloatAsState(
             targetValue = if (isPlaying) 1f else 0.94f,
-            animationSpec = tween(250),
+            animationSpec = tween(KairoMotion.ENTER_MS),
             label = "cover_scale",
         ).value
     }
@@ -987,40 +991,12 @@ private fun CoverStage(
     } else {
         animateFloatAsState(
             targetValue = if (isPlaying) 1f else 0.84f,
-            animationSpec = tween(200),
+            animationSpec = tween(KairoMotion.ENTER_MS),
             label = "cover_alpha",
         ).value
     }
-    val spinAngle = if (showVinylCanvas && isPlaying && !lowPower) {
-        val infiniteTransition = rememberInfiniteTransition(label = "vinyl")
-        val anim by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "vinyl_angle",
-        )
-        anim
-    } else {
-        0f
-    }
-    val eqPhase = if (isPlaying && !lowPower) {
-        val infiniteTransition = rememberInfiniteTransition(label = "eq")
-        val anim by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (Math.PI * 2).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "eq_phase",
-        )
-        anim
-    } else {
-        0f
-    }
+    val spinAngle = rememberKairoLoop(showVinylCanvas && isPlaying && !lowPower, periodMs = 16_000)
+    val eqPhase = rememberKairoLoop(isPlaying && !lowPower, periodMs = 1200, range = (Math.PI * 2).toFloat())
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1100,7 +1076,7 @@ private fun CoverStage(
                         .size(120.dp)
                         .align(Alignment.Center),
                 ) {
-                    val rot = if (isPlaying) spinAngle else 0f
+                    val rot = if (isPlaying) spinAngle.floatValue else 0f
                     rotate(rot) {
                         drawCircle(
                             color = Color.White.copy(alpha = 0.24f),
@@ -1171,7 +1147,7 @@ private fun CoverStage(
                     val offsets = floatArrayOf(0.0f, 1.3f, 2.5f, 3.8f, 5.1f)
                     offsets.forEachIndexed { idx, offset ->
                         val frac = when {
-                            isPlaying && !lowPower -> ((sin(eqPhase + offset) + 1f) * 0.5f).coerceIn(0.22f, 1f)
+                            isPlaying && !lowPower -> ((sin(eqPhase.floatValue + offset) + 1f) * 0.5f).coerceIn(0.22f, 1f)
                             isPlaying -> 0.42f + (idx % 3) * 0.18f
                             else -> 0.22f
                         }
