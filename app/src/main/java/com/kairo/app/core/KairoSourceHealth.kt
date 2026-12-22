@@ -1,6 +1,8 @@
 package com.kairo.app.core
 
+import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CineProvider
+import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.MusicProvider
 import com.kairo.app.providers.YouTubeProvider
 import kotlinx.coroutines.CancellationException
@@ -25,6 +27,8 @@ class KairoSourceHealth(
     private val youtube: YouTubeProvider,
     private val music: MusicProvider,
     private val cine: CineProvider,
+    private val manga: MangaProvider? = null,
+    private val anime: AnimeProvider? = null,
 ) {
     private data class Probe(val area: String, val name: String, val task: suspend () -> Pair<Boolean, String>)
 
@@ -43,6 +47,11 @@ class KairoSourceHealth(
             add(Probe("CINE", "Plenoflu → vaiquecol") { cine.probePlenoflu() })
             add(Probe("CINE", "Catálogo alternativo (Cinemeta)") { cine.probeCinemeta() })
             add(Probe("CINE", "Pluto TV (grátis)") { cine.probePluto() })
+            manga?.let { m ->
+                add(Probe("MANGÁ", "MangaDex") { m.probeMangaDex() })
+                add(Probe("MANGÁ", "Fontes alternativas") { m.probeAltMangaSources() })
+            }
+            anime?.let { a -> add(Probe("ANIME", "Catálogo de animes") { a.probeCatalog() }) }
         }
         val results = coroutineScope {
             probes.map { probe -> async { runProbe(probe) } }.awaitAll()

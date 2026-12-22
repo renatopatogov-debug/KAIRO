@@ -930,7 +930,7 @@ class MusicProvider(
 
         val base = target.trimEnd('/').substringBefore('?')
         val addonManifest = runCatching {
-            val mRaw = http.getTextDirect("$base/manifest.json", timeoutMs = 3_000L)
+            val mRaw = http.getJsonDirect("$base/manifest.json", timeoutMs = 3_000L)
             HifiMusicHelper.parseAddonManifest(mRaw)
         }.getOrNull()
         if (addonManifest != null) {
@@ -967,7 +967,7 @@ class MusicProvider(
         val encQ = URLEncoder.encode("Daft Punk", "UTF-8")
         var searchRaw: String? = null
         for (searchUrl in HifiMusicHelper.buildSearchUrls(base, encQ)) {
-            searchRaw = runCatching { http.getTextDirect(searchUrl, timeoutMs = 4_500L) }.getOrNull()
+            searchRaw = runCatching { http.getJsonDirect(searchUrl, timeoutMs = 4_500L) }.getOrNull()
             if (!searchRaw.isNullOrBlank()) break
         }
         val elapsedSearch = System.currentTimeMillis() - startMs
@@ -1046,7 +1046,7 @@ class MusicProvider(
 
     private suspend fun searchCustomBackend(query: String, baseUrl: String): List<MusicTrack> {
         val enc = URLEncoder.encode(query, "UTF-8")
-        val raw = http.getTextDirect("$baseUrl/search?q=$enc", timeoutMs = 1_800L)
+        val raw = http.getJsonDirect("$baseUrl/search?q=$enc", timeoutMs = 1_800L)
         val root = KairoJson.parseToJsonElement(raw)
         val arr = when (root) {
             is JsonArray -> root
@@ -1387,7 +1387,7 @@ class MusicProvider(
         if (hasCustomMusic && !HifiMusicHelper.isSubsonicEndpoint(customMusicEndpoint)) {
             val base = customMusicEndpoint.trim().trimEnd('/').substringBefore('?')
             val customUrl = runCatching {
-                val raw = http.getTextDirect("$base/stream/$trackId", timeoutMs = 1_800L)
+                val raw = http.getJsonDirect("$base/stream/$trackId", timeoutMs = 1_800L)
                 val obj = KairoJson.parseToJsonElement(raw).jsonObject
                 obj["streamUrl"]?.jsonPrimitive?.contentOrNull
                     ?: obj["url"]?.jsonPrimitive?.contentOrNull
@@ -1428,12 +1428,12 @@ class MusicProvider(
         return http.cached(cacheKey, 24 * 60 * 60_000L) {
             withTimeoutOrNull(1_800L) {
                 val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
-                val raw = http.getTextDirect("https://api.deezer.com/search?q=$q&limit=5", timeoutMs = 1_500L)
+                val raw = http.getJsonDirect("https://api.deezer.com/search?q=$q&limit=5", timeoutMs = 1_500L)
                 val best = DeezerMetaHelper.parseSearchBestMatch(raw, title, artist, durationSec)
                     ?: return@withTimeoutOrNull null
                 if (!best.isrc.isNullOrBlank()) return@withTimeoutOrNull best
                 val trackRaw = runCatching {
-                    http.getTextDirect("https://api.deezer.com/track/${best.id}", timeoutMs = 1_200L)
+                    http.getJsonDirect("https://api.deezer.com/track/${best.id}", timeoutMs = 1_200L)
                 }.getOrNull()
                 val isrc = trackRaw?.let { DeezerMetaHelper.parseTrackIsrc(it) }
                 best.copy(isrc = isrc)
@@ -1505,11 +1505,11 @@ class MusicProvider(
         if (!manifest.hasSearch || !manifest.hasStream) return null
         val query = "$trackTitle $trackArtist".trim()
         val searchUrl = HifiMusicHelper.buildAddonSearchUrl(base, query, manifest, isrc)
-        val raw = runCatching { http.getTextDirect(searchUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
+        val raw = runCatching { http.getJsonDirect(searchUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
         val songs = HifiMusicHelper.parseHifiRestSongs(raw)
         val best = HifiMusicHelper.pickBestMatch(trackTitle, trackArtist, songs, durationSec) ?: return null
         val streamUrl = HifiMusicHelper.buildAddonStreamUrl(base, best.id, manifest)
-        val streamRaw = runCatching { http.getTextDirect(streamUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
+        val streamRaw = runCatching { http.getJsonDirect(streamUrl, timeoutMs = timeoutMs) }.getOrNull() ?: return null
         val decoded = HifiMusicHelper.parseAddonStreamJson(streamRaw) ?: return null
         val wantFlacCheck = manifest.checkValidLossless || decoded.codec.startsWith("FLAC")
         if (!probeHifiStreamReachable(decoded.url, timeoutMs, requireFlacHeader = wantFlacCheck)) return null

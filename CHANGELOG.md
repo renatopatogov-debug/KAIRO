@@ -2,6 +2,18 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.5.9] — 2026-12-21
+
+### Fontes mais robustas
+- **MangaDex com verificação anti-bot:** quando a API devolve a página de verificação no lugar de dados, o app reconhece, avisa ("MangaDex está pedindo verificação anti-bot…") e usa as outras fontes, em vez de mostrar lista vazia. O app não tenta passar pela verificação.
+- **Pausa por fonte:** depois de um bloqueio ou de limite de requisições (erro 429), o app para de insistir naquele endereço por um tempo, respeitando o `Retry-After`.
+- **Aviso "fonte indisponível" na aba Mangás**, com botão TENTAR.
+- **Testar fontes** agora também cobre MangaDex (confere se veio JSON de verdade), fontes alternativas de mangá e o catálogo de animes.
+- Respostas em HTML no lugar de JSON são reconhecidas também em Cine, Anime e Música.
+
+### Correção de nota
+- Na 1.5.8, o texto "tentar de novo volta a funcionar na hora" estava impreciso: o cache já não guardava resultados vazios. O que mudou de fato no YouTube foi a mensagem de erro com o motivo.
+
 ## [1.5.8] — 2026-12-21
 
 ### YouTube

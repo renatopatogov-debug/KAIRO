@@ -2,6 +2,7 @@ package com.kairo.app.providers
 
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
+import com.kairo.app.core.SourceBlockedException
 import com.kairo.app.model.MangaChapter
 import com.kairo.app.model.MangaItem
 import kotlinx.coroutines.async
@@ -353,11 +354,15 @@ class MangaProvider(
 ) {
     companion object {
         private const val MD_API = "https://api.mangadex.org"
+        const val MD_HOST = "api.mangadex.org"
         private const val KAKA_BASE = "https://www.kakamanga.com"
         val LANG_PRIORITY = listOf("pt-br", "en", "es-la", "es")
     }
 
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    /** True se o MangaDex está em pausa (verificação anti-bot ou limite de requisições). */
+    fun isMangaDexBlocked(): Boolean = http.cooldowns.active(MD_HOST) != null
 
     private suspend fun mdGet(path: String, params: List<Pair<String, String>>): JsonObject {
         val qs = params.joinToString("&") { "${enc(it.first)}=${enc(it.second)}" }
@@ -366,6 +371,7 @@ class MangaProvider(
             url,
             headers = mapOf("Accept" to "application/json"),
             timeoutMs = 7_500L,
+            expectJson = true,
         )
         return KairoJson.parseToJsonElement(raw).jsonObject
     }
@@ -449,15 +455,48 @@ class MangaProvider(
         return params
     }
 
+    /** Diagnóstico: o MangaDex devolve JSON de verdade? Testar já libera a pausa (é uma requisição só, pedida pelo usuário). */
+    suspend fun probeMangaDex(): Pair<Boolean, String> {
+        http.cooldowns.clear(MD_HOST)
+        return try {
+            val json = mdGet("/manga", listOf("limit" to "1", "contentRating[]" to "safe"))
+            val ok = json["result"]?.jsonPrimitive?.contentOrNull == "ok" && (json["data"] as? JsonArray)?.isNotEmpty() == true
+            if (ok) true to "API respondendo (JSON)" else false to "Resposta sem dados"
+        } catch (e: SourceBlockedException) {
+            false to "Pede verificação anti-bot (fora do app)"
+        }
+    }
+
+    /** Diagnóstico das fontes alternativas de mangá (MangaLivre/MangaLer e Tomato). */
+    suspend fun probeAltMangaSources(): Pair<Boolean, String> {
+        val wp = runCatching { searchWpMangas("one piece").size }.getOrDefault(0)
+        val tom = tomato
+        val tomCount = if (tom != null && tom.isReady()) runCatching { tom.fetchMangaFeed().size }.getOrDefault(0) else -1
+        val parts = buildList {
+            add("MangaLivre/MangaLer: ${if (wp > 0) "$wp resultados" else "sem resposta"}")
+            if (tomCount >= 0) add("Tomato: ${if (tomCount > 0) "$tomCount títulos" else "sem resposta"}")
+        }
+        return (wp > 0 || tomCount > 0) to parts.joinToString(" · ")
+    }
+
     suspend fun popularMangas(offset: Int = 0, limit: Int = 24, filter: MangaFilter = MangaFilter()): List<MangaItem> {
         val key = "md:pop:$offset:$limit:${filter.status}:${filter.demographic}:${filter.sort}"
-        return http.cached(key, 10 * 60_000L) {
+        // Falha vira null (não lista vazia), para ficar claro que não é "sem resultados".
+        val fromMd = http.cached(key, 10 * 60_000L) {
             runCatching {
                 val json = mdGet("/manga", buildListParams(limit, offset, filter))
-                val arr = json["data"] as? JsonArray ?: return@runCatching emptyList()
+                val arr = json["data"] as? JsonArray ?: return@runCatching null
                 arr.mapNotNull { (it as? JsonObject)?.let { o -> toMangaItem(o, "256") } }
-            }.getOrDefault(emptyList())
+            }.getOrNull()
         } ?: emptyList()
+        if (fromMd.isNotEmpty() || offset != 0 || filter.status != null || filter.demographic != null) return fromMd
+        // MangaDex indisponível/bloqueado: catálogo das outras fontes, se houver.
+        val tom = tomato
+        return if (tom != null && tom.isReady()) {
+            runCatching { tom.fetchMangaFeed().take(limit) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
     }
 
     suspend fun searchMangas(query: String, offset: Int = 0, limit: Int = 24, filter: MangaFilter = MangaFilter(sort = "relevance")): List<MangaItem> {
@@ -467,9 +506,9 @@ class MangaProvider(
         val mdResults = http.cached(key, 10 * 60_000L) {
             runCatching {
                 val json = mdGet("/manga", buildListParams(limit, offset, filter, query = q))
-                val arr = json["data"] as? JsonArray ?: return@runCatching emptyList()
+                val arr = json["data"] as? JsonArray ?: return@runCatching null
                 arr.mapNotNull { (it as? JsonObject)?.let { o -> toMangaItem(o, "256") } }
-            }.getOrDefault(emptyList())
+            }.getOrNull()
         } ?: emptyList()
 
         if (offset == 0 && filter.status == null && filter.demographic == null) {
@@ -802,7 +841,7 @@ class MangaProvider(
         return http.cached(key, 10 * 60_000L) {
             runCatching {
                 val url = "${site.baseUrl}/wp-json/wp/v2/manga?search=${enc(query)}&_embed=1&per_page=10"
-                val raw = http.getText(url, timeoutMs = 5_000L)
+                val raw = http.getJson(url, timeoutMs = 5_000L)
                 WpMangaHelper.parseSearchJson(raw, site)
             }.getOrDefault(emptyList())
         } ?: emptyList()
@@ -822,7 +861,7 @@ class MangaProvider(
     ): MangaDetailData = coroutineScope {
         val metaTask = async {
             runCatching {
-                val raw = http.getText("${site.baseUrl}/wp-json/wp/v2/manga?slug=${enc(slug)}&_embed=1", timeoutMs = 6_000L)
+                val raw = http.getJson("${site.baseUrl}/wp-json/wp/v2/manga?slug=${enc(slug)}&_embed=1", timeoutMs = 6_000L)
                 WpMangaHelper.parseSearchJson(raw, site).firstOrNull()
             }.getOrNull()
         }
@@ -958,7 +997,7 @@ class MangaProvider(
                     if (!ok) continue
 
                     val raw = runCatching {
-                        http.getText("$KAKA_BASE/api/manga/$slug/chapters?limit=-1", timeoutMs = 6_500L)
+                        http.getJson("$KAKA_BASE/api/manga/$slug/chapters?limit=-1", timeoutMs = 6_500L)
                     }.getOrNull() ?: continue
                     val root = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
                     val list = (root["data"] as? JsonObject)?.get("chapters") as? JsonArray ?: continue

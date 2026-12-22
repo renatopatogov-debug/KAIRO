@@ -254,9 +254,13 @@ class KairoHttpClient(context: Context) {
         const val KAIRO_UA = "KAIRO-Android/1.0"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private const val DNS_CACHE_TTL_MS = 10 * 60_000L
+        private const val BLOCK_COOLDOWN_MS = 2 * 60_000L
     }
 
     val cache = TtlMemoryCache()
+
+    /** Hosts em pausa (bloqueio anti-bot / limite de requisições). */
+    val cooldowns = HostCooldowns()
 
     @Volatile
     var dohEnabled: Boolean = true
@@ -436,35 +440,81 @@ class KairoHttpClient(context: Context) {
         }
     }
 
+    /** [expectJson]: a resposta deve ser JSON; HTML de verificação anti-bot vira [SourceBlockedException]. */
     suspend fun getText(
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 8_500L,
-    ): String = executeGetText(okHttp, url, headers, timeoutMs)
+        expectJson: Boolean = false,
+    ): String = executeGetText(okHttp, url, headers, timeoutMs, expectJson)
 
     suspend fun getTextDirect(
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 8_000L,
-    ): String = executeGetText(directOkHttp, url, headers, timeoutMs)
+        expectJson: Boolean = false,
+    ): String = executeGetText(directOkHttp, url, headers, timeoutMs, expectJson)
 
     private suspend fun executeGetText(
         base: OkHttpClient,
         url: String,
         headers: Map<String, String>,
         timeoutMs: Long,
+        expectJson: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         val client = clientFor(base, timeoutMs)
         val rb = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> rb.header(k, v) }
-        client.newCall(rb.build()).execute().use { res ->
+        val request = rb.build()
+        val host = request.url.host
+        // Host em pausa: não insiste (evita martelar a fonte).
+        cooldowns.active(host)?.let { issue ->
+            throw SourceBlockedException(host, issue.kind, (issue.untilMs - System.currentTimeMillis()).coerceAtLeast(0L), "Fonte em pausa: $host")
+        }
+        client.newCall(request).execute().use { res ->
             if (!res.isSuccessful) {
                 KairoDiagnosticLog.record("HTTP", "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
+                if (res.code == 429) {
+                    val wait = KairoBlockDetector.retryAfterMs(res.header("Retry-After"))
+                    cooldowns.block(host, SourceIssueKind.RATE_LIMITED, wait)
+                    throw SourceBlockedException(host, SourceIssueKind.RATE_LIMITED, wait, "Limite de requisições em $host")
+                }
+                if (expectJson && (res.code == 403 || res.code == 503) &&
+                    KairoBlockDetector.looksLikeChallenge(res.peekBody(4_096).string())
+                ) {
+                    throw blockedByChallenge(host)
+                }
                 throw HttpException(res.code, "HTTP ${res.code} em $url")
             }
-            res.body?.string().orEmpty()
+            val body = res.body?.string().orEmpty()
+            if (expectJson && KairoBlockDetector.looksLikeHtml(body)) {
+                if (KairoBlockDetector.looksLikeChallenge(body)) throw blockedByChallenge(host)
+                throw HttpException(res.code, "Resposta não é JSON em $url")
+            }
+            cooldowns.clear(host)
+            body
         }
     }
+
+    private fun blockedByChallenge(host: String): SourceBlockedException {
+        val wait = BLOCK_COOLDOWN_MS
+        cooldowns.block(host, SourceIssueKind.BLOCKED, wait)
+        KairoDiagnosticLog.record("HTTP", "Verificação anti-bot em $host; pausa de ${wait / 1_000}s")
+        return SourceBlockedException(host, SourceIssueKind.BLOCKED, wait, "Verificação anti-bot em $host")
+    }
+
+    /** Como [getText], mas a resposta TEM que ser JSON: página de bloqueio anti-bot vira [SourceBlockedException]. */
+    suspend fun getJson(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_500L,
+    ): String = getText(url, headers, timeoutMs, expectJson = true)
+
+    suspend fun getJsonDirect(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000L,
+    ): String = getTextDirect(url, headers, timeoutMs, expectJson = true)
 
     suspend fun postJson(
         url: String,

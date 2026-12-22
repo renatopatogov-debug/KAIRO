@@ -12,6 +12,7 @@ import com.kairo.app.core.HttpException
 import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.KairoReleaseMonitor
 import com.kairo.app.core.KairoSourceHealth
+import com.kairo.app.core.KairoSourceMessages
 import com.kairo.app.core.OfflineTabPolicy
 import com.kairo.app.core.ReleaseAlertPolicy
 import com.kairo.app.core.SourceHealthResult
@@ -57,6 +58,7 @@ import com.kairo.app.providers.CloudMusicPlaylist
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.TomatoParser
 import com.kairo.app.providers.MangaFilter
+import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.PlutoTvSource
 import com.kairo.app.providers.YouTubeMovieMatcher
 import com.kairo.app.providers.RedeCanaisParser
@@ -71,7 +73,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -325,7 +330,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val hifiTesting: StateFlow<Boolean> = _hifiTesting.asStateFlow()
 
     private val sourceHealthChecker by lazy {
-        KairoSourceHealth(app.youtubeProvider, app.musicProvider, app.cineProvider)
+        KairoSourceHealth(app.youtubeProvider, app.musicProvider, app.cineProvider, app.mangaProvider, app.animeProvider)
     }
     private val _sourceHealth = MutableStateFlow<List<SourceHealthResult>>(emptyList())
     val sourceHealth: StateFlow<List<SourceHealthResult>> = _sourceHealth.asStateFlow()
@@ -1531,7 +1536,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val list = res.getOrDefault(emptyList())
             _mangaCatalog.value = list
             _mangaError.value = if (res.isFailure || (filter.status == null && filter.demographic == null && list.isEmpty())) {
-                "Falha ao carregar catálogo de mangás. Toque para tentar novamente."
+                if (app.mangaProvider.isMangaDexBlocked()) {
+                    "O MangaDex está pedindo verificação anti-bot e não abre pelo app agora. Tente a busca ou volte mais tarde."
+                } else {
+                    "Falha ao carregar catálogo de mangás. Toque para tentar novamente."
+                }
             } else null
             _mangaLoading.value = false
             app.smartPrefetcher.prefetchCovers(
@@ -1560,7 +1569,16 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Aviso "fonte indisponível" do MangaDex (bloqueio/limite), ou null quando está normal. */
+    val mangaSourceNotice: StateFlow<String?> = httpClient.cooldowns.issues
+        .map { issues ->
+            issues.values.firstOrNull { it.host.endsWith("mangadex.org") }?.let { KairoSourceMessages.userMessage(it) }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     fun retryMangas() {
+        // Tentar de novo pedido pelo usuário: libera a pausa e faz uma requisição.
+        httpClient.cooldowns.clear(MangaProvider.MD_HOST)
         if (lastMangaSearchQuery.isNotBlank()) searchMangas(lastMangaSearchQuery)
         else loadMangaCatalog()
     }

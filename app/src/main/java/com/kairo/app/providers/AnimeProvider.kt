@@ -641,6 +641,12 @@ class AnimeProvider(
         )
     }
 
+    /** Diagnóstico: o catálogo de animes responde com resultados? */
+    suspend fun probeCatalog(): Pair<Boolean, String> {
+        val n = searchAnimes("naruto", 5).size
+        return if (n > 0) true to "$n resultados" else false to "Busca sem resultados"
+    }
+
     suspend fun fetchLatest(
         offset: Int = 0,
         limit: Int = 24,
@@ -1309,7 +1315,7 @@ class AnimeProvider(
             if (!anilistCover.isNullOrBlank()) return@cached anilistCover
             val enc = withContext(Dispatchers.IO) { URLEncoder.encode(title.trim(), "UTF-8") }
             val tvRaw = runCatching {
-                http.getTextDirect("https://api.tvmaze.com/singlesearch/shows?q=$enc", timeoutMs = 1_600L)
+                http.getJsonDirect("https://api.tvmaze.com/singlesearch/shows?q=$enc", timeoutMs = 1_600L)
             }.getOrNull() ?: return@cached null
             AnimeCoverHelper.parseTvMazeCoverJson(tvRaw, title)
         }
@@ -1571,7 +1577,7 @@ class AnimeProvider(
         val queryTitle = anime.titleEn?.takeIf { it.isNotBlank() } ?: anime.title
         val q = withContext(Dispatchers.IO) { URLEncoder.encode(queryTitle, "UTF-8") }
         val hdrs = mapOf("Referer" to "$base/", "Accept" to "application/json", "User-Agent" to KairoHttpClient.BROWSER_UA)
-        val searchJson = http.getTextDirect("$base/api/search?q=$q", headers = hdrs, timeoutMs = 4_500L)
+        val searchJson = http.getJsonDirect("$base/api/search?q=$q", headers = hdrs, timeoutMs = 4_500L)
         val bestSlug = AnimeFallbackParsers.parseNineAnimeSearchJson(searchJson).firstOrNull { (_, t) ->
             maxOf(
                 TitleMatcher.similarity(queryTitle, t),

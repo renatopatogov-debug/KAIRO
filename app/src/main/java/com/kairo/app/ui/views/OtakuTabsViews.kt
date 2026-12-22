@@ -131,6 +131,7 @@ fun OtakuHubTabView(
     mangaFilter: MangaFilter,
     mangaLoading: Boolean,
     mangaError: String? = null,
+    mangaSourceNotice: String? = null,
     onRetryMangas: () -> Unit = {},
     onSelectAudioPref: (AnimeAudioPref) -> Unit,
     onSelectAnimeCategory: (String?) -> Unit,
@@ -254,6 +255,7 @@ fun OtakuHubTabView(
                     filter = mangaFilter,
                     isLoading = mangaLoading,
                     errorMessage = mangaError,
+                    sourceNotice = mangaSourceNotice,
                     onRetry = onRetryMangas,
                     onFilterChange = onMangaFilterChange,
                     onSearch = onSearchMangas,
@@ -305,6 +307,7 @@ fun OtakuHubTabView(
                         filter = mangaFilter,
                         isLoading = mangaLoading,
                         errorMessage = mangaError,
+                        sourceNotice = mangaSourceNotice,
                         onRetry = onRetryMangas,
                         onFilterChange = onMangaFilterChange,
                         onSearch = onSearchMangas,
@@ -511,6 +514,32 @@ fun AnimesTabView(
    4. MANGAS TAB (Abas internas: Lendo / Catálogo + MangaDex Filtros + Offline)
    ============================================================================ */
 
+/** Aviso discreto de "fonte indisponível" (bloqueio/limite), com botão para tentar de novo. */
+@Composable
+private fun SourceNoticeRow(message: String, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(KairoColors.Surface)
+            .border(1.dp, KairoColors.Line, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = message,
+            modifier = Modifier.weight(1f),
+            fontFamily = InterFamily,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = KairoColors.Muted,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        KairoActionChip("TENTAR", onClick = onRetry)
+    }
+}
+
 @Composable
 fun MangasTabView(
     gridState: LazyGridState,
@@ -520,6 +549,7 @@ fun MangasTabView(
     filter: MangaFilter,
     isLoading: Boolean,
     errorMessage: String? = null,
+    sourceNotice: String? = null,
     onRetry: () -> Unit = {},
     onFilterChange: (MangaFilter) -> Unit,
     onSearch: (String) -> Unit,
@@ -695,6 +725,11 @@ fun MangasTabView(
         }
 
         val displayed = if (subTab == 1) readingMangas else catalog
+        if (subTab == 0 && sourceNotice != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                SourceNoticeRow(message = sourceNotice, onRetry = onRetry)
+            }
+        }
         if (isLoading && displayed.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingRow("Carregando mangás...") }
         } else if (displayed.isEmpty()) {

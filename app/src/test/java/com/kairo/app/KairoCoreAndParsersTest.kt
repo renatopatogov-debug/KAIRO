@@ -1142,4 +1142,49 @@ class KairoCoreAndParsersTest {
         assertEquals(listOf(favAnime, favCine), FavoritePolicy.filterFavorites(library, offlineMode = true))
         assertEquals(listOf(favCine), FavoritePolicy.filterFavorites(library, filterType = ContinueMediaType.CINE, offlineMode = true))
     }
+
+    @Test
+    fun blockDetectorRecognisesChallengePagesButNotData() {
+        val pow = "<!doctype html><html><head><title>MangaDex - Browser verification...</title></head><body>POWBlock</body></html>"
+        val cf = "<html><head><title>Just a moment...</title></head></html>"
+        assertTrue(com.kairo.app.core.KairoBlockDetector.looksLikeChallenge(pow))
+        assertTrue(com.kairo.app.core.KairoBlockDetector.looksLikeChallenge(cf))
+        assertFalse(com.kairo.app.core.KairoBlockDetector.looksLikeChallenge("<html><body>Catálogo normal</body></html>"))
+        assertFalse(com.kairo.app.core.KairoBlockDetector.looksLikeChallenge("{\"result\":\"ok\",\"data\":[]}"))
+        assertTrue(com.kairo.app.core.KairoBlockDetector.looksLikeHtml("  <html>"))
+        assertFalse(com.kairo.app.core.KairoBlockDetector.looksLikeHtml("{\"a\":1}"))
+    }
+
+    @Test
+    fun retryAfterIsClampedAndDefaulted() {
+        val d = com.kairo.app.core.KairoBlockDetector
+        assertEquals(30_000L, d.retryAfterMs(null))
+        assertEquals(12_000L, d.retryAfterMs("12"))
+        assertEquals(5_000L, d.retryAfterMs("1"))
+        assertEquals(300_000L, d.retryAfterMs("99999"))
+        assertEquals(30_000L, d.retryAfterMs("Wed, 21 Oct 2026 07:28:00 GMT"))
+    }
+
+    @Test
+    fun hostCooldownBlocksUntilItExpiresOrIsCleared() {
+        var now = 1_000L
+        val c = com.kairo.app.core.HostCooldowns { now }
+        assertNull(c.active("api.mangadex.org"))
+        c.block("API.MangaDex.org", com.kairo.app.core.SourceIssueKind.BLOCKED, 120_000L)
+        assertNotNull(c.active("api.mangadex.org"))
+        assertEquals(1, c.issues.value.size)
+        now += 121_000L
+        assertNull(c.active("api.mangadex.org"))
+        c.block("api.mangadex.org", com.kairo.app.core.SourceIssueKind.RATE_LIMITED, 10_000L)
+        c.clear("api.mangadex.org")
+        assertNull(c.active("api.mangadex.org"))
+        assertTrue(c.issues.value.isEmpty())
+    }
+
+    @Test
+    fun sourceMessagesNameTheSource() {
+        val issue = com.kairo.app.core.SourceIssue("api.mangadex.org", com.kairo.app.core.SourceIssueKind.BLOCKED, 0L, 1L)
+        assertTrue(com.kairo.app.core.KairoSourceMessages.userMessage(issue).startsWith("MangaDex"))
+        assertEquals("exemplo.com", com.kairo.app.core.KairoSourceMessages.label("www.exemplo.com"))
+    }
 }

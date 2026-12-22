@@ -273,6 +273,7 @@ private fun KairoRootScreen(
     val mangaFilter by viewModel.mangaFilter.collectAsState()
     val mangaLoading by viewModel.mangaLoading.collectAsState()
     val mangaError by viewModel.mangaError.collectAsState()
+    val mangaSourceNotice by viewModel.mangaSourceNotice.collectAsState()
     val mangaDetailError by viewModel.mangaDetailError.collectAsState()
 
     val musicSearchFilter by viewModel.musicSearchFilter.collectAsState()
@@ -531,6 +532,7 @@ private fun KairoRootScreen(
                             mangaFilter = mangaFilter,
                             mangaLoading = mangaLoading,
                             mangaError = mangaError,
+                            mangaSourceNotice = mangaSourceNotice,
                             onRetryMangas = { viewModel.retryMangas() },
                             onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
                             onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null, fromUser = true) },

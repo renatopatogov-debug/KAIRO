@@ -345,7 +345,7 @@ class AniZipClient(private val http: KairoHttpClient) {
         if (anilistId <= 0) return null
         return http.cached("anizip:$anilistId", 12 * 3600_000L) {
             val raw = runCatching {
-                http.getText("https://api.ani.zip/mappings?anilist_id=$anilistId", timeoutMs = 5_500L)
+                http.getJson("https://api.ani.zip/mappings?anilist_id=$anilistId", timeoutMs = 5_500L)
             }.getOrNull() ?: return@cached null
             val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@cached null
             val titles = obj["titles"] as? JsonObject ?: return@cached null
@@ -381,7 +381,7 @@ class AniSkipClient(private val http: KairoHttpClient) {
         val len = if (episodeLengthSec > 0) episodeLengthSec else 1420
         return http.cached("aniskip:$malId:$episode", 7 * 24 * 3600_000L) {
             val url = "https://api.aniskip.com/v2/skip-times/$malId/$episode?types=op&types=ed&episodeLength=$len"
-            val raw = runCatching { http.getText(url, timeoutMs = 5_000L) }.getOrNull() ?: return@cached null
+            val raw = runCatching { http.getJson(url, timeoutMs = 5_000L) }.getOrNull() ?: return@cached null
             val obj = runCatching { KairoJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@cached null
             val found = (obj["found"] as? JsonPrimitive)?.contentOrNull == "true"
             if (!found) return@cached null

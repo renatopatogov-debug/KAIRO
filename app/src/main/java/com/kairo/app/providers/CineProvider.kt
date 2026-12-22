@@ -1218,14 +1218,14 @@ class CineProvider(private val http: KairoHttpClient) {
                             val qSlug = withContext(Dispatchers.IO) {
                                 URLEncoder.encode(item.title.lowercase(), "UTF-8").replace("+", "%20")
                             }
-                            val raw = http.getText("https://v3.sg.media-imdb.com/suggestion/$prefix/$qSlug.json")
+                            val raw = http.getJson("https://v3.sg.media-imdb.com/suggestion/$prefix/$qSlug.json")
                             RedeCanaisParser.parseImdbSuggestionJson(raw, item.title, item.year, item.isMovie)
                         }.getOrNull()
                     }
                     val itunesJob = async {
                         if (!item.isMovie) return@async null
                         runCatching {
-                            val raw = http.getText(
+                            val raw = http.getJson(
                                 "https://itunes.apple.com/search?term=$encodedTitle&country=br&media=movie&limit=4",
                             )
                             RedeCanaisParser.parseItunesMovieJson(raw, item.title, item.year)
@@ -1234,7 +1234,7 @@ class CineProvider(private val http: KairoHttpClient) {
                     val tvMazeJob = async {
                         if (item.isMovie) return@async null
                         runCatching {
-                            val raw = http.getText("https://api.tvmaze.com/singlesearch/shows?q=$encodedTitle")
+                            val raw = http.getJson("https://api.tvmaze.com/singlesearch/shows?q=$encodedTitle")
                             RedeCanaisParser.parseTvMazeShowJson(raw, item.title, item.year)
                         }.getOrNull()
                     }
@@ -1260,7 +1260,7 @@ class CineProvider(private val http: KairoHttpClient) {
                         val id = resolvedImdbId ?: return@async null
                         val kind = if (item.isMovie) "movie" else "series"
                         runCatching {
-                            val raw = http.getText("https://v3-cinemeta.strem.io/meta/$kind/$id.json")
+                            val raw = http.getJson("https://v3-cinemeta.strem.io/meta/$kind/$id.json")
                             RedeCanaisParser.parseCinemetaJson(raw)
                         }.getOrNull()
                     }
@@ -1419,7 +1419,7 @@ class CineProvider(private val http: KairoHttpClient) {
     /** Diagnóstico: o catálogo alternativo (Cinemeta) responde? */
     suspend fun probeCinemeta(): Pair<Boolean, String> {
         val items = CinemetaFallback.parseCatalogJson(
-            http.getText(CinemetaFallback.catalogUrl(CinemetaFallback.CatalogRef("movie", "top"))),
+            http.getJson(CinemetaFallback.catalogUrl(CinemetaFallback.CatalogRef("movie", "top"))),
         )
         return if (items.isEmpty()) false to "Catálogo vazio" else true to "${items.size} títulos"
     }
@@ -1517,7 +1517,7 @@ class CineProvider(private val http: KairoHttpClient) {
             val lists = coroutineScope {
                 CinemetaFallback.catalogsFor(category.id).map { ref ->
                     async {
-                        attempt { CinemetaFallback.parseCatalogJson(http.getText(CinemetaFallback.catalogUrl(ref))) }
+                        attempt { CinemetaFallback.parseCatalogJson(http.getJson(CinemetaFallback.catalogUrl(ref))) }
                             .getOrNull().orEmpty()
                     }
                 }.awaitAll()
@@ -1531,7 +1531,7 @@ class CineProvider(private val http: KairoHttpClient) {
         return http.cached("cine:cm:search:${q.lowercase()}", 10 * 60_000L) {
             val lists = coroutineScope {
                 CinemetaFallback.searchUrls(encoded).map { url ->
-                    async { attempt { CinemetaFallback.parseCatalogJson(http.getText(url)) }.getOrNull().orEmpty() }
+                    async { attempt { CinemetaFallback.parseCatalogJson(http.getJson(url)) }.getOrNull().orEmpty() }
                 }.awaitAll()
             }
             CinemetaFallback.interleave(lists, limit).takeIf { it.isNotEmpty() }
@@ -1547,7 +1547,7 @@ class CineProvider(private val http: KairoHttpClient) {
             imdbId = imdbId,
         )
         return http.cached("cine:cm:detail:$imdbId:${item.isMovie}", 6 * 60 * 60_000L) {
-            CinemetaFallback.parseDetailJson(http.getText(CinemetaFallback.metaUrl(imdbId, item.isMovie)), normalized)
+            CinemetaFallback.parseDetailJson(http.getJson(CinemetaFallback.metaUrl(imdbId, item.isMovie)), normalized)
         } ?: throw IllegalStateException("Ficha do título indisponível no catálogo alternativo.")
     }
 
@@ -1602,7 +1602,7 @@ class CineProvider(private val http: KairoHttpClient) {
 
     private suspend fun tmdbIdFor(imdbId: String, isMovie: Boolean): Int? =
         http.cached("cine:cm:tmdb:$imdbId", 24 * 60 * 60_000L) {
-            attempt { CinemetaFallback.parseTmdbId(http.getText(CinemetaFallback.metaUrl(imdbId, isMovie))) }.getOrNull()
+            attempt { CinemetaFallback.parseTmdbId(http.getJson(CinemetaFallback.metaUrl(imdbId, isMovie))) }.getOrNull()
         }
 
     private suspend fun resolveRedeCanaisStreams(
