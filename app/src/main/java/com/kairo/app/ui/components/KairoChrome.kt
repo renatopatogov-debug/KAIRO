@@ -80,6 +80,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -398,7 +399,8 @@ fun KairoBadge(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(bg)
+            // Opaco: o selo fica sobre capas, e um fundo translúcido sumia em imagem clara.
+            .background(bg.compositeOver(KairoColors.Surface2))
             .border(1.dp, border, RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 3.dp),
     )
@@ -1067,7 +1069,7 @@ fun PosterArtCard(
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 22.sp,
-                        color = KairoColors.Muted.copy(alpha = 0.55f),
+                        color = KairoColors.Muted,
                     )
                 }
             }

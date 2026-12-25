@@ -1115,17 +1115,24 @@ private fun CoverStage(
                     (trackIndex + 1).coerceAtLeast(1),
                     queueSize.coerceAtLeast(1),
                 )
+                // Fundo próprio: só o degradê não bastava sobre capas claras.
+                val hudPill = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
                 Text(
                     text = trkLabel,
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 12.sp,
-                    color = KairoColors.Text.copy(alpha = 0.82f),
+                    color = KairoColors.Text,
+                    modifier = hudPill,
                 )
                 Text(
                     text = if (isOffline) "OFFLINE OK" else "STREAMING",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 12.sp,
-                    color = if (isOffline) KairoColors.SavedGreen else KairoColors.Text.copy(alpha = 0.82f),
+                    color = if (isOffline) KairoColors.SavedGreen else KairoColors.Text,
+                    modifier = hudPill,
                 )
             }
 

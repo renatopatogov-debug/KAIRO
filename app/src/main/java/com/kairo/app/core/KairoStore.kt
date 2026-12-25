@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileOutputStream
 
 private val Context.kairoDataStore by preferencesDataStore(name = "kairo_settings")
 
@@ -181,6 +182,32 @@ object FavoritePolicy {
     }
 }
 
+/**
+ * Limite da lista de faixas salvas. Curtidas, faixas de playlists e baixadas nunca saem:
+ * cortar só pela ordem apagava músicas das playlists do usuário.
+ */
+object SavedTracksPolicy {
+    const val MAX_TRACKS = 400
+
+    fun trim(tracks: List<MusicTrack>, protectedIds: Set<String>, max: Int = MAX_TRACKS): List<MusicTrack> {
+        if (tracks.size <= max) return tracks
+        var room = (max - tracks.count { it.isLiked || it.id in protectedIds }).coerceAtLeast(0)
+        return tracks.filter { it.isLiked || it.id in protectedIds || room-- > 0 }
+    }
+
+    fun protectedIds(library: KairoLibrarySnapshot): Set<String> = buildSet {
+        library.playlists.forEach { addAll(it.trackIds) }
+        library.downloadedAudio.forEach { add(it.trackId) }
+    }
+}
+
+/** Guarda uma cópia da biblioteca que não pôde ser lida, antes que a próxima gravação a substitua. */
+fun preserveUnreadableSnapshot(snapshot: File, nowMs: Long = System.currentTimeMillis()): File? {
+    if (!snapshot.exists() || snapshot.length() == 0L) return null
+    val backup = File(snapshot.parentFile, "${snapshot.nameWithoutExtension}.corrupt-$nowMs.${snapshot.extension}")
+    return runCatching { snapshot.copyTo(backup, overwrite = false) }.getOrNull()
+}
+
 class KairoStore(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -289,7 +316,8 @@ class KairoStore(private val context: Context) {
             val text = snapshotFile.readText(Charsets.UTF_8)
             KairoJson.decodeFromString<KairoLibrarySnapshot>(text)
         } catch (t: Throwable) {
-            KairoDiagnosticLog.record("STORE", "Falha ao ler snapshot local", t)
+            val backup = preserveUnreadableSnapshot(snapshotFile)
+            KairoDiagnosticLog.record("STORE", "Falha ao ler snapshot local; cópia: ${backup?.name ?: "não criada"}", t)
             KairoLibrarySnapshot()
         }
     }
@@ -308,7 +336,11 @@ class KairoStore(private val context: Context) {
             runCatching {
                 val json = KairoJson.encodeToString(KairoLibrarySnapshot.serializer(), latest)
                 val tmp = File(context.filesDir, "kairo_library_v1.tmp")
-                tmp.writeText(json, Charsets.UTF_8)
+                FileOutputStream(tmp).use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                    // Garante os bytes no disco antes do rename: sem isso, queda de energia deixa o arquivo vazio.
+                    out.fd.sync()
+                }
                 if (!tmp.renameTo(snapshotFile)) {
                     tmp.copyTo(snapshotFile, overwrite = true)
                     tmp.delete()
@@ -476,7 +508,8 @@ class KairoStore(private val context: Context) {
             val nextLiked = if (toggleLike) !(existing?.isLiked ?: track.isLiked) else (existing?.isLiked ?: track.isLiked)
             val merged = track.copy(isLiked = nextLiked)
             val rest = cur.savedTracks.filterNot { it.id == track.id }
-            cur.copy(savedTracks = (listOf(merged) + rest).take(200), lastAudioTrackId = track.id)
+            val saved = SavedTracksPolicy.trim(listOf(merged) + rest, SavedTracksPolicy.protectedIds(cur) + track.id)
+            cur.copy(savedTracks = saved, lastAudioTrackId = track.id)
         }
     }
 
@@ -504,8 +537,12 @@ class KairoStore(private val context: Context) {
                 val prev = existingById[t.id]
                 existingById[t.id] = if (prev != null) t.copy(isLiked = prev.isLiked) else t
             }
-            val mergedSaved = (tracks.mapNotNull { existingById[it.id] } +
-                cur.savedTracks.filterNot { s -> tracks.any { it.id == s.id } }).take(400)
+            val newIds = tracks.mapTo(HashSet()) { it.id }
+            val mergedSaved = SavedTracksPolicy.trim(
+                (tracks.mapNotNull { existingById[it.id] } + cur.savedTracks.filterNot { it.id in newIds })
+                    .distinctBy { it.id },
+                SavedTracksPolicy.protectedIds(cur) + newIds,
+            )
             val pl = MusicPlaylist(
                 id = "pl_${System.currentTimeMillis()}",
                 name = clean,

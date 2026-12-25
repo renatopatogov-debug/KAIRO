@@ -16,12 +16,37 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object KairoDiagnosticLog {
     private const val MAX_ENTRIES = 120
+    /** Parâmetros de URL com segredo: `?key=`, `&access_token=`, `?sig=`… */
     private val SENSITIVE_PARAM_REGEX = Regex(
-        """([?&](?:key|token|auth|sap?isid|cookie|sig|signature|lsig|n)=)([^&\s]+)""",
+        """([?&](?:[a-z0-9_.-]*(?:token|secret|password)|key|auth|sap?isid|cookie|sig|signature|lsig|pot|n)=)([^&\s"']+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** Cabeçalho `Cookie`/`Set-Cookie`: o resto da linha inteiro é segredo (vários pares com `;`). */
+    private val COOKIE_HEADER_REGEX = Regex(
+        """\b((?:Set-)?Cookie)\s*[:=]\s*[^\r\n"']+""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** `Authorization` com ou sem esquema (`Bearer x`, `SAPISIDHASH x`): o segredo vem depois do nome do esquema. */
+    private val AUTHORIZATION_REGEX = Regex(
+        """\b(Authorization)\s*[:=]\s*(?:(?:Bearer|Basic|Token|SAPISID[0-9A-Z]*HASH)\s+)?[^\s;,"']+""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val BARE_SCHEME_REGEX = Regex(
+        """\b(Bearer|SAPISID[0-9A-Z]*HASH)\s+[A-Za-z0-9._~+/=-]{8,}""",
         RegexOption.IGNORE_CASE,
     )
     private val COOKIE_VALUE_REGEX = Regex(
-        """\b((?:__Secure-)?[0-9A-Z]*SAPISID|HSID|SSID|SID|APISID|Cookie|Authorization)\s*[=:]\s*([^\s;,"']+)""",
+        """\b((?:__Secure-)?(?:[13]P)?(?:S?APISID|SID)(?:TS|CC)?|HSID|SSID|LOGIN_INFO)\s*[=:]\s*([^\s;,"']+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** Campos de JSON: `"access_token":"…"`, `"password":"…"`. */
+    private val JSON_FIELD_REGEX = Regex(
+        """"([a-z0-9_-]*(?:token|secret|password|senha)|authorization|cookie|api_?key|key)"\s*:\s*"(?:\\.|[^"\\])*"""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** `token=…` solto, fora de uma URL. */
+    private val LOOSE_ASSIGNMENT_REGEX = Regex(
+        """\b(access_token|refresh_token|id_token|token|password|senha)\s*=\s*([^\s&;,"']+)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -30,7 +55,12 @@ object KairoDiagnosticLog {
 
     fun redactSecrets(raw: String): String {
         var sanitized = SENSITIVE_PARAM_REGEX.replace(raw, "$1[REDACTED]")
+        sanitized = JSON_FIELD_REGEX.replace(sanitized, "\"$1\":\"[REDACTED]\"")
+        sanitized = COOKIE_HEADER_REGEX.replace(sanitized, "$1=[REDACTED]")
+        sanitized = AUTHORIZATION_REGEX.replace(sanitized, "$1=[REDACTED]")
+        sanitized = BARE_SCHEME_REGEX.replace(sanitized, "$1 [REDACTED]")
         sanitized = COOKIE_VALUE_REGEX.replace(sanitized, "$1=[REDACTED]")
+        sanitized = LOOSE_ASSIGNMENT_REGEX.replace(sanitized, "$1=[REDACTED]")
         return sanitized
     }
 

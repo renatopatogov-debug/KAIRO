@@ -366,7 +366,7 @@ fun HomeTabView(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(KairoColors.Surface)
-                                .border(1.dp, Color(0xFFCF6679).copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .border(1.dp, KairoColors.ErrorBorder.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                 .padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -386,7 +386,7 @@ fun HomeTabView(
                                     text = "${f.subtitle} · ${f.errorReason}",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 12.sp,
-                                    color = Color(0xFFCF6679),
+                                    color = KairoColors.ErrorText,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )

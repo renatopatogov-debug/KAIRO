@@ -148,6 +148,8 @@ import com.kairo.app.ui.theme.LocalKairoLowPower
 import com.kairo.app.ui.theme.LocalKairoOnAccent
 import com.kairo.app.ui.views.KairoActionChip
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import java.io.File
 
@@ -165,7 +167,9 @@ fun VideoPlayerOverlay(
     onMoveToBackground: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onSelectStream: (Int) -> Unit,
     onRequestFailover: () -> Unit = {},
-    onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
+    onSaveProgress: (positionMs: Long, durationMs: Long, session: VideoPlayerSession) -> Unit,
+    /** Sessão atual do ViewModel: avisa o fechamento mesmo com a interface parada (PiP dispensado). */
+    sessionState: StateFlow<VideoPlayerSession?>? = null,
     onPlayNextEpisode: (AnimeEpisode) -> Unit,
     onPlayNextCineEpisode: (CineEpisode) -> Unit = {},
     onVerifiedStream: (VideoStreamCandidate) -> Unit = {},
@@ -243,12 +247,38 @@ fun VideoPlayerOverlay(
         onDispose { hostView.keepScreenOn = false }
     }
 
+    // Sessão cuja mídia está carregada no player. Ao fechar ou trocar de episódio a sessão da tela já
+    // é outra (ou nenhuma), então o progresso precisa ser gravado em nome desta.
+    var loadedSession by remember { mutableStateOf<VideoPlayerSession?>(null) }
+    val currentOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val saveProgress: () -> Unit = save@{
+        val loaded = loadedSession ?: return@save
+        val latest = currentSession
+        val sameMedia = latest.animeEpisode?.id == loaded.animeEpisode?.id &&
+            latest.cineEpisode?.id == loaded.cineEpisode?.id &&
+            latest.ytVideo?.videoId == loaded.ytVideo?.videoId
+        val duration = exoPlayer.duration
+        // Sem duração (ainda carregando) gravar apagaria o ponto salvo com zero.
+        if (duration > 0L) {
+            currentOnSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), duration, if (sameMedia) latest else loaded)
+        }
+    }
+
+    // O Compose não recompõe com a Activity parada, então o onDispose só viria ao voltar ao app e o
+    // áudio continuaria tocando depois de dispensar a janela flutuante.
+    LaunchedEffect(exoPlayer, sessionState) {
+        val flow = sessionState ?: return@LaunchedEffect
+        flow.first { it == null }
+        saveProgress()
+        exoPlayer.pause()
+    }
+
     // Lifecycle cleanup on true exit only (stays alive across fullscreen <-> in-app PiP transitions)
     DisposableEffect(Unit) {
         val window = activity?.window
         val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         onDispose {
-            onSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+            saveProgress()
             exoPlayer.release()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insets?.show(WindowInsetsCompat.Type.systemBars())
@@ -283,6 +313,8 @@ fun VideoPlayerOverlay(
 
     // Reset player when switching to a different episode/video
     LaunchedEffect(session.animeEpisode?.id, session.cineEpisode?.id, session.ytVideo?.videoId) {
+        saveProgress()
+        loadedSession = null
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         positionMs = session.initialPositionMs
@@ -340,7 +372,8 @@ fun VideoPlayerOverlay(
             }
             .build()
 
-        val startPosMs = pendingResumeMs.coerceAtLeast(session.initialPositionMs).coerceAtLeast(0L)
+        // Trocar de qualidade/servidor continua de onde está, mesmo que o usuário tenha voltado o vídeo.
+        val startPosMs = pendingResumeMs.coerceAtLeast(0L)
         if (!cand.audioUrl.isNullOrBlank()) {
             val videoSource = mediaSourceFactory.createMediaSource(videoItem)
             val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(cand.audioUrl))
@@ -351,6 +384,7 @@ fun VideoPlayerOverlay(
 
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+        loadedSession = session
     }
 
     DisposableEffect(exoPlayer) {
@@ -400,7 +434,7 @@ fun VideoPlayerOverlay(
             val justPaused = wasPlaying && !playingNow
             wasPlaying = playingNow
             if (durationMs > 0L && (tickCount % 30 == 0 || justPaused)) {
-                onSaveProgress(positionMs, durationMs)
+                saveProgress()
             }
             delay(500)
         }
@@ -434,13 +468,13 @@ fun VideoPlayerOverlay(
     val nextEpisode = remember(session.animeEpisode?.id, session.animeEpisodesList) {
         val curEp = session.animeEpisode ?: return@remember null
         val idx = session.animeEpisodesList.indexOfFirst { it.id == curEp.id }
-        session.animeEpisodesList.getOrNull(idx + 1)
+        if (idx < 0) null else session.animeEpisodesList.getOrNull(idx + 1)
     }
 
     val nextCineEpisode = remember(session.cineEpisode?.id, session.cineEpisodesList) {
         val curEp = session.cineEpisode ?: return@remember null
         val idx = session.cineEpisodesList.indexOfFirst { it.id == curEp.id }
-        session.cineEpisodesList.getOrNull(idx + 1)
+        if (idx < 0) null else session.cineEpisodesList.getOrNull(idx + 1)
     }
 
     val err = session.error ?: playerError

@@ -191,8 +191,11 @@ class GoogleAuthManager(
 
     fun saveSession(cookieHeader: String, onProfileLoaded: (() -> Unit)? = null) {
         if (!SapisidAuth.hasValidGoogleSession(cookieHeader)) return
-        val toStore = KairoSecretVault.encrypt(cookieHeader) ?: cookieHeader
-        prefs.edit().putString("cookie", toStore).apply()
+        // Sem Keystore o cookie nunca vai para o disco: a sessão vale só enquanto o app estiver aberto.
+        val encrypted = KairoSecretVault.encrypt(cookieHeader)
+        prefs.edit().apply {
+            if (encrypted != null) putString("cookie", encrypted) else remove("cookie")
+        }.apply()
         _state.value = _state.value.copy(isConnected = true, cookieHeader = cookieHeader)
         scope.launch {
             fetchAccountProfile(cookieHeader)

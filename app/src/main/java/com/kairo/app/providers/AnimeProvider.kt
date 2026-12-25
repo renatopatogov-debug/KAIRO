@@ -643,6 +643,9 @@ class AnimeProvider(
 
     /** Diagnóstico: o catálogo de animes responde com resultados? */
     suspend fun probeCatalog(): Pair<Boolean, String> {
+        // Diagnóstico precisa ir à rede: sem isto o cache de 15 min respondia no lugar do site.
+        http.cache.removeByPrefix("anime:search:naruto")
+        http.cache.removeByPrefix("tom:an:search:naruto")
         val n = searchAnimes("naruto", 5).size
         return if (n > 0) true to "$n resultados" else false to "Busca sem resultados"
     }

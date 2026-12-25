@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -201,6 +202,17 @@ object SmartCachePolicy {
         }
         val softLimit = (budgetBytes(preset) * 1.15).toLong()
         return cacheBytes > softLimit
+    }
+}
+
+/** Grava num arquivo temporário e renomeia: um download interrompido nunca fica com cara de completo. */
+fun writeFileAtomically(target: File, data: ByteArray) {
+    val part = File(target.parentFile, "${target.name}.part")
+    try {
+        part.writeBytes(data)
+        if (!part.renameTo(target)) part.copyTo(target, overwrite = true)
+    } finally {
+        part.delete()
     }
 }
 
@@ -447,6 +459,7 @@ class OfflineManager(
             ),
         )
         val job = scope.launch {
+            val self = coroutineContext[Job]
             try {
                 mangaQueueSem.withPermit {
                     coroutineContext.ensureActive()
@@ -474,12 +487,9 @@ class OfflineManager(
                                         target.length()
                                     } else {
                                         val data = withRetry { http.getBytes(url, timeoutMs = 12_000L) }
-                                        if (data.isNotEmpty()) {
-                                            target.writeBytes(data)
-                                            data.size.toLong()
-                                        } else {
-                                            0L
-                                        }
+                                        if (data.isEmpty()) throw IllegalStateException("Página ${index + 1} veio vazia")
+                                        writeFileAtomically(target, data)
+                                        data.size.toLong()
                                     }
                                     synchronized(lock) {
                                         done++
@@ -523,7 +533,7 @@ class OfflineManager(
                     refreshStorageStats()
                 }
             } catch (t: Throwable) {
-                if (t is CancellationException || canceledKeys.contains(dlKey)) {
+                if (t is CancellationException || self?.isCancelled == true || canceledKeys.contains(dlKey)) {
                     // Canceled intentionally by user
                 } else {
                     val reason = DownloadQueuePolicy.userFriendlyError(t)
@@ -533,11 +543,14 @@ class OfflineManager(
                     )
                 }
             } finally {
-                activeJobs.remove(dlKey)
-                activeCancelHooks.remove(dlKey)
-                canceledKeys.remove(dlKey)
-                clearMangaProgress(chapter.id)
-                removeActiveDownload(dlKey)
+                // Cancelado e reiniciado: o estado passou a ser do download novo.
+                if (ownsDownload(dlKey, self)) {
+                    activeJobs.remove(dlKey)
+                    activeCancelHooks.remove(dlKey)
+                    canceledKeys.remove(dlKey)
+                    clearMangaProgress(chapter.id)
+                    removeActiveDownload(dlKey)
+                }
             }
         }
         activeJobs[dlKey] = job
@@ -652,7 +665,7 @@ class OfflineManager(
         }
         dismissFailedDownload(dlKey)
         canceledKeys.remove(dlKey)
-        _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to 0)
+        _animeDownloadingProgress.update { it + (episode.id to 0) }
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
@@ -665,6 +678,7 @@ class OfflineManager(
             ),
         )
         val job = scope.launch {
+            val self = coroutineContext[Job]
             var cacheKey: String? = null
             var subPath: String? = null
             try {
@@ -691,7 +705,7 @@ class OfflineManager(
 
                     updateActiveDownloadProgress(dlKey, 0, epLabel, "Baixando...")
                     val cachedBytes = downloadVideoToCache(dlKey, cand, key, referer) { pct ->
-                        _animeDownloadingProgress.value = _animeDownloadingProgress.value + (episode.id to pct)
+                        _animeDownloadingProgress.update { it + (episode.id to pct) }
                         updateActiveDownloadProgress(dlKey, pct, epLabel, "Baixando...")
                     }
 
@@ -722,9 +736,11 @@ class OfflineManager(
                     refreshStorageStats()
                 }
             } catch (t: Throwable) {
-                if (t is CancellationException || canceledKeys.contains(dlKey)) {
-                    cacheKey?.let { k -> runCatching { getAnimeSimpleCache().removeResource(k) } }
-                    subPath?.let { p -> runCatching { File(p).delete() } }
+                if (t is CancellationException || self?.isCancelled == true || canceledKeys.contains(dlKey)) {
+                    if (ownsDownload(dlKey, self)) {
+                        cacheKey?.let { k -> runCatching { getAnimeSimpleCache().removeResource(k) } }
+                        subPath?.let { p -> runCatching { File(p).delete() } }
+                    }
                 } else {
                     val reason = DownloadQueuePolicy.userFriendlyError(t)
                     recordFailure(
@@ -733,11 +749,14 @@ class OfflineManager(
                     )
                 }
             } finally {
-                activeJobs.remove(dlKey)
-                activeCancelHooks.remove(dlKey)
-                canceledKeys.remove(dlKey)
-                _animeDownloadingProgress.value = _animeDownloadingProgress.value - episode.id
-                removeActiveDownload(dlKey)
+                // Cancelado e reiniciado: o estado passou a ser do download novo.
+                if (ownsDownload(dlKey, self)) {
+                    activeJobs.remove(dlKey)
+                    activeCancelHooks.remove(dlKey)
+                    canceledKeys.remove(dlKey)
+                    _animeDownloadingProgress.update { it - episode.id }
+                    removeActiveDownload(dlKey)
+                }
             }
         }
         activeJobs[dlKey] = job
@@ -792,7 +811,7 @@ class OfflineManager(
         }
         dismissFailedDownload(dlKey)
         canceledKeys.remove(dlKey)
-        _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to 0)
+        _cineDownloadingProgress.update { it + (episode.id to 0) }
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
@@ -805,6 +824,7 @@ class OfflineManager(
             ),
         )
         val job = scope.launch {
+            val self = coroutineContext[Job]
             var cacheKey: String? = null
             var subPath: String? = null
             try {
@@ -839,7 +859,7 @@ class OfflineManager(
 
                     updateActiveDownloadProgress(dlKey, 0, cineEpLabel, "Baixando...")
                     val cachedBytes = downloadVideoToCache(dlKey, cand, key, referer) { pct ->
-                        _cineDownloadingProgress.value = _cineDownloadingProgress.value + (episode.id to pct)
+                        _cineDownloadingProgress.update { it + (episode.id to pct) }
                         updateActiveDownloadProgress(dlKey, pct, cineEpLabel, "Baixando...")
                     }
 
@@ -876,9 +896,11 @@ class OfflineManager(
                     refreshStorageStats()
                 }
             } catch (t: Throwable) {
-                if (t is CancellationException || canceledKeys.contains(dlKey)) {
-                    cacheKey?.let { k -> runCatching { getAnimeSimpleCache().removeResource(k) } }
-                    subPath?.let { p -> runCatching { File(p).delete() } }
+                if (t is CancellationException || self?.isCancelled == true || canceledKeys.contains(dlKey)) {
+                    if (ownsDownload(dlKey, self)) {
+                        cacheKey?.let { k -> runCatching { getAnimeSimpleCache().removeResource(k) } }
+                        subPath?.let { p -> runCatching { File(p).delete() } }
+                    }
                 } else {
                     val reason = DownloadQueuePolicy.userFriendlyError(t)
                     recordFailure(
@@ -887,11 +909,14 @@ class OfflineManager(
                     )
                 }
             } finally {
-                activeJobs.remove(dlKey)
-                activeCancelHooks.remove(dlKey)
-                canceledKeys.remove(dlKey)
-                _cineDownloadingProgress.value = _cineDownloadingProgress.value - episode.id
-                removeActiveDownload(dlKey)
+                // Cancelado e reiniciado: o estado passou a ser do download novo.
+                if (ownsDownload(dlKey, self)) {
+                    activeJobs.remove(dlKey)
+                    activeCancelHooks.remove(dlKey)
+                    canceledKeys.remove(dlKey)
+                    _cineDownloadingProgress.update { it - episode.id }
+                    removeActiveDownload(dlKey)
+                }
             }
         }
         activeJobs[dlKey] = job
@@ -933,7 +958,7 @@ class OfflineManager(
         }
         dismissFailedDownload(dlKey)
         canceledKeys.remove(dlKey)
-        _audioDownloadingIds.value = _audioDownloadingIds.value + track.id
+        _audioDownloadingIds.update { it + track.id }
         upsertActiveDownload(
             ActiveDownloadItem(
                 id = dlKey,
@@ -946,6 +971,7 @@ class OfflineManager(
             ),
         )
         val job = scope.launch {
+            val self = coroutineContext[Job]
             var tmpOutFile: File? = null
             try {
                 audioQueueSem.withPermit {
@@ -993,8 +1019,8 @@ class OfflineManager(
                     }
                     val safeId = track.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
                     val outFile = File(audioRoot, "$safeId.$ext")
+                    writeFileAtomically(outFile, bytes)
                     tmpOutFile = outFile
-                    outFile.writeBytes(bytes)
                     store.saveDownloadedAudio(
                         DownloadedAudioTrack(
                             trackId = track.id,
@@ -1010,7 +1036,7 @@ class OfflineManager(
                     refreshStorageStats()
                 }
             } catch (t: Throwable) {
-                if (t is CancellationException || canceledKeys.contains(dlKey)) {
+                if (t is CancellationException || self?.isCancelled == true || canceledKeys.contains(dlKey)) {
                     tmpOutFile?.let { runCatching { it.delete() } }
                 } else {
                     val reason = DownloadQueuePolicy.userFriendlyError(t)
@@ -1020,11 +1046,14 @@ class OfflineManager(
                     )
                 }
             } finally {
-                activeJobs.remove(dlKey)
-                activeCancelHooks.remove(dlKey)
-                canceledKeys.remove(dlKey)
-                _audioDownloadingIds.value = _audioDownloadingIds.value - track.id
-                removeActiveDownload(dlKey)
+                // Cancelado e reiniciado: o estado passou a ser do download novo.
+                if (ownsDownload(dlKey, self)) {
+                    activeJobs.remove(dlKey)
+                    activeCancelHooks.remove(dlKey)
+                    canceledKeys.remove(dlKey)
+                    _audioDownloadingIds.update { it - track.id }
+                    removeActiveDownload(dlKey)
+                }
             }
         }
         activeJobs[dlKey] = job
@@ -1216,7 +1245,7 @@ class OfflineManager(
             .filter { it.startsWith(prefix) }
             .distinct()
         keys.forEach { cancelDownload(it) }
-        _failedDownloads.value = _failedDownloads.value.filterNot { it.id.startsWith(prefix) }
+        _failedDownloads.update { current -> current.filterNot { it.id.startsWith(prefix) } }
         retryHooks.keys.filter { it.startsWith(prefix) }.forEach { retryHooks.remove(it) }
     }
 
@@ -1333,12 +1362,14 @@ class OfflineManager(
         }
     }
 
+    private fun ownsDownload(dlKey: String, job: Job?): Boolean = activeJobs[dlKey].let { it == null || it === job }
+
     private fun updateMangaProgress(p: ChapterDownloadProgress) {
-        _mangaProgress.value = _mangaProgress.value + (p.chapterId to p)
+        _mangaProgress.update { it + (p.chapterId to p) }
     }
 
     private fun clearMangaProgress(chapterId: String) {
-        _mangaProgress.value = _mangaProgress.value - chapterId
+        _mangaProgress.update { it - chapterId }
     }
 
     fun cancelDownload(dlKey: String) {
@@ -1348,9 +1379,9 @@ class OfflineManager(
         removeActiveDownload(dlKey)
         when {
             dlKey.startsWith("manga:") -> clearMangaProgress(dlKey.removePrefix("manga:"))
-            dlKey.startsWith("anime:") -> _animeDownloadingProgress.value = _animeDownloadingProgress.value - dlKey.removePrefix("anime:")
-            dlKey.startsWith("cine:") -> _cineDownloadingProgress.value = _cineDownloadingProgress.value - dlKey.removePrefix("cine:")
-            dlKey.startsWith("audio:") -> _audioDownloadingIds.value = _audioDownloadingIds.value - dlKey.removePrefix("audio:")
+            dlKey.startsWith("anime:") -> _animeDownloadingProgress.update { it - dlKey.removePrefix("anime:") }
+            dlKey.startsWith("cine:") -> _cineDownloadingProgress.update { it - dlKey.removePrefix("cine:") }
+            dlKey.startsWith("audio:") -> _audioDownloadingIds.update { it - dlKey.removePrefix("audio:") }
         }
     }
 
@@ -1361,12 +1392,12 @@ class OfflineManager(
     }
 
     fun retryFailedDownload(dlKey: String) {
-        _failedDownloads.value = _failedDownloads.value.filterNot { it.id == dlKey }
+        _failedDownloads.update { current -> current.filterNot { it.id == dlKey } }
         retryHooks.remove(dlKey)?.invoke()
     }
 
     fun dismissFailedDownload(dlKey: String) {
-        _failedDownloads.value = _failedDownloads.value.filterNot { it.id == dlKey }
+        _failedDownloads.update { current -> current.filterNot { it.id == dlKey } }
         retryHooks.remove(dlKey)
     }
 
@@ -1413,11 +1444,11 @@ class OfflineManager(
 
     private fun recordFailure(item: FailedDownloadItem, retryAction: () -> Unit) {
         retryHooks[item.id] = retryAction
-        _failedDownloads.value = (listOf(item) + _failedDownloads.value.filterNot { it.id == item.id }).take(15)
+        _failedDownloads.update { current -> (listOf(item) + current.filterNot { it.id == item.id }).take(15) }
     }
 
     private fun upsertActiveDownload(item: ActiveDownloadItem) {
-        val (wasEmpty, next) = synchronized(activeDownloadsLock) {
+        val wasEmpty = synchronized(activeDownloadsLock) {
             val existing = _activeDownloads.value
             val idx = existing.indexOfFirst { it.id == item.id }
             val updated = if (idx >= 0) {
@@ -1426,13 +1457,13 @@ class OfflineManager(
                 existing + item
             }
             _activeDownloads.value = updated
-            (existing.isEmpty()) to updated
+            existing.isEmpty()
         }
-        syncServiceThrottled(next, force = wasEmpty)
+        syncServiceThrottled(force = wasEmpty)
     }
 
     private fun updateActiveDownloadStatus(id: String, statusText: String) {
-        val next = synchronized(activeDownloadsLock) {
+        synchronized(activeDownloadsLock) {
             val existing = _activeDownloads.value
             val idx = existing.indexOfFirst { it.id == id }
             if (idx < 0) return
@@ -1440,13 +1471,12 @@ class OfflineManager(
             if (cur.statusText == statusText) return
             val updated = existing.toMutableList().apply { set(idx, cur.copy(statusText = statusText)) }
             _activeDownloads.value = updated
-            updated
         }
-        syncServiceThrottled(next, force = false)
+        syncServiceThrottled(force = false)
     }
 
     private fun updateActiveDownloadProgress(id: String, pct: Int, subtitle: String? = null, statusText: String? = null) {
-        val next = synchronized(activeDownloadsLock) {
+        synchronized(activeDownloadsLock) {
             val existing = _activeDownloads.value
             val idx = existing.indexOfFirst { it.id == id }
             if (idx < 0) return
@@ -1469,21 +1499,25 @@ class OfflineManager(
                 )
             }
             _activeDownloads.value = updated
-            updated
         }
-        syncServiceThrottled(next, force = false)
+        syncServiceThrottled(force = false)
     }
 
     private fun removeActiveDownload(id: String) {
-        val next = synchronized(activeDownloadsLock) {
+        synchronized(activeDownloadsLock) {
             val updated = _activeDownloads.value.filterNot { it.id == id }
             _activeDownloads.value = updated
-            updated
         }
-        syncServiceThrottled(next, force = true)
+        syncServiceThrottled(force = true)
     }
 
-    private fun syncServiceThrottled(items: List<ActiveDownloadItem>, force: Boolean) {
+    private fun syncServiceThrottled(force: Boolean) {
+        synchronized(activeDownloadsLock) { syncServiceLocked(force) }
+    }
+
+    private fun syncServiceLocked(force: Boolean) {
+        // Lê aqui dentro: enviar uma lista antiga depois da remoção deixava a notificação presa.
+        val items = _activeDownloads.value
         val key = if (items.isEmpty()) "empty" else items.joinToString("|") { "${it.id}:${it.progressPercent ?: -1}" }
         val now = System.currentTimeMillis()
         if (!force && key == lastServiceSyncKey) return

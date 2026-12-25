@@ -99,6 +99,7 @@ data class ContinueItem(
     val cineEpisodeId: String? = null,
     val cineEpisodeTitle: String? = null,
     val cineEpisodeUrl: String? = null,
+    val cineSeasonNumber: Int? = null,
 )
 
 @Serializable

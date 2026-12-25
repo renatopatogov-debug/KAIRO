@@ -469,6 +469,9 @@ class MangaProvider(
 
     /** Diagnóstico das fontes alternativas de mangá (MangaLivre/MangaLer e Tomato). */
     suspend fun probeAltMangaSources(): Pair<Boolean, String> {
+        // Diagnóstico precisa ir à rede, não ao cache.
+        http.cache.removeByPrefix("wpmg:search:")
+        http.cache.removeByPrefix("tom:mg:feed")
         val wp = runCatching { searchWpMangas("one piece").size }.getOrDefault(0)
         val tom = tomato
         val tomCount = if (tom != null && tom.isReady()) runCatching { tom.fetchMangaFeed().size }.getOrDefault(0) else -1

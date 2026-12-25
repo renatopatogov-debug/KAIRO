@@ -72,6 +72,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -81,6 +83,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
+
+/**
+ * Ao retomar pela Home o player abre só com o episódio salvo; a lista completa chega depois.
+ * O episódio que já está tocando nunca é trocado (trocar o id parava o player e deixava a tela preta).
+ */
+object ResumeEpisodeList {
+    /** Lista nova para o episódio [playing], ou `null` quando ela não o contém. */
+    fun <T> merge(
+        fetched: List<T>,
+        playing: T,
+        hasStoredId: Boolean,
+        idOf: (T) -> String,
+        numberOf: (T) -> Int,
+    ): List<T>? {
+        if (fetched.any { idOf(it) == idOf(playing) }) return fetched
+        // Itens antigos sem id salvo usam um id provisório: aí vale casar pelo número.
+        if (hasStoredId || fetched.none { numberOf(it) == numberOf(playing) }) return null
+        return fetched.map { if (numberOf(it) == numberOf(playing)) playing else it }
+    }
+}
 
 data class VideoPlayerSession(
     val mediaType: ContinueMediaType, // ANIME, YOUTUBE or CINE
@@ -345,6 +367,19 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private var releaseCheckJob: Job? = null
     private var toastJob: Job? = null
     private var initialWarmupJob: Job? = null
+
+    // Só a resposta do pedido mais recente vale: sem cancelar, uma busca ou detalhe antigo que chega
+    // atrasado sobrescreve o novo (ou reabre uma tela que o usuário já fechou).
+    private var ytFeedJob: Job? = null
+    private var ytSearchJob: Job? = null
+    private var googleSyncJob: Job? = null
+    private var animeListJob: Job? = null
+    private var animeDetailJob: Job? = null
+    private var mangaListJob: Job? = null
+    private var mangaDetailJob: Job? = null
+    private var cineListJob: Job? = null
+    private var cineDetailJob: Job? = null
+    private var musicSearchJob: Job? = null
     private var wasOfflineMode: Boolean? = null
     private var ytInitialHydrated = false
     private val animeCoverRecoveryAttempted = HashSet<String>()
@@ -564,6 +599,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnectGoogle() {
+        googleSyncJob?.cancel()
+        ytFeedJob?.cancel()
         googleAuth.signOut()
         _ytAccountHistory.value = emptyList()
         _ytAccountWatchLater.value = emptyList()
@@ -637,7 +674,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         val cookie = googleAuth.state.value.cookieHeader
         if (cookie.isBlank()) return
         refreshYouTubeFeeds()
-        viewModelScope.launch {
+        googleSyncJob?.cancel()
+        googleSyncJob = viewModelScope.launch {
             coroutineScope {
                 val histTask = async { runCatching { app.youtubeProvider.fetchAccountHistory(cookie) }.getOrDefault(emptyList()) }
                 val wlTask = async { runCatching { app.youtubeProvider.fetchAccountWatchLater(cookie) }.getOrDefault(emptyList()) }
@@ -645,6 +683,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 val channelsTask = async { runCatching { app.youtubeProvider.fetchAccountSubscribedChannels(cookie) }.getOrDefault(emptyList()) }
                 val plTask = async { runCatching { app.musicProvider.fetchAccountPlaylists(cookie) }.getOrDefault(emptyList()) }
                 val likedTask = async { runCatching { app.musicProvider.fetchAccountLikedSongs(cookie) }.getOrDefault(emptyList()) }
+                listOf(histTask, wlTask, likedVideosTask, channelsTask, plTask, likedTask).joinAll()
+                // As tarefas engolem o cancelamento (runCatching): sem isto, sair da conta repovoava as listas.
+                ensureActive()
                 _ytAccountHistory.value = histTask.await()
                 _ytAccountWatchLater.value = wlTask.await()
                 _ytAccountLikedVideos.value = likedVideosTask.await()
@@ -767,11 +808,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         if (offlineManager.offlineMode.value) return
         val channels = store.library.value.followedChannels
         val cookie = googleAuth.state.value.cookieHeader
+        ytFeedJob?.cancel()
         if (channels.isEmpty() && cookie.isBlank()) {
             _ytFeed.value = emptyList()
+            _ytLoading.value = false
             return
         }
-        viewModelScope.launch {
+        ytFeedJob = viewModelScope.launch {
             _ytLoading.value = true
             val list = coroutineScope {
                 val googleTask = async {
@@ -783,11 +826,17 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     // Até 40 canais, 6 por vez, para não disparar dezenas de requisições juntas.
                     val gate = Semaphore(6)
                     channels.take(40).map { ch ->
-                        async { gate.withPermit { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) } }
+                        async {
+                            gate.withPermit {
+                                runCatching { app.youtubeProvider.fetchChannelFeed(ch.channelId).take(5) }
+                                    .getOrDefault(emptyList())
+                            }
+                        }
                     }.awaitAll().flatten().sortedByDescending { it.publishedText }
                 }
                 (googleTask.await() + rssTask.await()).distinctBy { it.videoId }
             }
+            ensureActive()
             _ytFeed.value = list
             _ytLoading.value = false
         }
@@ -795,6 +844,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun searchYouTube(query: String) {
         lastYtSearchQuery = query.trim()
+        if (ytSearchJob?.isActive == true) _ytLoading.value = false
+        ytSearchJob?.cancel()
         if (query.isBlank()) {
             _ytError.value = null
             _ytSearchResults.value = emptyList()
@@ -814,7 +865,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        viewModelScope.launch {
+        ytSearchJob = viewModelScope.launch {
             _ytLoading.value = true
             _ytError.value = null
             val cfg = store.settings.value
@@ -823,6 +874,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { t ->
                 KairoDiagnosticLog.record("YT", "Falha na busca '$query'", t)
             }.getOrNull()
+            ensureActive()
             _ytSearchResults.value = res?.videos ?: emptyList()
             _ytChannelResults.value = res?.channels ?: emptyList()
             _ytError.value = if (res == null) "Falha ao buscar no YouTube. Verifique a conexão." else null
@@ -843,7 +895,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         if (input.isBlank()) return
         viewModelScope.launch {
             _ytLoading.value = true
-            val ch = app.youtubeProvider.resolveChannel(input, store.settings.value.youtubeEndpoint)
+            val ch = runCatching { app.youtubeProvider.resolveChannel(input, store.settings.value.youtubeEndpoint) }
+                .getOrNull()
             if (ch != null) {
                 val followed = store.toggleFollowChannel(ch)
                 refreshYouTubeFeeds()
@@ -873,8 +926,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             val resolvedChannel = if (channel.channelId.startsWith("UC")) {
                 channel
             } else {
-                app.youtubeProvider.resolveChannel(channel.handle ?: channel.name, store.settings.value.youtubeEndpoint)
-                    ?: channel
+                runCatching {
+                    app.youtubeProvider.resolveChannel(channel.handle ?: channel.name, store.settings.value.youtubeEndpoint)
+                }.getOrNull() ?: channel
             }
             val detail = runCatching { app.youtubeProvider.fetchChannelDetail(resolvedChannel) }
                 .getOrElse { YouTubeChannelDetail(channel = resolvedChannel) }
@@ -911,17 +965,16 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             val cfg = store.settings.value
-            val streams = app.youtubeProvider.resolveVideoStreams(
-                video.videoId,
-                cfg.youtubeEndpoint,
-                cfg.youtubeMode,
-            )
+            val streams = runCatching {
+                app.youtubeProvider.resolveVideoStreams(video.videoId, cfg.youtubeEndpoint, cfg.youtubeMode)
+            }.onFailure { t -> KairoDiagnosticLog.record("YT", "Falha ao resolver ${video.videoId}", t) }
+                .getOrDefault(emptyList())
             val cur = _videoSession.value ?: return@launch
             if (cur.ytVideo?.videoId == video.videoId) {
                 val defaultIdx = YouTubeQualityPolicy.selectDefaultVideoIndex(streams, cfg.videoDataSaver)
                 _videoSession.value = if (streams.isEmpty()) {
                     KairoDiagnosticLog.record("YT", "Sem streams para ${video.videoId}")
-                    val reason = app.youtubeProvider.unavailableReason(video.videoId)
+                    val reason = runCatching { app.youtubeProvider.unavailableReason(video.videoId) }.getOrNull()
                     cur.copy(
                         isLoading = false,
                         error = reason?.let { "O YouTube informou: $it" }
@@ -955,7 +1008,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             store.recordCategoryHabit("anime", cat)
         }
         lastAnimeSearchQuery = ""
-        viewModelScope.launch {
+        animeListJob?.cancel()
+        animeListJob = viewModelScope.launch {
             _animeLoading.value = true
             _animeError.value = null
             val pref = store.settings.value.animeAudioPref
@@ -965,6 +1019,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { t ->
                 KairoDiagnosticLog.record("ANIME", "Erro ao carregar catálogo", t)
             }
+            ensureActive()
             val list = result.getOrDefault(emptyList())
             _animeCatalog.value = list
             _animeError.value = if (result.isFailure || (cat == null && list.isEmpty())) {
@@ -991,11 +1046,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             loadAnimeCatalog()
             return
         }
-        viewModelScope.launch {
+        animeListJob?.cancel()
+        animeListJob = viewModelScope.launch {
             _animeLoading.value = true
             _animeError.value = null
             val result = runCatching { app.animeProvider.searchAnimes(query, 24) }
                 .onFailure { t -> KairoDiagnosticLog.record("ANIME", "Erro busca '$query'", t) }
+            ensureActive()
             val list = result.getOrDefault(emptyList())
             _animeCatalog.value = list
             _animeError.value = if (result.isFailure) "Falha ao buscar animes. Tente novamente." else null
@@ -1086,6 +1143,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             genres = entry.genres,
         )
         lastAnimeDetailTarget = anime to null
+        animeDetailJob?.cancel()
         _animeDetailLoading.value = false
         _animeDetailError.value = null
         _selectedAnime.value = AnimeDetailData(
@@ -1112,9 +1170,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             AnimeDetailData(item, emptyList(), emptyList(), selectedSeasonTid = upstreamTid)
         }
-        viewModelScope.launch {
+        animeDetailJob?.cancel()
+        animeDetailJob = viewModelScope.launch {
             val res = runCatching { app.animeProvider.fetchAnimeDetail(item, upstreamTid) }
                 .onFailure { t -> KairoDiagnosticLog.record("ANIME", "Falha detalhe '${item.id}'", t) }
+            ensureActive()
             val detail = res.getOrNull()
             if (detail != null) {
                 _selectedAnime.value = detail
@@ -1132,6 +1192,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             // Stage 2 (non-blocking): enrich PT-BR episode titles (ani.zip) + recommendations
             if (detail != null) {
                 val enriched = runCatching { app.animeProvider.fetchAnimeDetailExtras(detail) }.getOrNull()
+                ensureActive()
                 if (enriched != null && _selectedAnime.value?.anime?.id == detail.anime.id) {
                     _selectedAnime.value = enriched
                     app.smartPrefetcher.prefetchCovers(
@@ -1192,6 +1253,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeAnimeDetail() {
+        animeDetailJob?.cancel()
+        _animeDetailLoading.value = false
         _selectedAnime.value = null
     }
 
@@ -1284,7 +1347,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             // Start playback as soon as primary streams resolve (0ms for direct Otakulogia URLs)
-            val streams = app.animeProvider.resolveEpisodeStreams(anime, episode)
+            val streams = runCatching { app.animeProvider.resolveEpisodeStreams(anime, episode) }
+                .onFailure { t -> KairoDiagnosticLog.record("ANIME", "Falha ao resolver '${anime.title}' Ep.${episode.number}", t) }
+                .getOrDefault(emptyList())
             val cur = _videoSession.value ?: return@launch
             if (cur.animeEpisode?.id == episode.id) {
                 _videoSession.value = if (streams.isEmpty()) {
@@ -1394,8 +1459,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveVideoProgress(positionMs: Long, durationMs: Long) {
-        val cur = _videoSession.value ?: return
+    /** [session] vem do player: ao fechar ou trocar de episódio, a sessão atual já não é a que estava tocando. */
+    fun saveVideoProgress(positionMs: Long, durationMs: Long, session: VideoPlayerSession? = _videoSession.value) {
+        val cur = session ?: return
         val pct = if (durationMs > 0) ((positionMs * 100) / durationMs).toInt().coerceIn(0, 100) else 0
         if (cur.mediaType == ContinueMediaType.ANIME && cur.anime != null && cur.animeEpisode != null) {
             val a = cur.anime
@@ -1442,6 +1508,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     cineEpisodeId = ep.id,
                     cineEpisodeTitle = ep.title,
                     cineEpisodeUrl = ep.pageUrl,
+                    cineSeasonNumber = ep.seasonNumber,
                     videoPositionMs = positionMs,
                     videoDurationMs = durationMs,
                 ),
@@ -1528,11 +1595,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         if (offlineManager.offlineMode.value) return
         _mangaFilter.value = filter
         lastMangaSearchQuery = ""
-        viewModelScope.launch {
+        mangaListJob?.cancel()
+        mangaListJob = viewModelScope.launch {
             _mangaLoading.value = true
             _mangaError.value = null
             val res = runCatching { app.mangaProvider.popularMangas(0, 24, filter) }
                 .onFailure { t -> KairoDiagnosticLog.record("MANGA", "Erro ao carregar catálogo", t) }
+            ensureActive()
             val list = res.getOrDefault(emptyList())
             _mangaCatalog.value = list
             _mangaError.value = if (res.isFailure || (filter.status == null && filter.demographic == null && list.isEmpty())) {
@@ -1558,11 +1627,13 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             loadMangaCatalog()
             return
         }
-        viewModelScope.launch {
+        mangaListJob?.cancel()
+        mangaListJob = viewModelScope.launch {
             _mangaLoading.value = true
             _mangaError.value = null
             val res = runCatching { app.mangaProvider.searchMangas(query, 0, 24, _mangaFilter.value.copy(sort = "relevance")) }
                 .onFailure { t -> KairoDiagnosticLog.record("MANGA", "Erro busca '$query'", t) }
+            ensureActive()
             _mangaCatalog.value = res.getOrDefault(emptyList())
             _mangaError.value = if (res.isFailure) "Falha ao buscar mangás. Tente novamente." else null
             _mangaLoading.value = false
@@ -1608,6 +1679,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             coverUrl = entry.mangaCoverUrl,
         )
         lastMangaDetailTarget = Triple(manga, entry.lang, null)
+        mangaDetailJob?.cancel()
         _mangaDetailLoading.value = false
         _mangaDetailError.value = null
         _selectedManga.value = MangaDetailData(
@@ -1639,9 +1711,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             loadedLang = lang,
             langTotals = emptyMap(),
         )
-        viewModelScope.launch {
+        mangaDetailJob?.cancel()
+        mangaDetailJob = viewModelScope.launch {
             val res = runCatching { app.mangaProvider.mangaDetail(manga.id, lang, forceSource) }
                 .onFailure { t -> KairoDiagnosticLog.record("MANGA", "Falha detalhe '${manga.id}' ($lang/${forceSource ?: "auto"})", t) }
+            ensureActive()
             val detail = res.getOrNull()
             if (detail != null) {
                 _selectedManga.value = detail
@@ -1656,6 +1730,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             // Stage 2 (non-blocking): load all language totals, fallback cover & recommendations
             if (detail != null) {
                 val enriched = runCatching { app.mangaProvider.fetchMangaDetailExtras(detail) }.getOrNull()
+                ensureActive()
                 if (enriched != null && _selectedManga.value?.manga?.id == detail.manga.id) {
                     _selectedManga.value = enriched
                     app.smartPrefetcher.prefetchCovers(
@@ -1686,6 +1761,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeMangaDetail() {
+        mangaDetailJob?.cancel()
+        _mangaDetailLoading.value = false
         _selectedManga.value = null
     }
 
@@ -1791,18 +1868,21 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchMusic(query: String, filter: MusicSearchFilter = _musicSearchFilter.value) {
+        musicSearchJob?.cancel()
         if (query.isBlank()) {
+            _musicLoading.value = false
             _musicSearchResults.value = emptyList()
             _musicArtistResults.value = emptyList()
             _musicAlbumResults.value = emptyList()
             return
         }
-        viewModelScope.launch {
+        musicSearchJob = viewModelScope.launch {
             _musicLoading.value = true
             val cfg = store.settings.value
             val bundle = runCatching {
                 app.musicProvider.searchMusicRich(query, filter, cfg.musicEndpoint, cfg.youtubeEndpoint)
             }.getOrNull()
+            ensureActive()
             _musicSearchResults.value = bundle?.tracks ?: emptyList()
             _musicArtistResults.value = bundle?.artists ?: emptyList()
             _musicAlbumResults.value = bundle?.albums ?: emptyList()
@@ -2198,11 +2278,18 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 playAnimeEpisode(anime, ep, listOf(ep), initialPositionMs = item.videoPositionMs)
                 viewModelScope.launch {
                     val detail = runCatching { app.animeProvider.fetchAnimeDetail(anime) }.getOrNull() ?: return@launch
-                    val exactEp = detail.episodes.firstOrNull { it.number == epNum } ?: ep
                     _videoSession.value = _videoSession.value?.let { cur ->
-                        if (cur.anime?.id == anime.id) {
-                            cur.copy(anime = detail.anime, animeEpisodesList = detail.episodes, animeEpisode = exactEp)
-                        } else cur
+                        val playing = cur.animeEpisode
+                        if (cur.anime?.id != anime.id || playing == null) return@let cur
+                        val episodes = ResumeEpisodeList.merge(
+                            detail.episodes, playing, hasStoredId = item.animeEpisodeId != null,
+                            idOf = { it.id }, numberOf = { it.number },
+                        )
+                        cur.copy(
+                            anime = detail.anime,
+                            animeEpisode = detail.episodes.firstOrNull { it.id == playing.id } ?: playing,
+                            animeEpisodesList = episodes ?: cur.animeEpisodesList,
+                        )
                     }
                 }
             }
@@ -2220,7 +2307,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                 val epNum = item.cineEpisodeNumber ?: 1
                 val ep = CineEpisode(
                     id = item.cineEpisodeId ?: "${rawCineId}_ep_$epNum",
-                    seasonNumber = 1,
+                    seasonNumber = item.cineSeasonNumber ?: 1,
                     number = epNum,
                     title = item.cineEpisodeTitle,
                     pageUrl = epUrl,
@@ -2231,13 +2318,18 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         val detail = runCatching {
                             app.cineProvider.fetchDetail(cine, store.settings.value.redecanaisEndpoint)
                         }.getOrNull() ?: return@launch
-                        val exactEp = detail.episodes.firstOrNull { it.id == ep.id }
-                            ?: detail.episodes.firstOrNull { it.number == epNum }
-                            ?: ep
                         _videoSession.value = _videoSession.value?.let { cur ->
-                            if (cur.cineItem?.id == cine.id) {
-                                cur.copy(cineItem = detail.item, cineEpisodesList = detail.episodes, cineEpisode = exactEp)
-                            } else cur
+                            val playing = cur.cineEpisode
+                            if (cur.cineItem?.id != cine.id || playing == null) return@let cur
+                            val episodes = ResumeEpisodeList.merge(
+                                detail.episodes, playing, hasStoredId = item.cineEpisodeId != null,
+                                idOf = { it.id }, numberOf = { it.number },
+                            )
+                            cur.copy(
+                                cineItem = detail.item,
+                                cineEpisode = detail.episodes.firstOrNull { it.id == playing.id } ?: playing,
+                                cineEpisodesList = episodes ?: cur.cineEpisodesList,
+                            )
                         }
                     }
                 }
@@ -2406,12 +2498,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             store.recordCategoryHabit("cine", cat.id)
         }
         lastCineSearchQuery = ""
-        viewModelScope.launch {
+        cineListJob?.cancel()
+        cineListJob = viewModelScope.launch {
             _cineLoading.value = true
             _cineError.value = null
             val endpoint = store.settings.value.redecanaisEndpoint
             val res = runCatching { app.cineProvider.loadCatalog(cat, endpoint) }
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro catálogo '${cat.id}'", t) }
+            ensureActive()
             val list = res.getOrDefault(emptyList())
             _cineCatalog.value = list
             _cineError.value = if (res.isFailure || list.isEmpty()) {
@@ -2435,12 +2529,14 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (offlineManager.offlineMode.value) return
-        viewModelScope.launch {
+        cineListJob?.cancel()
+        cineListJob = viewModelScope.launch {
             _cineLoading.value = true
             _cineError.value = null
             val endpoint = store.settings.value.redecanaisEndpoint
             val res = runCatching { app.cineProvider.search(query, endpoint, 24) }
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro busca '$query'", t) }
+            ensureActive()
             val list = res.getOrDefault(emptyList())
             _cineCatalog.value = list
             _cineError.value = if (res.isFailure) {
@@ -2511,6 +2607,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
             imdbId = entry.imdbId,
         )
         lastCineDetailTarget = cineItem
+        cineDetailJob?.cancel()
         _cineDetailLoading.value = false
         _cineDetailError.value = null
         _selectedCine.value = CineDetailData(
@@ -2533,10 +2630,12 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _cineDetailLoading.value = true
         _cineDetailError.value = null
         _selectedCine.value = CineDetailData(item)
-        viewModelScope.launch {
+        cineDetailJob?.cancel()
+        cineDetailJob = viewModelScope.launch {
             val endpoint = store.settings.value.redecanaisEndpoint
             val res = runCatching { app.cineProvider.fetchDetail(item, endpoint, enrichMetadata = true) }
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro detalhe '${item.id}'", t) }
+            ensureActive()
             val detail = res.getOrNull()
             if (detail != null) {
                 // Só desvia para Otaku quando a página não tem o que tocar aqui:
@@ -2571,6 +2670,8 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeCineDetail() {
+        cineDetailJob?.cancel()
+        _cineDetailLoading.value = false
         _selectedCine.value = null
     }
 

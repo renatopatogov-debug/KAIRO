@@ -198,6 +198,8 @@ fun ImmersiveMangaReaderOverlay(
 
     var hudVisible by remember { mutableStateOf(false) }
     var chapterDrawerOpen by remember { mutableStateOf(false) }
+    // Página pedida pela barra: no modo contínuo a lista precisa rolar até ela.
+    var sliderSeekPage by remember { mutableStateOf<Int?>(null) }
 
     val pageModels: List<Any> = remember(session.offlineFiles, session.onlinePages) {
         if (session.offlineFiles.isNotEmpty()) session.offlineFiles else session.onlinePages
@@ -276,6 +278,13 @@ fun ImmersiveMangaReaderOverlay(
                 LaunchedEffect(listState) {
                     snapshotFlow { listState.firstVisibleItemIndex }
                         .collect { idx -> onPageChange(idx) }
+                }
+                LaunchedEffect(listState, sliderSeekPage) {
+                    sliderSeekPage?.let {
+                        listState.scrollToItem(it)
+                        // Só limpa depois de rolar: num toque na barra o pedido sumia antes.
+                        sliderSeekPage = null
+                    }
                 }
                 LazyColumn(
                     state = listState,
@@ -518,7 +527,10 @@ fun ImmersiveMangaReaderOverlay(
                         val maxIdx = (totalPages - 1).toFloat()
                         Slider(
                             value = session.currentPage.toFloat().coerceIn(0f, maxIdx),
-                            onValueChange = { v -> onPageChange(v.toInt()) },
+                            onValueChange = { v ->
+                                if (readingMode == MangaReadingMode.WEBTOON) sliderSeekPage = v.toInt()
+                                onPageChange(v.toInt())
+                            },
                             valueRange = 0f..maxIdx,
                             colors = SliderDefaults.colors(
                                 thumbColor = accent,

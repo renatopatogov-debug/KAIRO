@@ -48,6 +48,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -169,136 +173,26 @@ private fun KairoRootScreen(
 ) {
     val activeTab by viewModel.activeTab.collectAsState()
     val library by viewModel.store.library.collectAsState()
-    val settings by viewModel.store.settings.collectAsState()
-    val googleAccount by viewModel.googleAuth.state.collectAsState()
-    val tomatoAccount by viewModel.tomatoAuth.state.collectAsState()
     val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
     val isOnline by viewModel.offlineManager.isOnline.collectAsState()
     val storageStats by viewModel.offlineManager.storageStats.collectAsState()
     val offlineCounts by viewModel.offlineCounts.collectAsState()
-    val mangaProgress by viewModel.offlineManager.mangaProgress.collectAsState()
-    val animeDownloadProgress by viewModel.offlineManager.animeDownloadingProgress.collectAsState()
-    val cineDownloadProgress by viewModel.offlineManager.cineDownloadingProgress.collectAsState()
-    val activeDownloads by viewModel.offlineManager.activeDownloads.collectAsState()
-    val failedDownloads by viewModel.offlineManager.failedDownloads.collectAsState()
-    val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
     val audioState by viewModel.mediaManager.state.collectAsState()
     val appUpdateState by viewModel.appUpdateManager.state.collectAsState()
-    val releaseCheckStatus by viewModel.releaseCheckStatus.collectAsState()
-    val context = LocalContext.current
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        viewModel.setNotifyNewReleases(granted)
-        if (granted) viewModel.checkFavoriteReleases(manual = true)
-    }
-
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val json = viewModel.exportLibraryBackupJson()
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
-                }
-            }.onSuccess {
-                viewModel.showToast("Backup exportado com sucesso")
-            }.onFailure {
-                viewModel.showToast("Falha ao salvar backup")
-            }
-        }
-    }
-
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { inp ->
-                    inp.bufferedReader(Charsets.UTF_8).readText()
-                }
-            }.getOrNull()?.let { raw ->
-                viewModel.importLibraryBackupJson(raw)
-            } ?: viewModel.showToast("Não foi possível ler o arquivo")
-        }
-    }
-
     val settingsOpen by viewModel.settingsOpen.collectAsState()
     val googleLoginOpen by viewModel.googleLoginOpen.collectAsState()
     val tomatoLoginOpen by viewModel.tomatoLoginOpen.collectAsState()
-    val tomatoAuthBusy by viewModel.tomatoAuthBusy.collectAsState()
-    val tomatoAuthMessage by viewModel.tomatoAuthMessage.collectAsState()
     val omniSearchOpen by viewModel.omniSearchOpen.collectAsState()
-    val omniResults by viewModel.omniResults.collectAsState()
     val selectedAnime by viewModel.selectedAnime.collectAsState()
-    val animeDetailLoading by viewModel.animeDetailLoading.collectAsState()
     val selectedCine by viewModel.selectedCine.collectAsState()
-    val cineDetailLoading by viewModel.cineDetailLoading.collectAsState()
-    val cineDetailError by viewModel.cineDetailError.collectAsState()
     val selectedManga by viewModel.selectedManga.collectAsState()
-    val mangaDetailLoading by viewModel.mangaDetailLoading.collectAsState()
     val videoSession by viewModel.videoSession.collectAsState()
     val readerSession by viewModel.readerSession.collectAsState()
     val musicPlayerOpen by viewModel.musicPlayerOpen.collectAsState()
     val activeMusicCollection by viewModel.activeMusicCollection.collectAsState()
-    val musicCollectionLoading by viewModel.musicCollectionLoading.collectAsState()
-
-    val ytFeed by viewModel.ytFeed.collectAsState()
-    val ytAccountHistory by viewModel.ytAccountHistory.collectAsState()
-    val ytAccountWatchLater by viewModel.ytAccountWatchLater.collectAsState()
-    val ytAccountLikedVideos by viewModel.ytAccountLikedVideos.collectAsState()
-    val ytAccountChannels by viewModel.ytAccountChannels.collectAsState()
-    val ytSearchResults by viewModel.ytSearchResults.collectAsState()
-    val ytChannelResults by viewModel.ytChannelResults.collectAsState()
-    val ytLoading by viewModel.ytLoading.collectAsState()
-    val ytError by viewModel.ytError.collectAsState()
     val selectedYouTubeChannel by viewModel.selectedYouTubeChannel.collectAsState()
-    val ytChannelLoading by viewModel.ytChannelLoading.collectAsState()
-
-    val animeCatalog by viewModel.animeCatalog.collectAsState()
-    val animeCategories by viewModel.animeCategories.collectAsState()
-    val selectedAnimeCategory by viewModel.selectedAnimeCategoryId.collectAsState()
-    val animeLoading by viewModel.animeLoading.collectAsState()
-    val animeError by viewModel.animeError.collectAsState()
-    val animeDetailError by viewModel.animeDetailError.collectAsState()
-
-    val cineCatalog by viewModel.cineCatalog.collectAsState()
-    val cineCategories = viewModel.cineCategories
-    val selectedCineCategory by viewModel.selectedCineCategoryId.collectAsState()
-    val cineLoading by viewModel.cineLoading.collectAsState()
-    val cineError by viewModel.cineError.collectAsState()
-
-    val mangaCatalog by viewModel.mangaCatalog.collectAsState()
-    val mangaFilter by viewModel.mangaFilter.collectAsState()
-    val mangaLoading by viewModel.mangaLoading.collectAsState()
-    val mangaError by viewModel.mangaError.collectAsState()
-    val mangaSourceNotice by viewModel.mangaSourceNotice.collectAsState()
-    val mangaDetailError by viewModel.mangaDetailError.collectAsState()
-
-    val musicSearchFilter by viewModel.musicSearchFilter.collectAsState()
-    val musicSearchResults by viewModel.musicSearchResults.collectAsState()
-    val musicArtistResults by viewModel.musicArtistResults.collectAsState()
-    val musicAlbumResults by viewModel.musicAlbumResults.collectAsState()
     val selectedMusicArtist by viewModel.selectedMusicArtist.collectAsState()
-    val musicArtistLoading by viewModel.musicArtistLoading.collectAsState()
-    val musicCloudPlaylists by viewModel.musicCloudPlaylists.collectAsState()
-    val musicAccountLikedTracks by viewModel.musicAccountLikedTracks.collectAsState()
-    val musicLoading by viewModel.musicLoading.collectAsState()
-    val musicImportingPlaylist by viewModel.musicImportingPlaylist.collectAsState()
-    val hifiTestResult by viewModel.hifiTestResult.collectAsState()
-    val hifiTesting by viewModel.hifiTesting.collectAsState()
-    val sourceHealth by viewModel.sourceHealth.collectAsState()
-    val sourceHealthRunning by viewModel.sourceHealthRunning.collectAsState()
-    val toastMessage by viewModel.toastMessage.collectAsState()
-    val toastIsError by viewModel.toastIsError.collectAsState()
-    val podcastEpisodes by viewModel.podcastEpisodes.collectAsState()
-    val podcastShows by viewModel.podcastShows.collectAsState()
-    val podcastSearchShows by viewModel.podcastSearchShows.collectAsState()
-    val podcastSearchEpisodes by viewModel.podcastSearchEpisodes.collectAsState()
-    val podcastLoading by viewModel.podcastLoading.collectAsState()
     val selectedPodcastShow by viewModel.selectedPodcastShow.collectAsState()
-    val podcastDetailLoading by viewModel.podcastDetailLoading.collectAsState()
     val lowPower = LocalKairoLowPower.current
 
     // Derived library lookup sets memoized outside overlay recompositions
@@ -307,21 +201,6 @@ private fun KairoRootScreen(
     }
     val downloadedAudioIds = remember(library.downloadedAudio) {
         library.downloadedAudio.map { it.trackId }.toSet()
-    }
-    val downloadedAnimeEpIds = remember(library.downloadedAnimes) {
-        library.downloadedAnimes.map { it.episodeId }.toSet()
-    }
-    val downloadedCineEpIds = remember(library.downloadedCine) {
-        library.downloadedCine.map { it.episodeId }.toSet()
-    }
-    val downloadedMangaIds = remember(library.downloadedChapters) {
-        library.downloadedChapters.map { it.chapterId }.toSet()
-    }
-    val youtubeQueueIds = remember(library.youtubeQueue) {
-        library.youtubeQueue.map { it.videoId }.toSet()
-    }
-    val favoriteIds = remember(library.favorites) {
-        library.favorites.map { it.id }.toSet()
     }
 
     // Scroll preservation per tab
@@ -452,174 +331,15 @@ private fun KairoRootScreen(
                     label = "root_tab_fade_through",
                 ) { currentTab ->
                     when (currentTab) {
-                        KairoTab.HOME -> HomeTabView(
-                            listState = homeListState,
-                            library = library,
-                            offlineMode = offlineMode,
-                            activeDownloads = activeDownloads,
-                            failedDownloads = failedDownloads,
-                            audioState = audioState,
-                            onCancelDownload = { viewModel.offlineManager.cancelDownload(it) },
-                            onCancelAllDownloads = { viewModel.offlineManager.cancelAllDownloads() },
-                            onRetryFailedDownload = { viewModel.offlineManager.retryFailedDownload(it) },
-                            onDismissFailedDownload = { viewModel.offlineManager.dismissFailedDownload(it) },
-                            onResumeContinue = { viewModel.resumeContinueItem(it) },
-                            onRemoveContinue = { viewModel.removeContinueItem(it) },
-                            onClearContinueHistory = { viewModel.clearContinueHistory() },
-                            onOpenOfflineManga = { dl -> viewModel.openOfflineMangaDetail(dl) },
-                            onOpenOfflineAnime = { ep -> viewModel.openOfflineAnimeDetail(ep) },
-                            onOpenOfflineCine = { ep -> viewModel.openOfflineCineDetail(ep) },
-                            onDeleteOfflineChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
-                            onDeleteOfflineAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
-                            onDeleteOfflineCine = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
-                            onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
-                            onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
-                            onRemoveFavorite = { id -> viewModel.removeFavorite(id) },
-                            bottomPaddingDp = contentBottomPaddingDp,
-                            onExploreOtaku = { viewModel.tapNav(KairoTab.OTAKU) },
-                            onExploreMusic = { viewModel.tapNav(KairoTab.MUSIC) },
-                            onDisableOffline = { viewModel.toggleOfflineMode() },
-                        )
+                        KairoTab.HOME -> HomeTabRoute(viewModel, homeListState, contentBottomPaddingDp)
 
-                        KairoTab.YOUTUBE -> YouTubeTabView(
-                            listState = ytListState,
-                            offlineMode = offlineMode,
-                            googleConnected = googleAccount.isConnected,
-                            library = library,
-                            feed = ytFeed,
-                            accountHistory = ytAccountHistory,
-                            accountWatchLater = ytAccountWatchLater,
-                            accountLikedVideos = ytAccountLikedVideos,
-                            accountChannels = ytAccountChannels,
-                            searchResults = ytSearchResults,
-                            channelResults = ytChannelResults,
-                            recentSearches = library.recentYouTubeSearches,
-                            isLoading = ytLoading,
-                            errorMessage = ytError,
-                            onRetrySearch = { viewModel.retryYouTubeSearch() },
-                            onSearch = { viewModel.searchYouTube(it) },
-                            onClearSearchHistory = { viewModel.clearSearchHistory("youtube") },
-                            onFollowInput = { viewModel.followChannelByInput(it) },
-                            onToggleFollow = { viewModel.toggleFollowChannel(it) },
-                            onOpenChannel = { viewModel.openYouTubeChannel(it) },
-                            onOpenChannelFromVideo = { viewModel.openYouTubeChannelFromVideo(it) },
-                            onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
-                            onRefreshFeed = {
-                                if (googleAccount.isConnected) viewModel.syncGoogleAccount()
-                                else viewModel.refreshYouTubeFeeds()
-                            },
-                            onPlayVideo = { viewModel.playYouTubeVideo(it) },
-                            onRemoveYouTubeHistory = { viewModel.removeYouTubeHistoryItem(it) },
-                            onClearYouTubeHistory = { viewModel.clearYouTubeHistory() },
-                            onConnectGoogle = { viewModel.openGoogleLogin() },
-                            onDisableOffline = { viewModel.toggleOfflineMode() },
-                            bottomPaddingDp = contentBottomPaddingDp,
-                        )
+                        KairoTab.YOUTUBE -> YouTubeTabRoute(viewModel, ytListState, contentBottomPaddingDp)
 
-                        KairoTab.OTAKU -> OtakuHubTabView(
-                            animeGridState = animeGridState,
-                            mangaGridState = mangaGridState,
-                            offlineMode = offlineMode,
-                            settings = settings,
-                            library = library,
-                            animes = animeCatalog,
-                            animeCategories = animeCategories,
-                            selectedAnimeCategoryId = selectedAnimeCategory,
-                            animeLoading = animeLoading,
-                            animeError = animeError,
-                            onRetryAnimes = { viewModel.retryAnimes() },
-                            mangas = mangaCatalog,
-                            mangaFilter = mangaFilter,
-                            mangaLoading = mangaLoading,
-                            mangaError = mangaError,
-                            mangaSourceNotice = mangaSourceNotice,
-                            onRetryMangas = { viewModel.retryMangas() },
-                            onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
-                            onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null, fromUser = true) },
-                            onSearchAnimes = { viewModel.searchAnimes(it) },
-                            onOpenAnime = { viewModel.openAnimeDetail(it) },
-                            onMangaFilterChange = { viewModel.loadMangaCatalog(it) },
-                            onSearchMangas = { viewModel.searchMangas(it) },
-                            onOpenManga = { viewModel.openMangaDetail(it) },
-                            onOpenDownloadedChapter = { dl -> viewModel.openOfflineMangaDetail(dl) },
-                            onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeDetail(ep) },
-                            onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
-                            onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
-                            onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
-                            onToggleFavoriteAnime = { viewModel.toggleFavoriteAnime(it) },
-                            onToggleFavoriteManga = { viewModel.toggleFavoriteManga(it) },
-                            onDisableOffline = { viewModel.toggleOfflineMode() },
-                            bottomPaddingDp = contentBottomPaddingDp,
-                        )
+                        KairoTab.OTAKU -> OtakuTabRoute(viewModel, animeGridState, mangaGridState, contentBottomPaddingDp)
 
-                        KairoTab.CINE -> CineTabView(
-                            gridState = cineGridState,
-                            offlineMode = offlineMode,
-                            items = cineCatalog,
-                            downloadedCine = library.downloadedCine,
-                            categories = cineCategories,
-                            selectedCategoryId = selectedCineCategory,
-                            isLoading = cineLoading,
-                            errorMessage = cineError,
-                            onRetry = { viewModel.retryCine() },
-                            onSelectCategory = { viewModel.loadCineCatalog(it, fromUser = true) },
-                            onSearch = { viewModel.searchCine(it) },
-                            onOpenItem = { viewModel.openCineDetail(it) },
-                            onOpenDownloadedCine = { ep -> viewModel.openOfflineCineDetail(ep) },
-                            onDeleteDownloadedCine = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
-                            favoriteIds = favoriteIds,
-                            onToggleFavorite = { viewModel.toggleFavoriteCine(it) },
-                            onDisableOffline = { viewModel.toggleOfflineMode() },
-                            bottomPaddingDp = contentBottomPaddingDp,
-                        )
+                        KairoTab.CINE -> CineTabRoute(viewModel, cineGridState, contentBottomPaddingDp)
 
-                        KairoTab.MUSIC -> MusicHubTabView(
-                            listState = musicListState,
-                            offlineMode = offlineMode,
-                            googleConnected = googleAccount.isConnected,
-                            library = library,
-                            cloudPlaylists = musicCloudPlaylists,
-                            accountLikedTracks = musicAccountLikedTracks,
-                            searchResults = musicSearchResults,
-                            artistResults = musicArtistResults,
-                            albumResults = musicAlbumResults,
-                            searchFilter = musicSearchFilter,
-                            recentSearches = library.recentMusicSearches,
-                            audioState = audioState,
-                            downloadingIds = audioDownloadingIds,
-                            isLoading = musicLoading,
-                            isImportingPlaylist = musicImportingPlaylist,
-                            podcastEpisodes = podcastEpisodes,
-                            podcastShows = podcastShows,
-                            podcastSearchShows = podcastSearchShows,
-                            podcastSearchEpisodes = podcastSearchEpisodes,
-                            podcastLoading = podcastLoading,
-                            onSearch = { viewModel.searchMusic(it) },
-                            onSelectSearchFilter = { f, q -> viewModel.setMusicSearchFilter(f, q) },
-                            onClearSearchHistory = { viewModel.clearSearchHistory("music") },
-                            onOpenArtist = { a -> viewModel.openMusicArtist(a.browseId, a.name, a.thumbnailUrl) },
-                            onOpenArtistByTrack = { tr ->
-                                viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
-                            },
-                            onOpenAlbum = { alb -> viewModel.openMusicAlbum(alb) },
-                            onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
-                            onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
-                            onLoadPodcasts = { viewModel.loadPodcastHome() },
-                            onSearchPodcasts = { viewModel.searchPodcasts(it) },
-                            onOpenPodcastShow = { viewModel.openPodcastShow(it) },
-                            onPlayPodcastEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
-                            onPlayTracks = { list, idx, shuf -> viewModel.playMusicTracks(list, idx, shuf) },
-                            onOpenCollection = { viewModel.openMusicCollection(it) },
-                            onQuickPlayCollection = { viewModel.quickPlayMusicCollection(it) },
-                            onToggleLike = { viewModel.toggleLikeTrack(it) },
-                            onDownloadTrack = { viewModel.downloadMusicTrack(it) },
-                            onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
-                            onCreateLocalPlaylist = { viewModel.store.createPlaylist(it) },
-                            onImportPlaylistUrl = { name, url -> viewModel.importMusicPlaylistFromUrl(name, url) },
-                            onAddToPlaylist = { plId, tr -> viewModel.addMusicTrackToPlaylist(plId, tr) },
-                            onConnectGoogle = { viewModel.openGoogleLogin() },
-                            bottomPaddingDp = contentBottomPaddingDp,
-                        )
+                        KairoTab.MUSIC -> MusicTabRoute(viewModel, musicListState, contentBottomPaddingDp)
                     }
                 }
             }
@@ -659,278 +379,29 @@ private fun KairoRootScreen(
         }
 
         // Music Artist Detail Overlay (rendered beneath Playlist/Album detail so opening an album stacks cleanly)
-        KairoFadeModelOverlay(model = selectedMusicArtist, lowPower = lowPower) { artist ->
-            MusicArtistDetailOverlay(
-                artist = artist,
-                isLoading = musicArtistLoading,
-                audioState = audioState,
-                likedIds = likedTrackIds,
-                downloadedIds = downloadedAudioIds,
-                downloadingIds = audioDownloadingIds,
-                onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
-                onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
-                onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
-                onOpenAlbum = { viewModel.openMusicAlbum(it) },
-                onToggleLike = { viewModel.toggleLikeTrack(it) },
-                onDownloadTrack = { viewModel.downloadMusicTrack(it) },
-                onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
-                onOpenMusicPlayer = { viewModel.openMusicPlayer() },
-                onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
-                onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
-                onClose = { viewModel.closeMusicArtist() },
-                progressFlow = viewModel.mediaManager.progress,
-            )
-        }
+        MusicArtistLayer(viewModel, lowPower, likedTrackIds, downloadedAudioIds)
 
         // YouTube Channel Detail Overlay
-        KairoFadeModelOverlay(model = selectedYouTubeChannel, lowPower = lowPower) { detail ->
-            val followed = library.followedChannels.any { it.channelId == detail.channel.channelId }
-            YouTubeChannelDetailOverlay(
-                detail = detail,
-                isLoading = ytChannelLoading,
-                isFollowed = followed,
-                queueVideoIds = youtubeQueueIds,
-                onToggleFollow = { viewModel.toggleFollowChannel(detail.channel) },
-                onPlayVideo = { viewModel.playYouTubeVideo(it) },
-                onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
-                onClose = { viewModel.closeYouTubeChannel() },
-            )
-        }
+        YouTubeChannelLayer(viewModel, lowPower)
 
         // Music Playlist / Album Detail Overlay
-        KairoFadeModelOverlay(model = activeMusicCollection, lowPower = lowPower) { col ->
-            MusicPlaylistDetailOverlay(
-                collection = col,
-                isLoading = musicCollectionLoading,
-                audioState = audioState,
-                likedIds = likedTrackIds,
-                downloadedIds = downloadedAudioIds,
-                downloadingIds = audioDownloadingIds,
-                onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
-                onToggleLike = { viewModel.toggleLikeTrack(it) },
-                onDownloadTrack = { viewModel.downloadMusicTrack(it) },
-                onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
-                onDownloadAllOffline = { tracks -> viewModel.downloadPlaylistOffline(tracks) },
-                onDeleteLocalPlaylist = if (col.localPlaylistId != null) {
-                    { id -> viewModel.store.deletePlaylist(id) }
-                } else null,
-                onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
-                onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
-                onOpenArtistByTrack = { tr ->
-                    viewModel.closeMusicCollection()
-                    viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
-                },
-                onOpenMusicPlayer = { viewModel.openMusicPlayer() },
-                onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
-                onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
-                onClose = { viewModel.closeMusicCollection() },
-                progressFlow = viewModel.mediaManager.progress,
-            )
-        }
+        MusicCollectionLayer(viewModel, lowPower, likedTrackIds, downloadedAudioIds)
 
         // Busca Global (Omni-Search) — detalhes abertos a partir daqui ficam por cima
-        KairoFadeOverlay(visible = omniSearchOpen, lowPower = lowPower) {
-            OmniSearchOverlay(
-                state = omniResults,
-                activeTab = activeTab,
-                offlineMode = offlineMode,
-                currentTrackId = audioState.currentTrack?.id,
-                downloadedAudioIds = downloadedAudioIds,
-                recentSearches = library.recentOmniSearches,
-                onQueryChange = { viewModel.runOmniSearch(it) },
-                onRetry = { viewModel.runOmniSearch(it) },
-                onRecordHistory = { viewModel.recordSearchHistory("omni", it) },
-                onClearHistory = { viewModel.clearSearchHistory("omni") },
-                onResumeContinue = { viewModel.resumeContinueItem(it) },
-                onOpenFavorite = { viewModel.openFavoriteItem(it) },
-                onOpenDownloadedManga = { dl ->
-                    val ch = MangaChapter(
-                        id = dl.chapterId,
-                        number = dl.chapterNumber,
-                        lang = dl.lang,
-                        pagesCount = dl.pageCount,
-                    )
-                    viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
-                },
-                onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
-                onPlayVideo = { viewModel.playYouTubeVideo(it) },
-                onOpenAnime = { viewModel.openAnimeDetail(it) },
-                onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
-                onOpenCine = { viewModel.openCineDetail(it) },
-                onOpenManga = { viewModel.openMangaDetail(it) },
-                onClose = { viewModel.closeOmniSearch() },
-            )
-        }
+        OmniSearchLayer(viewModel, lowPower, downloadedAudioIds)
 
         // Podcast Show Detail Overlay
-        KairoFadeModelOverlay(model = selectedPodcastShow, lowPower = lowPower) { (show, episodes) ->
-            PodcastShowDetailOverlay(
-                show = show,
-                episodes = episodes,
-                isLoading = podcastDetailLoading,
-                isSubscribed = library.subscribedPodcasts.any { it.browseId == show.browseId },
-                audioState = audioState,
-                likedIds = likedTrackIds,
-                downloadedIds = downloadedAudioIds,
-                downloadingIds = audioDownloadingIds,
-                podcastProgress = library.podcastProgress,
-                onToggleSubscribe = { viewModel.toggleSubscribePodcast(show) },
-                onPlayEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
-                onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
-                onDownloadTrack = { viewModel.offlineManager.downloadAudioTrack(it) },
-                onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
-                onClose = { viewModel.closePodcastShow() },
-            )
-        }
+        PodcastShowLayer(viewModel, lowPower, likedTrackIds, downloadedAudioIds)
 
         // Detail Overlays (Anime & Manga)
-        KairoFadeModelOverlay(model = selectedAnime, lowPower = lowPower, origin = tapOrigin.value) { detail ->
-            AnimeDetailOverlay(
-                detail = detail,
-                isLoading = animeDetailLoading,
-                errorMessage = animeDetailError,
-                isFavorite = library.favorites.any { it.id == detail.anime.id },
-                downloadedEpisodeIds = downloadedAnimeEpIds,
-                downloadProgress = animeDownloadProgress,
-                onRetry = { viewModel.retryAnimeDetail() },
-                onToggleFavorite = { viewModel.toggleFavoriteAnime(detail.anime) },
-                onSelectSeason = { season -> viewModel.selectAnimeSeason(season) },
-                onPlayEpisode = { ep -> viewModel.playAnimeEpisode(detail.anime, ep, detail.episodes) },
-                onDownloadEpisode = { ep -> viewModel.offlineManager.downloadAnimeEpisode(detail.anime, ep) },
-                onDeleteOfflineEpisode = { epId -> viewModel.deleteOfflineAnimeEpisode(epId) },
-                onOpenRec = { rec -> viewModel.openAnimeDetail(rec) },
-                onClose = { viewModel.closeAnimeDetail() },
-            )
-        }
+        AnimeDetailLayer(viewModel, lowPower, tapOrigin)
 
-        KairoFadeModelOverlay(model = selectedCine, lowPower = lowPower, origin = tapOrigin.value) { detail ->
-            CineDetailOverlay(
-                detail = detail,
-                isLoading = cineDetailLoading,
-                errorMessage = cineDetailError,
-                isFavorite = library.favorites.any { it.id == detail.item.id },
-                onRetry = { viewModel.retryCineDetail() },
-                onToggleFavorite = { viewModel.toggleFavoriteCine(detail.item) },
-                onPlayEpisode = { ep -> viewModel.playCineEpisode(detail.item, ep, detail.episodes) },
-                downloadedEpisodeIds = downloadedCineEpIds,
-                downloadingProgress = cineDownloadProgress,
-                onDownloadEpisode = { ep -> viewModel.offlineManager.downloadCineEpisode(detail.item, ep) },
-                onDeleteDownloadedEpisode = { epId -> viewModel.deleteOfflineCineEpisode(epId) },
-                onOpenRec = { rec -> viewModel.openCineDetail(rec) },
-                onClose = { viewModel.closeCineDetail() },
-            )
-        }
+        CineDetailLayer(viewModel, lowPower, tapOrigin)
 
-        KairoFadeModelOverlay(model = selectedManga, lowPower = lowPower, origin = tapOrigin.value) { detail ->
-            MangaDetailOverlay(
-                detail = detail,
-                isLoading = mangaDetailLoading,
-                errorMessage = mangaDetailError,
-                isFavorite = library.favorites.any { it.id == detail.manga.id },
-                downloadedChapterIds = downloadedMangaIds,
-                downloadProgress = mangaProgress,
-                onRetry = { viewModel.retryMangaDetail() },
-                onToggleFavorite = { viewModel.toggleFavoriteManga(detail.manga) },
-                onSwitchLang = { lang -> viewModel.switchMangaLanguage(lang) },
-                onSwitchSource = { source -> viewModel.switchMangaSource(source) },
-                onOpenChapter = { ch, asc ->
-                    val savedProg = viewModel.store.getMangaProgress(detail.manga.id)
-                    val startPage = if (savedProg?.mangaChapterId == ch.id) savedProg.mangaPageIndex else 0
-                    viewModel.openMangaReader(detail.manga.id, detail.manga.title, detail.manga.coverUrl, ch, asc, startPage)
-                },
-                onDownloadChapter = { ch ->
-                    viewModel.offlineManager.downloadMangaChapter(detail.manga.id, detail.manga.title, detail.manga.coverUrl, ch, detail.manga)
-                },
-                onDownloadNext5 = { asc ->
-                    val savedId = viewModel.store.getMangaProgress(detail.manga.id)?.mangaChapterId
-                    val idxAfterRead = savedId?.let { id -> asc.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }?.plus(1)
-                    val firstUnreadIdx = asc.indexOfFirst { !downloadedMangaIds.contains(it.id) }.coerceAtLeast(0)
-                    val startIdx = idxAfterRead ?: firstUnreadIdx
-                    viewModel.offlineManager.downloadNextChapters(detail.manga.id, detail.manga.title, detail.manga.coverUrl, asc, startIdx, 5, detail.manga)
-                },
-                onDeleteChapter = { id -> viewModel.deleteOfflineMangaChapters(listOf(id)) },
-                onDeleteMangaOfflineChapters = { ids -> viewModel.deleteOfflineMangaChapters(ids) },
-                onOpenRec = { rec -> viewModel.openMangaDetail(rec) },
-                onClose = { viewModel.closeMangaDetail() },
-            )
-        }
+        MangaDetailLayer(viewModel, lowPower, tapOrigin)
 
         // Minimal Settings Overlay
-        KairoFadeOverlay(visible = settingsOpen, lowPower = lowPower) {
-            SettingsOverlay(
-                settings = settings,
-                googleAccount = googleAccount,
-                tomatoAccount = tomatoAccount,
-                tomatoAuthBusy = tomatoAuthBusy,
-                appUpdate = appUpdateState,
-                releaseCheckStatus = releaseCheckStatus,
-                hifiTestResult = hifiTestResult,
-                hifiTesting = hifiTesting,
-                sourceHealth = sourceHealth,
-                sourceHealthRunning = sourceHealthRunning,
-                onCheckSourceHealth = { viewModel.checkSourceHealth() },
-                library = library,
-                storageStats = storageStats,
-                onConnectGoogle = { viewModel.openGoogleLogin() },
-                onSyncGoogle = { viewModel.syncGoogleAccount() },
-                onDisconnectGoogle = { viewModel.disconnectGoogle() },
-                onConnectTomato = { viewModel.openTomatoLogin() },
-                onTestTomato = { viewModel.testTomatoConnection() },
-                onDisconnectTomato = { viewModel.disconnectTomato() },
-                onCheckAppUpdate = { viewModel.appUpdateManager.checkForUpdates(silent = false) },
-                onDownloadAndInstallUpdate = { viewModel.appUpdateManager.downloadAndInstall() },
-                onInstallDownloadedUpdate = { viewModel.appUpdateManager.installDownloadedApk() },
-                onSetAudioQuality = { viewModel.setAudioQuality(it) },
-                onSetHifiWifiOnly = { viewModel.setHifiWifiOnly(it) },
-                onSetJiosaavn320Enabled = { viewModel.setJiosaavn320Enabled(it) },
-                onSetMusicEndpoint = { viewModel.setMusicEndpoint(it) },
-                onTestHifiConnection = { viewModel.testHifiConnection(it) },
-                onSetNormalizeAudio = { viewModel.setNormalizeAudio(it) },
-                onSetSoftAudioFade = { viewModel.setSoftAudioFade(it) },
-                onSetCachePreset = { viewModel.setCachePreset(it) },
-                onSetAutoSmartCacheClean = { viewModel.setAutoSmartCacheClean(it) },
-                onSetSmartPrefetchEnabled = { viewModel.setSmartPrefetchEnabled(it) },
-                onSetVideoDownloadsWifiOnly = { viewModel.setVideoDownloadsWifiOnly(it) },
-                onOptimizeCache = { viewModel.optimizeCacheNow() },
-                onSetVideoDataSaver = { viewModel.setVideoDataSaver(it) },
-                onSetAutoSkipIntro = { viewModel.setAutoSkipIntro(it) },
-                onSetAnimeAudioPref = { viewModel.setAnimeAudioPref(it) },
-                onSetNotifyNewReleases = { enabled ->
-                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        viewModel.setNotifyNewReleases(enabled)
-                    }
-                },
-                onCheckFavoriteReleases = { viewModel.checkFavoriteReleases(manual = true) },
-                onSetUseDoh = { viewModel.setUseDoh(it) },
-                onSetPreferIpv4 = { viewModel.setPreferIpv4(it) },
-                onSetRedeCanaisEndpoint = { viewModel.setRedeCanaisEndpoint(it) },
-                onSetAccent = { viewModel.setAccent(it) },
-                onSetReadingMode = { viewModel.setMangaReadingMode(it) },
-                onClearCache = { viewModel.clearHttpAndImageCaches() },
-                onClearDownloads = { viewModel.offlineManager.clearAllDownloads() },
-                onClearMangaDownloads = { viewModel.offlineManager.clearMangaDownloads() },
-                onClearAudioDownloads = { viewModel.offlineManager.clearAudioDownloads() },
-                onClearAnimeDownloads = { viewModel.offlineManager.clearAnimeDownloads() },
-                onClearCineDownloads = { viewModel.offlineManager.clearCineDownloads() },
-                onDeleteChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
-                onDeleteAnimeEpisode = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
-                onDeleteCineEpisode = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
-                onClose = { viewModel.closeSettings() },
-                isLowEndDevice = isLowEndDevice,
-                onSetLowPowerMode = { viewModel.setLowPowerMode(it) },
-                onShowToast = { viewModel.showToast(it) },
-                onExportLibraryBackup = {
-                    exportBackupLauncher.launch("kairo-backup-v${BuildConfig.VERSION_NAME}.json")
-                },
-                onImportLibraryBackup = {
-                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                },
-            )
-        }
+        SettingsLayer(viewModel, lowPower, isLowEndDevice)
 
         // Google Account Login WebView Overlay
         KairoFadeOverlay(visible = googleLoginOpen, lowPower = lowPower) {
@@ -941,122 +412,897 @@ private fun KairoRootScreen(
         }
 
         // Tomato Account Login Overlay (hCaptcha + Auth v3 or Manual Token)
-        KairoFadeOverlay(visible = tomatoLoginOpen, lowPower = lowPower) {
-            TomatoLoginOverlay(
-                isBusy = tomatoAuthBusy,
-                statusMessage = tomatoAuthMessage,
-                onSubmitV3Login = { email, pass, cap -> viewModel.submitTomatoV3Login(email, pass, cap) },
-                onSubmitManualToken = { tok -> viewModel.submitTomatoManualToken(tok) },
-                onClose = { viewModel.closeTomatoLogin() },
-            )
-        }
+        TomatoLoginLayer(viewModel, lowPower)
 
         // Full Display Music Player Overlay (slides up from Mini-Player)
-        KairoSheetOverlay(visible = fullPlayerVisible, lowPower = lowPower) {
-            FullMusicPlayerOverlay(
-                audio = audioState,
-                accentChoice = settings.accent,
-                likedTrackIds = likedTrackIds,
-                downloadedTrackIds = downloadedAudioIds,
-                downloadingTrackIds = audioDownloadingIds,
-                onTogglePlay = { viewModel.mediaManager.toggleAudio() },
-                onPrev = { viewModel.mediaManager.prevTrack() },
-                onNext = { viewModel.mediaManager.nextTrack() },
-                onSeek = { viewModel.mediaManager.seekTo(it) },
-                onToggleShuffle = { viewModel.mediaManager.toggleShuffle() },
-                onCycleRepeat = { viewModel.mediaManager.cycleRepeatMode() },
-                onCycleSleepTimer = { viewModel.mediaManager.cycleSleepTimer() },
-                onCycleSpeed = { viewModel.mediaManager.cyclePlaybackSpeed() },
-                onSeekRelative = { viewModel.mediaManager.seekRelative(it) },
-                onSelectQueueIndex = { viewModel.mediaManager.playQueueIndex(it) },
-                onRemoveQueueIndex = { viewModel.mediaManager.removeQueueIndex(it) },
-                onSaveQueueAsPlaylist = { viewModel.saveCurrentQueueAsPlaylist() },
-                onOpenArtist = { tr ->
-                    viewModel.closeMusicPlayer()
-                    viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
-                },
-                onToggleLike = { viewModel.toggleLikeTrack(it) },
-                onDownloadTrack = { viewModel.downloadMusicTrack(it) },
-                onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
-                onCollapse = { viewModel.closeMusicPlayer() },
-                progressFlow = viewModel.mediaManager.progress,
-                onReturnToVideo = { viewModel.restoreBackgroundVideoToForeground() },
-            )
-        }
+        FullPlayerLayer(viewModel, lowPower, fullPlayerVisible, likedTrackIds, downloadedAudioIds)
 
         // Immersive Fullscreen Overlays (Manga Reader & Video Player)
-        readerSession?.let { session ->
-            androidx.compose.runtime.key(session.chapter.id) {
-                ImmersiveMangaReaderOverlay(
-                    session = session,
-                    readingMode = settings.mangaReadingMode,
-                    audioState = audioState,
-                    onChangeReadingMode = { viewModel.setMangaReadingMode(it) },
-                    onPageChange = { viewModel.updateReaderPage(it) },
-                    onOpenChapter = { ch ->
-                        viewModel.openMangaReader(session.mangaId, session.mangaTitle, session.mangaCoverUrl, ch, session.allChaptersAsc, 0)
-                    },
-                    onToggleAudio = { viewModel.mediaManager.toggleAudio() },
-                    onNextAudioTrack = { viewModel.mediaManager.nextTrack() },
-                    onClose = { viewModel.closeMangaReader() },
-                )
-            }
-        }
+        MangaReaderLayer(viewModel)
 
-        videoSession?.let { session ->
-            VideoPlayerOverlay(
-                session = session,
-                httpClient = viewModel.httpClient,
-                isInPipMode = isInPipMode,
-                externalAudioPlaying = audioState.isPlaying,
-                autoSkipIntro = settings.autoSkipIntro,
-                onToggleMinimize = { minimized -> viewModel.setVideoMinimized(minimized) },
-                onAcquireAudioFocus = {
-                    viewModel.mediaManager.acquireVideoFocus(
-                        session.title,
-                        when (session.mediaType) {
-                            ContinueMediaType.ANIME -> "ANIME"
-                            ContinueMediaType.CINE -> "CINE"
-                            else -> "YOUTUBE"
-                        },
-                    )
-                },
-                onEnterPip = onEnterPip,
-                onMoveToBackground = { posMs, durMs -> viewModel.moveYouTubeVideoToBackgroundAudio(posMs, durMs) },
-                onSelectStream = { viewModel.selectVideoStream(it) },
-                onRequestFailover = { viewModel.requestAnimeFailoverStreams() },
-                onSaveProgress = { pos, dur -> viewModel.saveVideoProgress(pos, dur) },
-                onVerifiedStream = { viewModel.onVerifiedStream(it) },
-                onPlayNextEpisode = { nextEp ->
-                    session.anime?.let { anime ->
-                        viewModel.playAnimeEpisode(anime, nextEp, session.animeEpisodesList)
-                    }
-                },
-                onPlayNextCineEpisode = { nextEp ->
-                    session.cineItem?.let { cineItem ->
-                        viewModel.playCineEpisode(cineItem, nextEp, session.cineEpisodesList)
-                    }
-                },
-                onClose = { viewModel.closeVideoPlayer() },
-            )
-        }
+        VideoPlayerLayer(viewModel, isInPipMode, onEnterPip)
 
         // Subtle Industrial Toast Feedback
-        AnimatedVisibility(
-            visible = !toastMessage.isNullOrBlank() && !isInPipMode,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = if (hasMiniPlayer && !musicPlayerOpen) 136.dp else 72.dp),
-        ) {
-            KairoToastPill(
-                message = toastMessage,
-                onDismiss = { viewModel.dismissToast() },
-                isError = toastIsError,
+        ToastLayer(viewModel, isInPipMode, hasMiniPlayer)
+    }
+}
+
+@Composable
+private fun HomeTabRoute(
+    viewModel: KairoViewModel,
+    homeListState: LazyListState,
+    contentBottomPaddingDp: Int,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
+    val activeDownloads by viewModel.offlineManager.activeDownloads.collectAsState()
+    val failedDownloads by viewModel.offlineManager.failedDownloads.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+
+    HomeTabView(
+        listState = homeListState,
+        library = library,
+        offlineMode = offlineMode,
+        activeDownloads = activeDownloads,
+        failedDownloads = failedDownloads,
+        audioState = audioState,
+        onCancelDownload = { viewModel.offlineManager.cancelDownload(it) },
+        onCancelAllDownloads = { viewModel.offlineManager.cancelAllDownloads() },
+        onRetryFailedDownload = { viewModel.offlineManager.retryFailedDownload(it) },
+        onDismissFailedDownload = { viewModel.offlineManager.dismissFailedDownload(it) },
+        onResumeContinue = { viewModel.resumeContinueItem(it) },
+        onRemoveContinue = { viewModel.removeContinueItem(it) },
+        onClearContinueHistory = { viewModel.clearContinueHistory() },
+        onOpenOfflineManga = { dl -> viewModel.openOfflineMangaDetail(dl) },
+        onOpenOfflineAnime = { ep -> viewModel.openOfflineAnimeDetail(ep) },
+        onOpenOfflineCine = { ep -> viewModel.openOfflineCineDetail(ep) },
+        onDeleteOfflineChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+        onDeleteOfflineAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+        onDeleteOfflineCine = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
+        onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
+        onOpenFavorite = { fav -> viewModel.openFavoriteItem(fav) },
+        onRemoveFavorite = { id -> viewModel.removeFavorite(id) },
+        bottomPaddingDp = contentBottomPaddingDp,
+        onExploreOtaku = { viewModel.tapNav(KairoTab.OTAKU) },
+        onExploreMusic = { viewModel.tapNav(KairoTab.MUSIC) },
+        onDisableOffline = { viewModel.toggleOfflineMode() },
+    )
+}
+
+@Composable
+private fun YouTubeTabRoute(
+    viewModel: KairoViewModel,
+    ytListState: LazyListState,
+    contentBottomPaddingDp: Int,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val googleAccount by viewModel.googleAuth.state.collectAsState()
+    val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
+    val ytFeed by viewModel.ytFeed.collectAsState()
+    val ytAccountHistory by viewModel.ytAccountHistory.collectAsState()
+    val ytAccountWatchLater by viewModel.ytAccountWatchLater.collectAsState()
+    val ytAccountLikedVideos by viewModel.ytAccountLikedVideos.collectAsState()
+    val ytAccountChannels by viewModel.ytAccountChannels.collectAsState()
+    val ytSearchResults by viewModel.ytSearchResults.collectAsState()
+    val ytChannelResults by viewModel.ytChannelResults.collectAsState()
+    val ytLoading by viewModel.ytLoading.collectAsState()
+    val ytError by viewModel.ytError.collectAsState()
+
+    YouTubeTabView(
+        listState = ytListState,
+        offlineMode = offlineMode,
+        googleConnected = googleAccount.isConnected,
+        library = library,
+        feed = ytFeed,
+        accountHistory = ytAccountHistory,
+        accountWatchLater = ytAccountWatchLater,
+        accountLikedVideos = ytAccountLikedVideos,
+        accountChannels = ytAccountChannels,
+        searchResults = ytSearchResults,
+        channelResults = ytChannelResults,
+        recentSearches = library.recentYouTubeSearches,
+        isLoading = ytLoading,
+        errorMessage = ytError,
+        onRetrySearch = { viewModel.retryYouTubeSearch() },
+        onSearch = { viewModel.searchYouTube(it) },
+        onClearSearchHistory = { viewModel.clearSearchHistory("youtube") },
+        onFollowInput = { viewModel.followChannelByInput(it) },
+        onToggleFollow = { viewModel.toggleFollowChannel(it) },
+        onOpenChannel = { viewModel.openYouTubeChannel(it) },
+        onOpenChannelFromVideo = { viewModel.openYouTubeChannelFromVideo(it) },
+        onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
+        onRefreshFeed = {
+            if (googleAccount.isConnected) viewModel.syncGoogleAccount()
+            else viewModel.refreshYouTubeFeeds()
+        },
+        onPlayVideo = { viewModel.playYouTubeVideo(it) },
+        onRemoveYouTubeHistory = { viewModel.removeYouTubeHistoryItem(it) },
+        onClearYouTubeHistory = { viewModel.clearYouTubeHistory() },
+        onConnectGoogle = { viewModel.openGoogleLogin() },
+        onDisableOffline = { viewModel.toggleOfflineMode() },
+        bottomPaddingDp = contentBottomPaddingDp,
+    )
+}
+
+@Composable
+private fun OtakuTabRoute(
+    viewModel: KairoViewModel,
+    animeGridState: LazyGridState,
+    mangaGridState: LazyGridState,
+    contentBottomPaddingDp: Int,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val settings by viewModel.store.settings.collectAsState()
+    val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
+    val animeCatalog by viewModel.animeCatalog.collectAsState()
+    val animeCategories by viewModel.animeCategories.collectAsState()
+    val selectedAnimeCategory by viewModel.selectedAnimeCategoryId.collectAsState()
+    val animeLoading by viewModel.animeLoading.collectAsState()
+    val animeError by viewModel.animeError.collectAsState()
+    val mangaCatalog by viewModel.mangaCatalog.collectAsState()
+    val mangaFilter by viewModel.mangaFilter.collectAsState()
+    val mangaLoading by viewModel.mangaLoading.collectAsState()
+    val mangaError by viewModel.mangaError.collectAsState()
+    val mangaSourceNotice by viewModel.mangaSourceNotice.collectAsState()
+
+    OtakuHubTabView(
+        animeGridState = animeGridState,
+        mangaGridState = mangaGridState,
+        offlineMode = offlineMode,
+        settings = settings,
+        library = library,
+        animes = animeCatalog,
+        animeCategories = animeCategories,
+        selectedAnimeCategoryId = selectedAnimeCategory,
+        animeLoading = animeLoading,
+        animeError = animeError,
+        onRetryAnimes = { viewModel.retryAnimes() },
+        mangas = mangaCatalog,
+        mangaFilter = mangaFilter,
+        mangaLoading = mangaLoading,
+        mangaError = mangaError,
+        mangaSourceNotice = mangaSourceNotice,
+        onRetryMangas = { viewModel.retryMangas() },
+        onSelectAudioPref = { viewModel.setAnimeAudioPref(it) },
+        onSelectAnimeCategory = { viewModel.loadAnimeCatalog(it, resetCategory = it == null, fromUser = true) },
+        onSearchAnimes = { viewModel.searchAnimes(it) },
+        onOpenAnime = { viewModel.openAnimeDetail(it) },
+        onMangaFilterChange = { viewModel.loadMangaCatalog(it) },
+        onSearchMangas = { viewModel.searchMangas(it) },
+        onOpenManga = { viewModel.openMangaDetail(it) },
+        onOpenDownloadedChapter = { dl -> viewModel.openOfflineMangaDetail(dl) },
+        onOpenDownloadedAnime = { ep -> viewModel.openOfflineAnimeDetail(ep) },
+        onDeleteDownloadedChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+        onDeleteDownloadedAnime = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+        onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
+        onToggleFavoriteAnime = { viewModel.toggleFavoriteAnime(it) },
+        onToggleFavoriteManga = { viewModel.toggleFavoriteManga(it) },
+        onDisableOffline = { viewModel.toggleOfflineMode() },
+        bottomPaddingDp = contentBottomPaddingDp,
+    )
+}
+
+@Composable
+private fun CineTabRoute(
+    viewModel: KairoViewModel,
+    cineGridState: LazyGridState,
+    contentBottomPaddingDp: Int,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
+    val cineCatalog by viewModel.cineCatalog.collectAsState()
+    val cineCategories = viewModel.cineCategories
+    val selectedCineCategory by viewModel.selectedCineCategoryId.collectAsState()
+    val cineLoading by viewModel.cineLoading.collectAsState()
+    val cineError by viewModel.cineError.collectAsState()
+    val favoriteIds = remember(library.favorites) {
+        library.favorites.map { it.id }.toSet()
+    }
+
+    CineTabView(
+        gridState = cineGridState,
+        offlineMode = offlineMode,
+        items = cineCatalog,
+        downloadedCine = library.downloadedCine,
+        categories = cineCategories,
+        selectedCategoryId = selectedCineCategory,
+        isLoading = cineLoading,
+        errorMessage = cineError,
+        onRetry = { viewModel.retryCine() },
+        onSelectCategory = { viewModel.loadCineCatalog(it, fromUser = true) },
+        onSearch = { viewModel.searchCine(it) },
+        onOpenItem = { viewModel.openCineDetail(it) },
+        onOpenDownloadedCine = { ep -> viewModel.openOfflineCineDetail(ep) },
+        onDeleteDownloadedCine = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
+        favoriteIds = favoriteIds,
+        onToggleFavorite = { viewModel.toggleFavoriteCine(it) },
+        onDisableOffline = { viewModel.toggleOfflineMode() },
+        bottomPaddingDp = contentBottomPaddingDp,
+    )
+}
+
+@Composable
+private fun MusicTabRoute(
+    viewModel: KairoViewModel,
+    musicListState: LazyListState,
+    contentBottomPaddingDp: Int,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val googleAccount by viewModel.googleAuth.state.collectAsState()
+    val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
+    val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val musicSearchFilter by viewModel.musicSearchFilter.collectAsState()
+    val musicSearchResults by viewModel.musicSearchResults.collectAsState()
+    val musicArtistResults by viewModel.musicArtistResults.collectAsState()
+    val musicAlbumResults by viewModel.musicAlbumResults.collectAsState()
+    val musicCloudPlaylists by viewModel.musicCloudPlaylists.collectAsState()
+    val musicAccountLikedTracks by viewModel.musicAccountLikedTracks.collectAsState()
+    val musicLoading by viewModel.musicLoading.collectAsState()
+    val musicImportingPlaylist by viewModel.musicImportingPlaylist.collectAsState()
+    val podcastEpisodes by viewModel.podcastEpisodes.collectAsState()
+    val podcastShows by viewModel.podcastShows.collectAsState()
+    val podcastSearchShows by viewModel.podcastSearchShows.collectAsState()
+    val podcastSearchEpisodes by viewModel.podcastSearchEpisodes.collectAsState()
+    val podcastLoading by viewModel.podcastLoading.collectAsState()
+
+    MusicHubTabView(
+        listState = musicListState,
+        offlineMode = offlineMode,
+        googleConnected = googleAccount.isConnected,
+        library = library,
+        cloudPlaylists = musicCloudPlaylists,
+        accountLikedTracks = musicAccountLikedTracks,
+        searchResults = musicSearchResults,
+        artistResults = musicArtistResults,
+        albumResults = musicAlbumResults,
+        searchFilter = musicSearchFilter,
+        recentSearches = library.recentMusicSearches,
+        audioState = audioState,
+        downloadingIds = audioDownloadingIds,
+        isLoading = musicLoading,
+        isImportingPlaylist = musicImportingPlaylist,
+        podcastEpisodes = podcastEpisodes,
+        podcastShows = podcastShows,
+        podcastSearchShows = podcastSearchShows,
+        podcastSearchEpisodes = podcastSearchEpisodes,
+        podcastLoading = podcastLoading,
+        onSearch = { viewModel.searchMusic(it) },
+        onSelectSearchFilter = { f, q -> viewModel.setMusicSearchFilter(f, q) },
+        onClearSearchHistory = { viewModel.clearSearchHistory("music") },
+        onOpenArtist = { a -> viewModel.openMusicArtist(a.browseId, a.name, a.thumbnailUrl) },
+        onOpenArtistByTrack = { tr ->
+            viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+        },
+        onOpenAlbum = { alb -> viewModel.openMusicAlbum(alb) },
+        onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+        onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
+        onLoadPodcasts = { viewModel.loadPodcastHome() },
+        onSearchPodcasts = { viewModel.searchPodcasts(it) },
+        onOpenPodcastShow = { viewModel.openPodcastShow(it) },
+        onPlayPodcastEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
+        onPlayTracks = { list, idx, shuf -> viewModel.playMusicTracks(list, idx, shuf) },
+        onOpenCollection = { viewModel.openMusicCollection(it) },
+        onQuickPlayCollection = { viewModel.quickPlayMusicCollection(it) },
+        onToggleLike = { viewModel.toggleLikeTrack(it) },
+        onDownloadTrack = { viewModel.downloadMusicTrack(it) },
+        onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+        onCreateLocalPlaylist = { viewModel.store.createPlaylist(it) },
+        onImportPlaylistUrl = { name, url -> viewModel.importMusicPlaylistFromUrl(name, url) },
+        onAddToPlaylist = { plId, tr -> viewModel.addMusicTrackToPlaylist(plId, tr) },
+        onConnectGoogle = { viewModel.openGoogleLogin() },
+        bottomPaddingDp = contentBottomPaddingDp,
+    )
+}
+
+@Composable
+private fun MusicArtistLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    likedTrackIds: Set<String>,
+    downloadedAudioIds: Set<String>,
+) {
+    val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val selectedMusicArtist by viewModel.selectedMusicArtist.collectAsState()
+    val musicArtistLoading by viewModel.musicArtistLoading.collectAsState()
+
+    KairoFadeModelOverlay(model = selectedMusicArtist, lowPower = lowPower) { artist ->
+        MusicArtistDetailOverlay(
+            artist = artist,
+            isLoading = musicArtistLoading,
+            audioState = audioState,
+            likedIds = likedTrackIds,
+            downloadedIds = downloadedAudioIds,
+            downloadingIds = audioDownloadingIds,
+            onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
+            onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+            onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
+            onOpenAlbum = { viewModel.openMusicAlbum(it) },
+            onToggleLike = { viewModel.toggleLikeTrack(it) },
+            onDownloadTrack = { viewModel.downloadMusicTrack(it) },
+            onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+            onOpenMusicPlayer = { viewModel.openMusicPlayer() },
+            onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
+            onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
+            onClose = { viewModel.closeMusicArtist() },
+            progressFlow = viewModel.mediaManager.progress,
+        )
+    }
+}
+
+@Composable
+private fun YouTubeChannelLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val selectedYouTubeChannel by viewModel.selectedYouTubeChannel.collectAsState()
+    val ytChannelLoading by viewModel.ytChannelLoading.collectAsState()
+    val youtubeQueueIds = remember(library.youtubeQueue) {
+        library.youtubeQueue.map { it.videoId }.toSet()
+    }
+
+    KairoFadeModelOverlay(model = selectedYouTubeChannel, lowPower = lowPower) { detail ->
+        val followed = library.followedChannels.any { it.channelId == detail.channel.channelId }
+        YouTubeChannelDetailOverlay(
+            detail = detail,
+            isLoading = ytChannelLoading,
+            isFollowed = followed,
+            queueVideoIds = youtubeQueueIds,
+            onToggleFollow = { viewModel.toggleFollowChannel(detail.channel) },
+            onPlayVideo = { viewModel.playYouTubeVideo(it) },
+            onToggleQueue = { viewModel.toggleYouTubeQueue(it) },
+            onClose = { viewModel.closeYouTubeChannel() },
+        )
+    }
+}
+
+@Composable
+private fun MusicCollectionLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    likedTrackIds: Set<String>,
+    downloadedAudioIds: Set<String>,
+) {
+    val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val activeMusicCollection by viewModel.activeMusicCollection.collectAsState()
+    val musicCollectionLoading by viewModel.musicCollectionLoading.collectAsState()
+
+    KairoFadeModelOverlay(model = activeMusicCollection, lowPower = lowPower) { col ->
+        MusicPlaylistDetailOverlay(
+            collection = col,
+            isLoading = musicCollectionLoading,
+            audioState = audioState,
+            likedIds = likedTrackIds,
+            downloadedIds = downloadedAudioIds,
+            downloadingIds = audioDownloadingIds,
+            onPlayTracks = { tracks, idx, shuf -> viewModel.playMusicTracks(tracks, idx, shuf) },
+            onToggleLike = { viewModel.toggleLikeTrack(it) },
+            onDownloadTrack = { viewModel.downloadMusicTrack(it) },
+            onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+            onDownloadAllOffline = { tracks -> viewModel.downloadPlaylistOffline(tracks) },
+            onDeleteLocalPlaylist = if (col.localPlaylistId != null) {
+                { id -> viewModel.store.deletePlaylist(id) }
+            } else null,
+            onPlayNextTrack = { viewModel.playNextMusicTrack(it) },
+            onEnqueueTrack = { viewModel.enqueueMusicTrack(it) },
+            onOpenArtistByTrack = { tr ->
+                viewModel.closeMusicCollection()
+                viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+            },
+            onOpenMusicPlayer = { viewModel.openMusicPlayer() },
+            onToggleMiniPlay = { viewModel.mediaManager.toggleAudio() },
+            onNextMiniTrack = { viewModel.mediaManager.nextTrack() },
+            onClose = { viewModel.closeMusicCollection() },
+            progressFlow = viewModel.mediaManager.progress,
+        )
+    }
+}
+
+@Composable
+private fun OmniSearchLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    downloadedAudioIds: Set<String>,
+) {
+    val activeTab by viewModel.activeTab.collectAsState()
+    val library by viewModel.store.library.collectAsState()
+    val offlineMode by viewModel.offlineManager.offlineMode.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val omniSearchOpen by viewModel.omniSearchOpen.collectAsState()
+    val omniResults by viewModel.omniResults.collectAsState()
+
+    KairoFadeOverlay(visible = omniSearchOpen, lowPower = lowPower) {
+        OmniSearchOverlay(
+            state = omniResults,
+            activeTab = activeTab,
+            offlineMode = offlineMode,
+            currentTrackId = audioState.currentTrack?.id,
+            downloadedAudioIds = downloadedAudioIds,
+            recentSearches = library.recentOmniSearches,
+            onQueryChange = { viewModel.runOmniSearch(it) },
+            onRetry = { viewModel.runOmniSearch(it) },
+            onRecordHistory = { viewModel.recordSearchHistory("omni", it) },
+            onClearHistory = { viewModel.clearSearchHistory("omni") },
+            onResumeContinue = { viewModel.resumeContinueItem(it) },
+            onOpenFavorite = { viewModel.openFavoriteItem(it) },
+            onOpenDownloadedManga = { dl ->
+                val ch = MangaChapter(
+                    id = dl.chapterId,
+                    number = dl.chapterNumber,
+                    lang = dl.lang,
+                    pagesCount = dl.pageCount,
+                )
+                viewModel.openMangaReader(dl.mangaId, dl.mangaTitle, dl.mangaCoverUrl, ch, listOf(ch))
+            },
+            onPlayTrack = { tracks, idx -> viewModel.mediaManager.playTracks(tracks, idx) },
+            onPlayVideo = { viewModel.playYouTubeVideo(it) },
+            onOpenAnime = { viewModel.openAnimeDetail(it) },
+            onRecoverAnimeCover = { viewModel.recoverAnimeCover(it) },
+            onOpenCine = { viewModel.openCineDetail(it) },
+            onOpenManga = { viewModel.openMangaDetail(it) },
+            onClose = { viewModel.closeOmniSearch() },
+        )
+    }
+}
+
+@Composable
+private fun PodcastShowLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    likedTrackIds: Set<String>,
+    downloadedAudioIds: Set<String>,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val selectedPodcastShow by viewModel.selectedPodcastShow.collectAsState()
+    val podcastDetailLoading by viewModel.podcastDetailLoading.collectAsState()
+
+    KairoFadeModelOverlay(model = selectedPodcastShow, lowPower = lowPower) { (show, episodes) ->
+        PodcastShowDetailOverlay(
+            show = show,
+            episodes = episodes,
+            isLoading = podcastDetailLoading,
+            isSubscribed = library.subscribedPodcasts.any { it.browseId == show.browseId },
+            audioState = audioState,
+            likedIds = likedTrackIds,
+            downloadedIds = downloadedAudioIds,
+            downloadingIds = audioDownloadingIds,
+            podcastProgress = library.podcastProgress,
+            onToggleSubscribe = { viewModel.toggleSubscribePodcast(show) },
+            onPlayEpisodes = { eps, idx -> viewModel.playPodcastEpisodes(eps, idx) },
+            onToggleLike = { viewModel.store.saveOrLikeTrack(it, toggleLike = true) },
+            onDownloadTrack = { viewModel.offlineManager.downloadAudioTrack(it) },
+            onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+            onClose = { viewModel.closePodcastShow() },
+        )
+    }
+}
+
+@Composable
+private fun AnimeDetailLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    tapOrigin: State<TransformOrigin>,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val animeDownloadProgress by viewModel.offlineManager.animeDownloadingProgress.collectAsState()
+    val selectedAnime by viewModel.selectedAnime.collectAsState()
+    val animeDetailLoading by viewModel.animeDetailLoading.collectAsState()
+    val animeDetailError by viewModel.animeDetailError.collectAsState()
+    val downloadedAnimeEpIds = remember(library.downloadedAnimes) {
+        library.downloadedAnimes.map { it.episodeId }.toSet()
+    }
+
+    KairoFadeModelOverlay(model = selectedAnime, lowPower = lowPower, origin = tapOrigin.value) { detail ->
+        AnimeDetailOverlay(
+            detail = detail,
+            isLoading = animeDetailLoading,
+            errorMessage = animeDetailError,
+            isFavorite = library.favorites.any { it.id == detail.anime.id },
+            downloadedEpisodeIds = downloadedAnimeEpIds,
+            downloadProgress = animeDownloadProgress,
+            onRetry = { viewModel.retryAnimeDetail() },
+            onToggleFavorite = { viewModel.toggleFavoriteAnime(detail.anime) },
+            onSelectSeason = { season -> viewModel.selectAnimeSeason(season) },
+            onPlayEpisode = { ep -> viewModel.playAnimeEpisode(detail.anime, ep, detail.episodes) },
+            onDownloadEpisode = { ep -> viewModel.offlineManager.downloadAnimeEpisode(detail.anime, ep) },
+            onDeleteOfflineEpisode = { epId -> viewModel.deleteOfflineAnimeEpisode(epId) },
+            onOpenRec = { rec -> viewModel.openAnimeDetail(rec) },
+            onClose = { viewModel.closeAnimeDetail() },
+        )
+    }
+}
+
+@Composable
+private fun CineDetailLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    tapOrigin: State<TransformOrigin>,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val cineDownloadProgress by viewModel.offlineManager.cineDownloadingProgress.collectAsState()
+    val selectedCine by viewModel.selectedCine.collectAsState()
+    val cineDetailLoading by viewModel.cineDetailLoading.collectAsState()
+    val cineDetailError by viewModel.cineDetailError.collectAsState()
+    val downloadedCineEpIds = remember(library.downloadedCine) {
+        library.downloadedCine.map { it.episodeId }.toSet()
+    }
+
+    KairoFadeModelOverlay(model = selectedCine, lowPower = lowPower, origin = tapOrigin.value) { detail ->
+        CineDetailOverlay(
+            detail = detail,
+            isLoading = cineDetailLoading,
+            errorMessage = cineDetailError,
+            isFavorite = library.favorites.any { it.id == detail.item.id },
+            onRetry = { viewModel.retryCineDetail() },
+            onToggleFavorite = { viewModel.toggleFavoriteCine(detail.item) },
+            onPlayEpisode = { ep -> viewModel.playCineEpisode(detail.item, ep, detail.episodes) },
+            downloadedEpisodeIds = downloadedCineEpIds,
+            downloadingProgress = cineDownloadProgress,
+            onDownloadEpisode = { ep -> viewModel.offlineManager.downloadCineEpisode(detail.item, ep) },
+            onDeleteDownloadedEpisode = { epId -> viewModel.deleteOfflineCineEpisode(epId) },
+            onOpenRec = { rec -> viewModel.openCineDetail(rec) },
+            onClose = { viewModel.closeCineDetail() },
+        )
+    }
+}
+
+@Composable
+private fun MangaDetailLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    tapOrigin: State<TransformOrigin>,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val mangaProgress by viewModel.offlineManager.mangaProgress.collectAsState()
+    val selectedManga by viewModel.selectedManga.collectAsState()
+    val mangaDetailLoading by viewModel.mangaDetailLoading.collectAsState()
+    val mangaDetailError by viewModel.mangaDetailError.collectAsState()
+    val downloadedMangaIds = remember(library.downloadedChapters) {
+        library.downloadedChapters.map { it.chapterId }.toSet()
+    }
+
+    KairoFadeModelOverlay(model = selectedManga, lowPower = lowPower, origin = tapOrigin.value) { detail ->
+        MangaDetailOverlay(
+            detail = detail,
+            isLoading = mangaDetailLoading,
+            errorMessage = mangaDetailError,
+            isFavorite = library.favorites.any { it.id == detail.manga.id },
+            downloadedChapterIds = downloadedMangaIds,
+            downloadProgress = mangaProgress,
+            onRetry = { viewModel.retryMangaDetail() },
+            onToggleFavorite = { viewModel.toggleFavoriteManga(detail.manga) },
+            onSwitchLang = { lang -> viewModel.switchMangaLanguage(lang) },
+            onSwitchSource = { source -> viewModel.switchMangaSource(source) },
+            onOpenChapter = { ch, asc ->
+                val savedProg = viewModel.store.getMangaProgress(detail.manga.id)
+                val startPage = if (savedProg?.mangaChapterId == ch.id) savedProg.mangaPageIndex else 0
+                viewModel.openMangaReader(detail.manga.id, detail.manga.title, detail.manga.coverUrl, ch, asc, startPage)
+            },
+            onDownloadChapter = { ch ->
+                viewModel.offlineManager.downloadMangaChapter(detail.manga.id, detail.manga.title, detail.manga.coverUrl, ch, detail.manga)
+            },
+            onDownloadNext5 = { asc ->
+                val savedId = viewModel.store.getMangaProgress(detail.manga.id)?.mangaChapterId
+                val idxAfterRead = savedId?.let { id -> asc.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }?.plus(1)
+                val firstUnreadIdx = asc.indexOfFirst { !downloadedMangaIds.contains(it.id) }.coerceAtLeast(0)
+                val startIdx = idxAfterRead ?: firstUnreadIdx
+                viewModel.offlineManager.downloadNextChapters(detail.manga.id, detail.manga.title, detail.manga.coverUrl, asc, startIdx, 5, detail.manga)
+            },
+            onDeleteChapter = { id -> viewModel.deleteOfflineMangaChapters(listOf(id)) },
+            onDeleteMangaOfflineChapters = { ids -> viewModel.deleteOfflineMangaChapters(ids) },
+            onOpenRec = { rec -> viewModel.openMangaDetail(rec) },
+            onClose = { viewModel.closeMangaDetail() },
+        )
+    }
+}
+
+@Composable
+private fun SettingsLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    isLowEndDevice: Boolean,
+) {
+    val library by viewModel.store.library.collectAsState()
+    val settings by viewModel.store.settings.collectAsState()
+    val googleAccount by viewModel.googleAuth.state.collectAsState()
+    val tomatoAccount by viewModel.tomatoAuth.state.collectAsState()
+    val storageStats by viewModel.offlineManager.storageStats.collectAsState()
+    val appUpdateState by viewModel.appUpdateManager.state.collectAsState()
+    val releaseCheckStatus by viewModel.releaseCheckStatus.collectAsState()
+    val context = LocalContext.current
+    val settingsOpen by viewModel.settingsOpen.collectAsState()
+    val tomatoAuthBusy by viewModel.tomatoAuthBusy.collectAsState()
+    val hifiTestResult by viewModel.hifiTestResult.collectAsState()
+    val hifiTesting by viewModel.hifiTesting.collectAsState()
+    val sourceHealth by viewModel.sourceHealth.collectAsState()
+    val sourceHealthRunning by viewModel.sourceHealthRunning.collectAsState()
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.setNotifyNewReleases(granted)
+        if (granted) viewModel.checkFavoriteReleases(manual = true)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = viewModel.exportLibraryBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                viewModel.showToast("Backup exportado com sucesso")
+            }.onFailure {
+                viewModel.showToast("Falha ao salvar backup")
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { inp ->
+                    inp.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }.getOrNull()?.let { raw ->
+                viewModel.importLibraryBackupJson(raw)
+            } ?: viewModel.showToast("Não foi possível ler o arquivo")
+        }
+    }
+
+    KairoFadeOverlay(visible = settingsOpen, lowPower = lowPower) {
+        SettingsOverlay(
+            settings = settings,
+            googleAccount = googleAccount,
+            tomatoAccount = tomatoAccount,
+            tomatoAuthBusy = tomatoAuthBusy,
+            appUpdate = appUpdateState,
+            releaseCheckStatus = releaseCheckStatus,
+            hifiTestResult = hifiTestResult,
+            hifiTesting = hifiTesting,
+            sourceHealth = sourceHealth,
+            sourceHealthRunning = sourceHealthRunning,
+            onCheckSourceHealth = { viewModel.checkSourceHealth() },
+            library = library,
+            storageStats = storageStats,
+            onConnectGoogle = { viewModel.openGoogleLogin() },
+            onSyncGoogle = { viewModel.syncGoogleAccount() },
+            onDisconnectGoogle = { viewModel.disconnectGoogle() },
+            onConnectTomato = { viewModel.openTomatoLogin() },
+            onTestTomato = { viewModel.testTomatoConnection() },
+            onDisconnectTomato = { viewModel.disconnectTomato() },
+            onCheckAppUpdate = { viewModel.appUpdateManager.checkForUpdates(silent = false) },
+            onDownloadAndInstallUpdate = { viewModel.appUpdateManager.downloadAndInstall() },
+            onInstallDownloadedUpdate = { viewModel.appUpdateManager.installDownloadedApk() },
+            onSetAudioQuality = { viewModel.setAudioQuality(it) },
+            onSetHifiWifiOnly = { viewModel.setHifiWifiOnly(it) },
+            onSetJiosaavn320Enabled = { viewModel.setJiosaavn320Enabled(it) },
+            onSetMusicEndpoint = { viewModel.setMusicEndpoint(it) },
+            onTestHifiConnection = { viewModel.testHifiConnection(it) },
+            onSetNormalizeAudio = { viewModel.setNormalizeAudio(it) },
+            onSetSoftAudioFade = { viewModel.setSoftAudioFade(it) },
+            onSetCachePreset = { viewModel.setCachePreset(it) },
+            onSetAutoSmartCacheClean = { viewModel.setAutoSmartCacheClean(it) },
+            onSetSmartPrefetchEnabled = { viewModel.setSmartPrefetchEnabled(it) },
+            onSetVideoDownloadsWifiOnly = { viewModel.setVideoDownloadsWifiOnly(it) },
+            onOptimizeCache = { viewModel.optimizeCacheNow() },
+            onSetVideoDataSaver = { viewModel.setVideoDataSaver(it) },
+            onSetAutoSkipIntro = { viewModel.setAutoSkipIntro(it) },
+            onSetAnimeAudioPref = { viewModel.setAnimeAudioPref(it) },
+            onSetNotifyNewReleases = { enabled ->
+                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.setNotifyNewReleases(enabled)
+                }
+            },
+            onCheckFavoriteReleases = { viewModel.checkFavoriteReleases(manual = true) },
+            onSetUseDoh = { viewModel.setUseDoh(it) },
+            onSetPreferIpv4 = { viewModel.setPreferIpv4(it) },
+            onSetRedeCanaisEndpoint = { viewModel.setRedeCanaisEndpoint(it) },
+            onSetAccent = { viewModel.setAccent(it) },
+            onSetReadingMode = { viewModel.setMangaReadingMode(it) },
+            onClearCache = { viewModel.clearHttpAndImageCaches() },
+            onClearDownloads = { viewModel.offlineManager.clearAllDownloads() },
+            onClearMangaDownloads = { viewModel.offlineManager.clearMangaDownloads() },
+            onClearAudioDownloads = { viewModel.offlineManager.clearAudioDownloads() },
+            onClearAnimeDownloads = { viewModel.offlineManager.clearAnimeDownloads() },
+            onClearCineDownloads = { viewModel.offlineManager.clearCineDownloads() },
+            onDeleteChapter = { id -> viewModel.offlineManager.deleteMangaChapter(id) },
+            onDeleteAnimeEpisode = { id -> viewModel.offlineManager.deleteAnimeEpisode(id) },
+            onDeleteCineEpisode = { id -> viewModel.offlineManager.deleteCineEpisode(id) },
+            onClose = { viewModel.closeSettings() },
+            isLowEndDevice = isLowEndDevice,
+            onSetLowPowerMode = { viewModel.setLowPowerMode(it) },
+            onShowToast = { viewModel.showToast(it) },
+            onExportLibraryBackup = {
+                exportBackupLauncher.launch("kairo-backup-v${BuildConfig.VERSION_NAME}.json")
+            },
+            onImportLibraryBackup = {
+                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+        )
+    }
+}
+
+@Composable
+private fun TomatoLoginLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+) {
+    val tomatoLoginOpen by viewModel.tomatoLoginOpen.collectAsState()
+    val tomatoAuthBusy by viewModel.tomatoAuthBusy.collectAsState()
+    val tomatoAuthMessage by viewModel.tomatoAuthMessage.collectAsState()
+
+    KairoFadeOverlay(visible = tomatoLoginOpen, lowPower = lowPower) {
+        TomatoLoginOverlay(
+            isBusy = tomatoAuthBusy,
+            statusMessage = tomatoAuthMessage,
+            onSubmitV3Login = { email, pass, cap -> viewModel.submitTomatoV3Login(email, pass, cap) },
+            onSubmitManualToken = { tok -> viewModel.submitTomatoManualToken(tok) },
+            onClose = { viewModel.closeTomatoLogin() },
+        )
+    }
+}
+
+@Composable
+private fun FullPlayerLayer(
+    viewModel: KairoViewModel,
+    lowPower: Boolean,
+    fullPlayerVisible: Boolean,
+    likedTrackIds: Set<String>,
+    downloadedAudioIds: Set<String>,
+) {
+    val settings by viewModel.store.settings.collectAsState()
+    val audioDownloadingIds by viewModel.offlineManager.audioDownloadingIds.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+
+    KairoSheetOverlay(visible = fullPlayerVisible, lowPower = lowPower) {
+        FullMusicPlayerOverlay(
+            audio = audioState,
+            accentChoice = settings.accent,
+            likedTrackIds = likedTrackIds,
+            downloadedTrackIds = downloadedAudioIds,
+            downloadingTrackIds = audioDownloadingIds,
+            onTogglePlay = { viewModel.mediaManager.toggleAudio() },
+            onPrev = { viewModel.mediaManager.prevTrack() },
+            onNext = { viewModel.mediaManager.nextTrack() },
+            onSeek = { viewModel.mediaManager.seekTo(it) },
+            onToggleShuffle = { viewModel.mediaManager.toggleShuffle() },
+            onCycleRepeat = { viewModel.mediaManager.cycleRepeatMode() },
+            onCycleSleepTimer = { viewModel.mediaManager.cycleSleepTimer() },
+            onCycleSpeed = { viewModel.mediaManager.cyclePlaybackSpeed() },
+            onSeekRelative = { viewModel.mediaManager.seekRelative(it) },
+            onSelectQueueIndex = { viewModel.mediaManager.playQueueIndex(it) },
+            onRemoveQueueIndex = { viewModel.mediaManager.removeQueueIndex(it) },
+            onSaveQueueAsPlaylist = { viewModel.saveCurrentQueueAsPlaylist() },
+            onOpenArtist = { tr ->
+                viewModel.closeMusicPlayer()
+                viewModel.openMusicArtist(tr.artistBrowseId ?: tr.artist, tr.artist, tr.artworkUrl)
+            },
+            onToggleLike = { viewModel.toggleLikeTrack(it) },
+            onDownloadTrack = { viewModel.downloadMusicTrack(it) },
+            onDeleteOfflineTrack = { viewModel.offlineManager.deleteAudioTrack(it) },
+            onCollapse = { viewModel.closeMusicPlayer() },
+            progressFlow = viewModel.mediaManager.progress,
+            onReturnToVideo = { viewModel.restoreBackgroundVideoToForeground() },
+        )
+    }
+}
+
+@Composable
+private fun MangaReaderLayer(
+    viewModel: KairoViewModel,
+) {
+    val settings by viewModel.store.settings.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val readerSession by viewModel.readerSession.collectAsState()
+
+    readerSession?.let { session ->
+        androidx.compose.runtime.key(session.chapter.id) {
+            ImmersiveMangaReaderOverlay(
+                session = session,
+                readingMode = settings.mangaReadingMode,
+                audioState = audioState,
+                onChangeReadingMode = { viewModel.setMangaReadingMode(it) },
+                onPageChange = { viewModel.updateReaderPage(it) },
+                onOpenChapter = { ch ->
+                    viewModel.openMangaReader(session.mangaId, session.mangaTitle, session.mangaCoverUrl, ch, session.allChaptersAsc, 0)
+                },
+                onToggleAudio = { viewModel.mediaManager.toggleAudio() },
+                onNextAudioTrack = { viewModel.mediaManager.nextTrack() },
+                onClose = { viewModel.closeMangaReader() },
             )
         }
+    }
+}
+
+@Composable
+private fun VideoPlayerLayer(
+    viewModel: KairoViewModel,
+    isInPipMode: Boolean,
+    onEnterPip: () -> Unit,
+) {
+    val settings by viewModel.store.settings.collectAsState()
+    val audioState by viewModel.mediaManager.state.collectAsState()
+    val videoSession by viewModel.videoSession.collectAsState()
+
+    videoSession?.let { session ->
+        VideoPlayerOverlay(
+            session = session,
+            httpClient = viewModel.httpClient,
+            isInPipMode = isInPipMode,
+            externalAudioPlaying = audioState.isPlaying,
+            autoSkipIntro = settings.autoSkipIntro,
+            onToggleMinimize = { minimized -> viewModel.setVideoMinimized(minimized) },
+            onAcquireAudioFocus = {
+                viewModel.mediaManager.acquireVideoFocus(
+                    session.title,
+                    when (session.mediaType) {
+                        ContinueMediaType.ANIME -> "ANIME"
+                        ContinueMediaType.CINE -> "CINE"
+                        else -> "YOUTUBE"
+                    },
+                )
+            },
+            onEnterPip = onEnterPip,
+            onMoveToBackground = { posMs, durMs -> viewModel.moveYouTubeVideoToBackgroundAudio(posMs, durMs) },
+            onSelectStream = { viewModel.selectVideoStream(it) },
+            onRequestFailover = { viewModel.requestAnimeFailoverStreams() },
+            onSaveProgress = { pos, dur, played -> viewModel.saveVideoProgress(pos, dur, played) },
+            sessionState = viewModel.videoSession,
+            onVerifiedStream = { viewModel.onVerifiedStream(it) },
+            onPlayNextEpisode = { nextEp ->
+                session.anime?.let { anime ->
+                    viewModel.playAnimeEpisode(anime, nextEp, session.animeEpisodesList)
+                }
+            },
+            onPlayNextCineEpisode = { nextEp ->
+                session.cineItem?.let { cineItem ->
+                    viewModel.playCineEpisode(cineItem, nextEp, session.cineEpisodesList)
+                }
+            },
+            onClose = { viewModel.closeVideoPlayer() },
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.ToastLayer(
+    viewModel: KairoViewModel,
+    isInPipMode: Boolean,
+    hasMiniPlayer: Boolean,
+) {
+    val musicPlayerOpen by viewModel.musicPlayerOpen.collectAsState()
+    val toastMessage by viewModel.toastMessage.collectAsState()
+    val toastIsError by viewModel.toastIsError.collectAsState()
+
+    AnimatedVisibility(
+        visible = !toastMessage.isNullOrBlank() && !isInPipMode,
+        enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = if (hasMiniPlayer && !musicPlayerOpen) 136.dp else 72.dp),
+    ) {
+        KairoToastPill(
+            message = toastMessage,
+            onDismiss = { viewModel.dismissToast() },
+            isError = toastIsError,
+        )
     }
 }
 

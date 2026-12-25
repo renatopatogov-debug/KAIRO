@@ -67,13 +67,20 @@ class KairoDownloadService : Service() {
         @Volatile
         private var isRunning: Boolean = false
 
+        /** Verdadeiro só depois de `startForeground`: parar o serviço antes disso derruba o app. */
+        @Volatile
+        private var inForeground: Boolean = false
+
         fun sync(context: Context, items: List<ActiveDownloadItem>) {
             currentItems = items
             if (items.isEmpty()) {
-                if (!isRunning) return
+                // Ainda subindo: o onStartCommand vê a lista vazia e se encerra sozinho.
+                if (!isRunning || !inForeground) return
                 runCatching {
                     context.stopService(Intent(context, KairoDownloadService::class.java))
                 }
+                // O onDestroy é assíncrono; não deixar um segundo pedido de parada pegar o serviço novo.
+                inForeground = false
             } else {
                 isRunning = true
                 runCatching {
@@ -95,7 +102,6 @@ class KairoDownloadService : Service() {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kairo:download_wakelock")?.apply {
                 setReferenceCounted(false)
-                acquire(60 * 60_000L)
             }
         }
     }
@@ -105,16 +111,27 @@ class KairoDownloadService : Service() {
         val notification = buildNotification(snapshot)
         // Always enter foreground first to satisfy startForegroundService() contract on API 26+,
         // even if the download finished before onStartCommand ran.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        // No Android 15 isto lança se a cota diária de "dataSync" acabou.
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.onFailure { t -> KairoDiagnosticLog.record("DOWNLOAD", "Serviço em primeiro plano recusado", t) }
+        if (started.isFailure) {
+            isRunning = false
+            stopSelf()
+            return START_NOT_STICKY
         }
+        inForeground = true
+        // Renova o limite a cada atualização: downloads longos passavam de 1 h e a CPU dormia.
+        runCatching { wakeLock?.acquire(60 * 60_000L) }
         if (intent?.action == ACTION_CANCEL_ALL) {
             isRunning = false
             runCatching { (application as? KairoApplication)?.offlineManager?.cancelAllDownloads() }
@@ -132,8 +149,16 @@ class KairoDownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Android 15: serviço "dataSync" que não se encerra no fim da cota faz o sistema derrubar o app. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        isRunning = false
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         isRunning = false
+        inForeground = false
         runCatching {
             wakeLock?.let { if (it.isHeld) it.release() }
         }
