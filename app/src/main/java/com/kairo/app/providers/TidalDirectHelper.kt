@@ -95,7 +95,8 @@ class TidalAuthManager(context: Context, private val http: KairoHttpClient) {
 
     private fun toState(): TidalAuthState {
         val configured = clientId.isNotBlank() && session.clientSecret.isNotBlank()
-        val connected = session.accessToken.isNotBlank() && session.expiresAtMs > System.currentTimeMillis()
+        val connected = session.accessToken.isNotBlank() &&
+            (session.expiresAtMs > System.currentTimeMillis() || session.refreshToken.isNotBlank())
         return TidalAuthState(
             isConfigured = configured,
             isConnected = connected,
@@ -132,7 +133,13 @@ class TidalAuthManager(context: Context, private val http: KairoHttpClient) {
         val cleanId = id.trim()
         val cleanSecret = secret.trim()
         if (cleanId.isBlank() || cleanSecret.isBlank()) return false
-        val saved = persist(session.copy(clientSecret = cleanSecret))
+        val appChanged = clientId.isNotBlank() && clientId != cleanId
+        val nextSession = if (appChanged) {
+            TidalSessionData(clientSecret = cleanSecret)
+        } else {
+            session.copy(clientSecret = cleanSecret)
+        }
+        val saved = persist(nextSession)
         if (!saved) {
             KairoDiagnosticLog.record("TIDAL", "Falha ao criptografar credenciais no cofre do aparelho")
             return false
@@ -465,18 +472,21 @@ object TidalDirectHelper {
                 )
             }
         }
+        val audioQuality = obj["audioQuality"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val isLosslessQuality = audioQuality.isBlank() || audioQuality.contains("LOSSLESS", ignoreCase = true)
+        val (fallbackCodec, fallbackBitrate) = codecForQuality(audioQuality)
         return when (val manifest = HifiMusicHelper.decodeTrackResponse(rawJson)) {
             is TidalDecodedManifest.DirectAudioUrl -> ResolvedAudioStream(
                 url = manifest.url,
-                codec = manifest.codec,
-                bitrateKbps = manifest.bitrateKbps,
+                codec = if (isLosslessQuality) manifest.codec else fallbackCodec,
+                bitrateKbps = if (isLosslessQuality) manifest.bitrateKbps else fallbackBitrate,
                 mimeType = manifest.mimeType,
                 sourceLabel = SOURCE_LABEL,
             )
             is TidalDecodedManifest.DashXmlMpd -> ResolvedAudioStream(
                 url = "",
-                codec = manifest.codec,
-                bitrateKbps = manifest.bitrateKbps,
+                codec = if (isLosslessQuality) manifest.codec else fallbackCodec,
+                bitrateKbps = if (isLosslessQuality) manifest.bitrateKbps else fallbackBitrate,
                 mimeType = "application/dash+xml",
                 sourceLabel = "$SOURCE_LABEL DASH",
                 inlineDashMpdXml = manifest.mpdXml,

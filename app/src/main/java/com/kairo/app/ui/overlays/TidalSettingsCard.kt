@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kairo.app.providers.TidalAuthManager
+import com.kairo.app.providers.TidalDeviceAuth
 import com.kairo.app.providers.TidalPollResult
 import com.kairo.app.ui.theme.InterFamily
 import com.kairo.app.ui.theme.JetBrainsMonoFamily
@@ -48,6 +49,7 @@ fun TidalSettingsCard(tidalAuth: TidalAuthManager?) {
     var status by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
     var statusIsOk by remember { mutableStateOf(false) }
+    var pendingDevice by remember { mutableStateOf<TidalDeviceAuth?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -130,7 +132,8 @@ fun TidalSettingsCard(tidalAuth: TidalAuthManager?) {
                                 statusIsError = true
                                 return@launch
                             }
-                            status = "Abra e aprove: ${device.verificationUrl} · código ${device.userCode}"
+                            pendingDevice = device
+                            status = "Abra e aprove no navegador · código ${device.userCode}"
                             if (device.verificationUrl.startsWith("https://")) {
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(device.verificationUrl)))
@@ -170,6 +173,7 @@ fun TidalSettingsCard(tidalAuth: TidalAuthManager?) {
                                 statusIsError = true
                             }
                         } finally {
+                            pendingDevice = null
                             busy = false
                         }
                     }
@@ -186,6 +190,7 @@ fun TidalSettingsCard(tidalAuth: TidalAuthManager?) {
                             statusIsOk = result.ok
                             statusIsError = !result.ok
                         } finally {
+                            pendingDevice = null
                             busy = false
                         }
                     }
@@ -207,6 +212,15 @@ fun TidalSettingsCard(tidalAuth: TidalAuthManager?) {
                     status = "Credenciais TIDAL removidas do aparelho."
                     statusIsError = false
                     statusIsOk = false
+                }
+            }
+        }
+        pendingDevice?.let { device ->
+            KairoActionChip("ABRIR LINK TIDAL (${device.userCode})", accentActive = true) {
+                if (device.verificationUrl.startsWith("https://")) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(device.verificationUrl)))
+                    }
                 }
             }
         }

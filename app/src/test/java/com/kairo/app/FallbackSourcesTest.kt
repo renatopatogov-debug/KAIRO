@@ -89,6 +89,14 @@ class FallbackSourcesTest {
         assertNotNull(r3)
         assertTrue(r3!!.inlineDashMpdXml!!.contains("<MPD"))
         assertEquals("application/dash+xml", r3.mimeType)
+
+        val highBtsJson = """{"mimeType":"audio/mp4","codecs":"mp4a.40.2","urls":["https://cdn.example/c.m4a"]}"""
+        val highPayload = """{"audioQuality":"HIGH","manifestMimeType":"application/vnd.tidal.bts","manifest":"${Base64.getEncoder().encodeToString(highBtsJson.toByteArray())}"}"""
+        val r4 = TidalDirectHelper.decodePlaybackInfo(highPayload)
+        assertNotNull(r4)
+        assertEquals("AAC", r4!!.codec)
+        assertEquals(320, r4.bitrateKbps)
+        assertEquals("audio/mp4", r4.mimeType)
     }
 
     @Test
