@@ -1376,6 +1376,11 @@ class CineProvider(private val http: KairoHttpClient) {
             val viaRc = attempt { resolveCinemetaViaRedeCanais(id, isMovie, season, episode, endpointOverride, audioPref) }
                 .getOrNull().orEmpty()
             if (viaRc.isNotEmpty()) return@withContext viaRc
+            // Reserva alternativa (fallback only): gateways de embed por IMDb ID.
+            val viaGateways = attempt {
+                EmbedGatewayHelper.resolve(http, id, isMovie, season, episode)
+            }.getOrNull().orEmpty()
+            if (viaGateways.isNotEmpty()) return@withContext viaGateways
             throw IllegalStateException("Nenhum servidor tem este título agora.")
         }
 
@@ -1388,6 +1393,14 @@ class CineProvider(private val http: KairoHttpClient) {
                 resolveViaPlenoflu(resolvedImdb, isMovie, seasonNumber, episodeNumber, audioPref)
             }.getOrNull().orEmpty()
             if (fallback.isNotEmpty()) return@withContext fallback
+        }
+
+        // Reserva alternativa (fallback only): gateways de embed por IMDb ID.
+        if (!resolvedImdb.isNullOrBlank()) {
+            val viaGateways = attempt {
+                EmbedGatewayHelper.resolve(http, resolvedImdb, isMovie, seasonNumber, episodeNumber)
+            }.getOrNull().orEmpty()
+            if (viaGateways.isNotEmpty()) return@withContext viaGateways
         }
 
         primaryAttempt.exceptionOrNull()?.let { throw it }
