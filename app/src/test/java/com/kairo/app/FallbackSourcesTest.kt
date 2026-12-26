@@ -1,6 +1,6 @@
 package com.kairo.app
 
-
+import com.kairo.app.providers.EmbedGatewayHelper
 import com.kairo.app.providers.TidalDirectHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -104,5 +104,25 @@ class FallbackSourcesTest {
         assertEquals("", TidalDirectHelper.maskClientId(""))
         assertEquals("ab…", TidalDirectHelper.maskClientId("abcd1234"))
         assertEquals("abcd…wxyz", TidalDirectHelper.maskClientId("abcdef123456wxyz"))
+    }
+
+    @Test
+    fun `embed gateway extracts media urls, unescapes slashes, filters ads and keeps scheme`() {
+        val html = """
+            <script>
+              var a = "https:\/\/cdn.example\/hls\/master.m3u8?token=1";
+              var b = "http://legacy.example/video.mp4";
+              var c = "https://doubleclick.net/ads/preroll.mp4";
+              var d = "https://cdn.example/hls/master.m3u8?token=1";
+            </script>
+        """.trimIndent()
+        val urls = EmbedGatewayHelper.extractMediaUrls(html)
+        assertEquals(
+            listOf(
+                "https://cdn.example/hls/master.m3u8?token=1",
+                "http://legacy.example/video.mp4",
+            ),
+            urls,
+        )
     }
 }
