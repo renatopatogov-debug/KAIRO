@@ -1066,6 +1066,7 @@ private fun SettingsLayer(
             googleAccount = googleAccount,
             tomatoAccount = tomatoAccount,
             tomatoAuthBusy = tomatoAuthBusy,
+            tidalAuth = viewModel.tidalAuth,
             appUpdate = appUpdateState,
             releaseCheckStatus = releaseCheckStatus,
             hifiTestResult = hifiTestResult,

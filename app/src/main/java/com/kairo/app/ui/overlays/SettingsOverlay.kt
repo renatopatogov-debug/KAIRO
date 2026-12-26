@@ -88,6 +88,7 @@ import com.kairo.app.model.MangaReadingMode
 import com.kairo.app.providers.AnimeDetailData
 import com.kairo.app.providers.MangaDetailData
 import com.kairo.app.providers.MangaProvider
+import com.kairo.app.providers.TidalAuthManager
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
 import com.kairo.app.ui.components.KairoConfirmDialog
@@ -115,6 +116,7 @@ fun SettingsOverlay(
     googleAccount: GoogleAccountState,
     tomatoAccount: TomatoAccountState = TomatoAccountState(),
     tomatoAuthBusy: Boolean = false,
+    tidalAuth: TidalAuthManager? = null,
     appUpdate: AppUpdateState,
     releaseCheckStatus: String?,
     hifiTestResult: HifiDiagnosticResult? = null,
@@ -785,6 +787,13 @@ fun SettingsOverlay(
                             onClick = { onSetSoftAudioFade(!settings.softAudioFade) },
                         )
                     }
+                }
+            }
+
+            // Tidal direto (reserva final de áudio; fallback only)
+            item {
+                SettingGroup("TIDAL DIRETO · RESERVA FINAL DE ÁUDIO") {
+                    TidalSettingsCard(tidalAuth)
                 }
             }
 

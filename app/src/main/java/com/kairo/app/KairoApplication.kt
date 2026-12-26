@@ -26,6 +26,7 @@ import com.kairo.app.providers.AnimeProvider
 import com.kairo.app.providers.CineProvider
 import com.kairo.app.providers.MangaProvider
 import com.kairo.app.providers.MusicProvider
+import com.kairo.app.providers.TidalAuthManager
 import com.kairo.app.providers.TomatoProvider
 import com.kairo.app.providers.YouTubeProvider
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,8 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
     lateinit var googleAuth: GoogleAuthManager
         private set
     lateinit var tomatoAuth: TomatoAuthManager
+        private set
+    lateinit var tidalAuth: TidalAuthManager
         private set
     lateinit var store: KairoStore
         private set
@@ -74,13 +77,14 @@ class KairoApplication : Application(), SingletonImageLoader.Factory {
         httpClient = KairoHttpClient(this)
         googleAuth = GoogleAuthManager(this, httpClient)
         tomatoAuth = TomatoAuthManager(this, httpClient)
+        tidalAuth = TidalAuthManager(this, httpClient)
         store = KairoStore(this)
         tomatoProvider = TomatoProvider(httpClient, tomatoAuth)
         animeProvider = AnimeProvider(httpClient, tomato = tomatoProvider)
         cineProvider = CineProvider(httpClient)
         mangaProvider = MangaProvider(httpClient, tomato = tomatoProvider)
         youtubeProvider = YouTubeProvider(httpClient, com.kairo.app.core.YouTubeEjsSolver(this, httpClient))
-        musicProvider = MusicProvider(httpClient, youtubeProvider)
+        musicProvider = MusicProvider(httpClient, youtubeProvider, tidalAuth)
         offlineManager = OfflineManager(this, store, httpClient, mangaProvider, musicProvider, animeProvider, cineProvider)
         smartPrefetcher = KairoSmartPrefetcher(this, store, animeProvider, cineProvider, mangaProvider)
         mediaManager = MediaManager(this, store, musicProvider, isWifiProvider = { offlineManager.isWifi.value })
