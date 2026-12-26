@@ -781,6 +781,7 @@ object LrcParser {
 class MusicProvider(
     private val http: KairoHttpClient,
     private val youtube: YouTubeProvider,
+    private val tidal: TidalAuthManager? = null,
 ) {
     companion object {
         private const val YTM_API = "https://music.youtube.com/youtubei/v1"
@@ -1232,7 +1233,14 @@ class MusicProvider(
             jiosaavn320Enabled = jiosaavn320Enabled,
         )
         if (resolved != null) {
-            val ttl = if (resolved.sourceLabel == SoundCloudFallback.SOURCE_LABEL) SoundCloudFallback.STREAM_CACHE_MS else 15 * 60_000L
+            val ttl = if (
+                resolved.sourceLabel == SoundCloudFallback.SOURCE_LABEL ||
+                resolved.sourceLabel.startsWith(TidalDirectHelper.SOURCE_LABEL)
+            ) {
+                SoundCloudFallback.STREAM_CACHE_MS
+            } else {
+                15 * 60_000L
+            }
             http.cache.put(streamCacheKey, resolved, ttl)
         }
         return resolved
@@ -1406,8 +1414,24 @@ class MusicProvider(
         }
 
         val ytStream = ytDeferred.await()
-            ?: return@coroutineScope resolveViaSoundCloud(matchTitle, matchArtist, matchDuration)
+        if (ytStream == null) {
+            val reserve = resolveViaSoundCloud(matchTitle, matchArtist, matchDuration)
                 ?.copy(isrc = deezerMeta?.isrc)
+            if (reserve != null) return@coroutineScope reserve
+            // RESERVA FINAL (fallback only): TIDAL direto, só com a conta do usuário conectada nos Ajustes.
+            val tidalReserve = tidal?.let {
+                TidalDirectHelper.resolvePlaybackStream(
+                    auth = it,
+                    http = http,
+                    title = matchTitle,
+                    artist = matchArtist,
+                    durationSec = matchDuration,
+                    preferLossless = quality == AudioQuality.HIFI,
+                )
+            }?.copy(isrc = deezerMeta?.isrc)
+            if (tidalReserve != null) return@coroutineScope tidalReserve
+            return@coroutineScope null
+        }
         if (hifiFallbackNote != null) {
             ytStream.copy(
                 sourceLabel = "KAIRO AUDIO · YT FALLBACK",
