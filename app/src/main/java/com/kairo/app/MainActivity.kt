@@ -862,6 +862,7 @@ private fun KairoRootScreen(
                 googleAccount = googleAccount,
                 tomatoAccount = tomatoAccount,
                 tomatoAuthBusy = tomatoAuthBusy,
+                tidalAuth = viewModel.tidalAuth,
                 appUpdate = appUpdateState,
                 releaseCheckStatus = releaseCheckStatus,
                 hifiTestResult = hifiTestResult,

@@ -143,6 +143,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     val store = app.store
     val googleAuth = app.googleAuth
     val tomatoAuth = app.tomatoAuth
+    val tidalAuth = app.tidalAuth
     val offlineManager = app.offlineManager
     val mediaManager = app.mediaManager
     val appUpdateManager = app.appUpdateManager
