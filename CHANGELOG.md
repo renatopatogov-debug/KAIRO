@@ -2,6 +2,18 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.6.0] — 2026-12-25
+
+### Fontes alternativas (sempre como reserva)
+- **TIDAL direto na Música:** entra apenas como reserva final (depois de Add-on Hi-Fi, JioSaavn 320k, servidor próprio, YouTube e SoundCloud), usando as credenciais do próprio usuário (`developer.tidal.com`) salvas no cofre criptografado (`KairoSecretVault`). Novo card nos Ajustes com device flow, teste de conexão, desconexão e remoção de credenciais.
+- **Gateways de embed no Cine:** quando RedeCanais e Plenoflu não têm o título, o app tenta a cadeia de reserva por IMDb ID (`vidsrc.sh`, `cinesrc.st`, `myembed.biz`, `superflixapi.boats`). Hosts que devolvem verificação anti-bot entram em pausa automática e são pulados sem tentar resolver captcha.
+
+### Estabilidade, downloads e segurança
+- **Correção de crash na inicialização debug (Android 17):** `KairoRootScreen` dividido em composables menores por aba e overlay, evitando `VerifyError`.
+- **Reprodução mais confiável:** progresso salvo na sessão que estava tocando de fato, posição preservada ao trocar de servidor e pausa automática ao dispensar o PiP.
+- **Downloads e armazenamento:** controle individual por job, escrita atômica de arquivos, páginas vazias de mangá tratadas como falha, proteção de curtidas/playlists/downloads ao limpar histórico e backup automático de snapshots corrompidos antes de substituir.
+- **Segurança & leitor:** redação ampliada de segredos nos diagnósticos, recusa em salvar cookie Google em texto puro se a criptografia falhar e busca pelo slider corrigida no modo webtoon.
+
 ## [1.5.9] — 2026-12-21
 
 ### Fontes mais robustas
