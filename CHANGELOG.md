@@ -2,6 +2,13 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.6.1] — 2026-12-27
+
+### Player de Vídeo
+- **Botão opcional Transmitir para TV:** atalho no cabeçalho do player (oculto por padrão) ativável em **Ajustes → QUALIDADE & ECONOMIA DE DADOS → Botão Transmitir para TV no player**.
+- **Espelhamento e app externo:** abre as configurações de transmissão do Android (`ACTION_CAST_SETTINGS`, com fallback para `ACTION_DISPLAY_SETTINGS`) ou envia streams diretos (`http://`/`https://`) para players externos (VLC, Web Video Cast, Kodi), pausando o player interno só após abrir o seletor.
+- **Proteções:** oculta a opção externa quando o vídeo separa áudio e imagem (ex.: YouTube) ou está carregando/com erro, avisa quando a fonte exige cabeçalhos próprios, fecha o diálogo automaticamente ao trocar de vídeo, minimizar ou entrar em PiP e ajusta o quebra-linha do cabeçalho (`540dp`) quando o botão está visível.
+
 ## [1.6.0] — 2026-12-25
 
 ### Fontes alternativas (sempre como reserva)
