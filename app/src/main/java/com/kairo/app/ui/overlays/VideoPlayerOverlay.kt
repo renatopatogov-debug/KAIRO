@@ -5,8 +5,11 @@ package com.kairo.app.ui.overlays
 import android.os.SystemClock
 import com.kairo.app.ui.theme.KairoMotion
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -52,6 +55,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -61,6 +65,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -161,6 +166,7 @@ fun VideoPlayerOverlay(
     isInPipMode: Boolean = false,
     externalAudioPlaying: Boolean = false,
     autoSkipIntro: Boolean = false,
+    showCastButton: Boolean = false,
     onToggleMinimize: ((Boolean) -> Unit)? = null,
     onAcquireAudioFocus: (() -> Unit)? = null,
     onEnterPip: (() -> Unit)? = null,
@@ -176,6 +182,7 @@ fun VideoPlayerOverlay(
     onClose: () -> Unit,
 ) {
     var verifyDialogUrl by remember { mutableStateOf<String?>(null) }
+    var castDialogOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val activity = context as? Activity
     val accent = LocalKairoAccent.current
@@ -314,6 +321,7 @@ fun VideoPlayerOverlay(
     // Reset player when switching to a different episode/video
     LaunchedEffect(session.animeEpisode?.id, session.cineEpisode?.id, session.ytVideo?.videoId) {
         saveProgress()
+        castDialogOpen = false
         loadedSession = null
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
@@ -321,6 +329,12 @@ fun VideoPlayerOverlay(
         pendingResumeMs = session.initialPositionMs
         durationMs = 0L
         playerError = null
+    }
+
+    LaunchedEffect(isInPipMode, isMiniInApp) {
+        if (isInPipMode || isMiniInApp) {
+            castDialogOpen = false
+        }
     }
 
     // Load active stream candidate into ExoPlayer
@@ -716,6 +730,120 @@ fun VideoPlayerOverlay(
             )
         }
 
+        if (castDialogOpen && !isInPipMode && !isMiniInApp) {
+            val streamUrl = activeCandidate?.url.orEmpty()
+            val isHttpStream = streamUrl.startsWith("https://", ignoreCase = true) ||
+                streamUrl.startsWith("http://", ignoreCase = true)
+            val hasSeparateAudio = !activeCandidate?.audioUrl.isNullOrBlank()
+            val requiresCustomHeaders = activeCandidate?.headers?.isNotEmpty() == true
+            val canOpenExternal = err == null && !session.isLoading && isHttpStream && !hasSeparateAudio
+            AlertDialog(
+                onDismissRequest = { castDialogOpen = false },
+                containerColor = KairoColors.Surface,
+                titleContentColor = KairoColors.Text,
+                textContentColor = KairoColors.Muted,
+                shape = RoundedCornerShape(14.dp),
+                title = {
+                    Text(
+                        text = "TRANSMITIR PARA TV",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = KairoColors.Text,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Espelhe a tela do aparelho ou envie o vídeo atual para um app de TV/player externo (VLC, Web Video Cast, Kodi).",
+                            fontFamily = InterFamily,
+                            fontSize = 13.sp,
+                            color = KairoColors.Muted,
+                        )
+                        if (isHttpStream && hasSeparateAudio && err == null && !session.isLoading) {
+                            Text(
+                                text = "Este vídeo separa áudio e imagem; para manter o som na TV, use o espelhamento de tela abaixo.",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Muted,
+                            )
+                        } else if (canOpenExternal && requiresCustomHeaders) {
+                            Text(
+                                text = "Esta fonte usa cabeçalhos próprios; se o app externo não carregar, use o espelhamento de tela.",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoActionChip(
+                            label = "ESPELHAR TELA / TV",
+                            accentActive = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            castDialogOpen = false
+                            val castIntent = Intent(Settings.ACTION_CAST_SETTINGS).apply {
+                                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            val openedCast = runCatching {
+                                context.startActivity(castIntent)
+                            }.isSuccess
+                            if (!openedCast) {
+                                val displayIntent = Intent(Settings.ACTION_DISPLAY_SETTINGS).apply {
+                                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                val openedDisplay = runCatching {
+                                    context.startActivity(displayIntent)
+                                }.isSuccess
+                                if (!openedDisplay) {
+                                    Toast.makeText(
+                                        context,
+                                        "Ajustes de transmissão não disponíveis neste aparelho.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                        if (canOpenExternal) {
+                            KairoActionChip(
+                                label = "ABRIR EM APP EXTERNO",
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                castDialogOpen = false
+                                val mime = if (activeCandidate?.isHls == true ||
+                                    streamUrl.contains(".m3u8", ignoreCase = true)
+                                ) {
+                                    "application/x-mpegURL"
+                                } else {
+                                    "video/*"
+                                }
+                                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(streamUrl), mime)
+                                    putExtra("title", session.title)
+                                }
+                                val chooser = Intent.createChooser(viewIntent, "Transmitir / abrir vídeo com").apply {
+                                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching {
+                                    context.startActivity(chooser)
+                                }.onSuccess {
+                                    exoPlayer.pause()
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        "Nenhum app externo compatível encontrado.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    KairoActionChip("FECHAR") { castDialogOpen = false }
+                },
+            )
+        }
+
         // AniSkip floating chip (hidden when compact PiP or mini window is active)
         val skipChip = activeSkip
         if (skipChip != null && !isInPipMode && !isMiniInApp) {
@@ -775,7 +903,7 @@ fun VideoPlayerOverlay(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
             AdaptiveHudHeader(
-                wideThresholdDp = 480.dp,
+                wideThresholdDp = if (showCastButton) 540.dp else 480.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -819,6 +947,24 @@ fun VideoPlayerOverlay(
                                 contentDescription = "Miniplayer no app",
                                 tint = KairoColors.Text,
                                 modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (showCastButton) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(KairoColors.Surface2)
+                                .border(1.dp, KairoColors.LineStrong, RoundedCornerShape(10.dp))
+                                .clickable { castDialogOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Cast,
+                                contentDescription = "Transmitir para TV",
+                                tint = KairoColors.Text,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

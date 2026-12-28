@@ -522,6 +522,7 @@ data class KairoSettings(
     val jiosaavn320Enabled: Boolean = true,
     val videoDataSaver: Boolean = false,
     val autoSkipIntro: Boolean = false,
+    val showCastButton: Boolean = false,
     val notifyNewReleases: Boolean = true,
     val cachePreset: CachePreset = CachePreset.BALANCED,
     val autoSmartCacheClean: Boolean = true,

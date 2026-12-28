@@ -245,6 +245,7 @@ class KairoStore(private val context: Context) {
         val JIOSAAVN_320_ENABLED = booleanPreferencesKey("jiosaavn_320_enabled")
         val VIDEO_DATA_SAVER = booleanPreferencesKey("video_data_saver")
         val AUTO_SKIP_INTRO = booleanPreferencesKey("auto_skip_intro")
+        val SHOW_CAST_BUTTON = booleanPreferencesKey("show_cast_button")
         val NOTIFY_NEW_RELEASES = booleanPreferencesKey("notify_new_releases")
         val CACHE_PRESET = stringPreferencesKey("cache_preset")
         val AUTO_SMART_CACHE_CLEAN = booleanPreferencesKey("auto_smart_cache_clean")
@@ -279,6 +280,7 @@ class KairoStore(private val context: Context) {
                 jiosaavn320Enabled = prefs[Keys.JIOSAAVN_320_ENABLED] ?: true,
                 videoDataSaver = prefs[Keys.VIDEO_DATA_SAVER] ?: false,
                 autoSkipIntro = prefs[Keys.AUTO_SKIP_INTRO] ?: false,
+                showCastButton = prefs[Keys.SHOW_CAST_BUTTON] ?: false,
                 notifyNewReleases = prefs[Keys.NOTIFY_NEW_RELEASES] ?: true,
                 cachePreset = prefs[Keys.CACHE_PRESET]?.let { runCatching { CachePreset.valueOf(it) }.getOrNull() }
                     ?: CachePreset.BALANCED,
@@ -378,6 +380,7 @@ class KairoStore(private val context: Context) {
                 prefs[Keys.JIOSAAVN_320_ENABLED] = next.jiosaavn320Enabled
                 prefs[Keys.VIDEO_DATA_SAVER] = next.videoDataSaver
                 prefs[Keys.AUTO_SKIP_INTRO] = next.autoSkipIntro
+                prefs[Keys.SHOW_CAST_BUTTON] = next.showCastButton
                 prefs[Keys.NOTIFY_NEW_RELEASES] = next.notifyNewReleases
                 prefs[Keys.CACHE_PRESET] = next.cachePreset.name
                 prefs[Keys.AUTO_SMART_CACHE_CLEAN] = next.autoSmartCacheClean

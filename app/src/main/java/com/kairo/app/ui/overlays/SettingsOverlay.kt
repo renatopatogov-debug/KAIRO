@@ -149,6 +149,7 @@ fun SettingsOverlay(
     onOptimizeCache: () -> Unit,
     onSetVideoDataSaver: (Boolean) -> Unit,
     onSetAutoSkipIntro: (Boolean) -> Unit,
+    onSetShowCastButton: (Boolean) -> Unit = {},
     onSetAnimeAudioPref: (AnimeAudioPref) -> Unit,
     onSetNotifyNewReleases: (Boolean) -> Unit,
     onCheckFavoriteReleases: () -> Unit,
@@ -733,6 +734,32 @@ fun SettingsOverlay(
                             label = if (settings.videoDataSaver) "ATIVO · 480p" else "DESATIVADO",
                             selected = settings.videoDataSaver,
                             onClick = { onSetVideoDataSaver(!settings.videoDataSaver) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Botão Transmitir para TV no player",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = KairoColors.Text,
+                            )
+                            Text(
+                                text = "Exibe atalho para espelhar a tela ou abrir em app de TV",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = KairoColors.Muted,
+                            )
+                        }
+                        KairoFilterChip(
+                            label = if (settings.showCastButton) "VISÍVEL" else "OCULTO",
+                            selected = settings.showCastButton,
+                            onClick = { onSetShowCastButton(!settings.showCastButton) },
                         )
                     }
                     Row(

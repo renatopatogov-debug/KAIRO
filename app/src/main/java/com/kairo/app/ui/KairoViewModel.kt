@@ -2453,6 +2453,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setVideoDataSaver(enabled: Boolean) = store.updateSettings { it.copy(videoDataSaver = enabled) }
     fun setAutoSkipIntro(enabled: Boolean) = store.updateSettings { it.copy(autoSkipIntro = enabled) }
+    fun setShowCastButton(enabled: Boolean) = store.updateSettings { it.copy(showCastButton = enabled) }
     fun setUseDoh(enabled: Boolean) {
         store.updateSettings { it.copy(useDoh = enabled) }
         httpClient.clearDnsCache()

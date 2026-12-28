@@ -1099,6 +1099,7 @@ private fun SettingsLayer(
             onOptimizeCache = { viewModel.optimizeCacheNow() },
             onSetVideoDataSaver = { viewModel.setVideoDataSaver(it) },
             onSetAutoSkipIntro = { viewModel.setAutoSkipIntro(it) },
+            onSetShowCastButton = { viewModel.setShowCastButton(it) },
             onSetAnimeAudioPref = { viewModel.setAnimeAudioPref(it) },
             onSetNotifyNewReleases = { enabled ->
                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1247,6 +1248,7 @@ private fun VideoPlayerLayer(
             isInPipMode = isInPipMode,
             externalAudioPlaying = audioState.isPlaying,
             autoSkipIntro = settings.autoSkipIntro,
+            showCastButton = settings.showCastButton,
             onToggleMinimize = { minimized -> viewModel.setVideoMinimized(minimized) },
             onAcquireAudioFocus = {
                 viewModel.mediaManager.acquireVideoFocus(
