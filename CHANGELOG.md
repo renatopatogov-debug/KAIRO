@@ -2,6 +2,19 @@
 
 Todas as alterações relevantes do **KAIRO** são documentadas neste arquivo.
 
+## [1.6.2] — 2027-01-01
+
+### Cine (Filmes & Séries) — Agilidade, Metadados PT-BR e Fallbacks
+- **Detalhes progressivos em 2 estágios:** a tela do filme/série libera o botão Assistir e os episódios assim que a página carrega e enriquece sinopse PT-BR, nota e `imdbId` em segundo plano (propagando o `imdbId` para o player caso o usuário clique rápido em Assistir).
+- **Metadados PT-BR via pool Popcorn (`fusme.link`, `jfper.link`, `uxert.link`, `yrkde.link`):** substitui o `iTunes Search BR` (que deixou de retornar resultados) para trazer títulos, sinopses e pôsteres oficiais do TMDB em português (`?locale=pt`), além de redundância de `tmdb_id` para o Vaiquecol e catálogo/busca reserva caso o Cinemeta fique fora do ar.
+- **Hierarquia de fallbacks mais rápida:** domínio padrão do RedeCanais atualizado para `www.redecanais.am`, cooldown de 2 min por espelho caído com corrida paralela nos espelhos reserva, cancelamento imediato de sockets OkHttp em corridas/timeouts, teto de `3 s` nas prateleiras complementares e de `2 s` no Pluto TV durante buscas.
+- **Reprodução resiliente e mais ágil:** failover automático no ExoPlayer quando o servidor principal falha na reprodução, resolução paralela de `imdbId` (IMDb + TVMaze + Cinemeta, incluindo suporte a títulos com subtítulo PT-BR e desenhos/séries de animação no Cinemeta), corrida paralela Plenoflu × Vaiquecol direto para filmes e `EmbedGatewayHelper` paralelo com teto global de `3,5 s`, DoH habilitado, remoção de `myembed.biz` e atualização de `superflixapi.today`.
+
+### Mangás, Player & Segurança
+- **Domínios atualizados:** `www.mangagoku.com` (ex-`kakamanga.com`) e `mangaonline.plus` (ex-`mangaler.site`), preservando favoritos e histórico existentes.
+- **Leitor e Player:** tela mantida acesa no leitor de mangás, pausa automática ao desconectar fone/Bluetooth ou apagar a tela (`ON_STOP`), proteção contra reprodução em segundo plano após carregamento tardio e diálogo de confirmação antes de apagar downloads de Cine, Animes e Mangás.
+- **Segurança:** login Tomato restrito ao host principal, limpeza dos cookies do WebView após salvar a sessão Google no cofre cifrado e exclusão de `kairo_tidal_session.xml` e `app_webview` do backup do Android.
+
 ## [1.6.1] — 2026-12-27
 
 ### Player de Vídeo
