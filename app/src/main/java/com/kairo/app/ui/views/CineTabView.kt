@@ -75,6 +75,7 @@ import com.kairo.app.model.CineItem
 import com.kairo.app.model.DownloadedCineEpisode
 import com.kairo.app.ui.components.EmptyBox
 import com.kairo.app.ui.components.KairoBadge
+import com.kairo.app.ui.components.KairoConfirmDialog
 import com.kairo.app.ui.components.KairoPullRefreshContainer
 import com.kairo.app.ui.components.KairoSectionHeader
 import com.kairo.app.ui.components.PosterArtCard
@@ -182,6 +183,16 @@ fun CineTabView(
                     } else {
                         "${group.size} ${if (group.size == 1) "episódio" else "episódios"} · ${formatBytes(totalBytes)}"
                     }
+                    var confirmDelete by remember { mutableStateOf(false) }
+                    if (confirmDelete) {
+                        KairoConfirmDialog(
+                            title = "Remover download?",
+                            message = "Apagar ${group.size} ${if (group.size == 1) "item" else "itens"} de \"${ep.cineTitle}\" (${formatBytes(totalBytes)})?",
+                            confirmLabel = "APAGAR",
+                            onConfirm = { group.forEach { onDeleteDownloadedCine(it.episodeId) } },
+                            onDismiss = { confirmDelete = false },
+                        )
+                    }
                     Box {
                         PosterArtCard(
                             title = ep.cineTitle,
@@ -196,7 +207,7 @@ fun CineTabView(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .size(44.dp)
-                                .clickable { group.forEach { onDeleteDownloadedCine(it.episodeId) } },
+                                .clickable { confirmDelete = true },
                             contentAlignment = Alignment.TopEnd,
                         ) {
                             Box(

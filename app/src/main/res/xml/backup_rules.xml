@@ -2,6 +2,8 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="kairo_google_session.xml" />
     <exclude domain="sharedpref" path="kairo_tomato_session.xml" />
+    <exclude domain="sharedpref" path="kairo_tidal_session.xml" />
+    <exclude domain="root" path="app_webview" />
     <exclude domain="file" path="offline" />
     <exclude domain="file" path="kairo_last_crash.txt" />
 </full-backup-content>

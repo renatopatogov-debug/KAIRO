@@ -841,26 +841,64 @@ class OfflineManager(
                             isMovie = item.isMovie,
                             seasonNumber = episode.seasonNumber,
                             episodeNumber = episode.number,
+                            title = item.title,
+                            originalTitle = item.originalTitle,
+                            year = item.year,
                         )
                     }
-                    val cand = AnimeOfflinePolicy.selectDownloadCandidate(
+                    var cand = AnimeOfflinePolicy.selectDownloadCandidate(
                         streams = streams,
                         preferDataSaver = cfg.videoDataSaver,
                     ) ?: throw IllegalStateException("Stream indisponível")
 
                     val key = CineOfflinePolicy.cacheKeyForEpisode(episode.id)
                     cacheKey = key
-                    val referer = cand.headers["Referer"] ?: cand.headers["referer"]
+                    var referer = cand.headers["Referer"] ?: cand.headers["referer"]
                     subPath = cand.subtitleVttText?.takeIf { it.isNotBlank() }?.let { vtt ->
                         val subFile = File(cineSubsRoot, "$key.vtt")
                         subFile.writeText(vtt, Charsets.UTF_8)
                         subFile.absolutePath
                     }
 
+                    var resolvedImdbId = item.imdbId
                     updateActiveDownloadProgress(dlKey, 0, cineEpLabel, "Baixando...")
-                    val cachedBytes = downloadVideoToCache(dlKey, cand, key, referer) { pct ->
-                        _cineDownloadingProgress.update { it + (episode.id to pct) }
-                        updateActiveDownloadProgress(dlKey, pct, cineEpLabel, "Baixando...")
+                    val cachedBytes = try {
+                        downloadVideoToCache(dlKey, cand, key, referer) { pct ->
+                            _cineDownloadingProgress.update { it + (episode.id to pct) }
+                            updateActiveDownloadProgress(dlKey, pct, cineEpLabel, "Baixando...")
+                        }
+                    } catch (primaryErr: Throwable) {
+                        if (primaryErr is CancellationException || self?.isCancelled == true || canceledKeys.contains(dlKey)) {
+                            throw primaryErr
+                        }
+                        updateActiveDownloadStatus(dlKey, "Tentando fonte reserva...")
+                        val (fbStreams, fbImdbId) = provider.resolveFallbackStreams(
+                            pageUrl = episode.pageUrl,
+                            audioPref = cfg.animeAudioPref,
+                            imdbId = item.imdbId,
+                            isMovie = item.isMovie,
+                            seasonNumber = episode.seasonNumber,
+                            episodeNumber = episode.number,
+                            title = item.title,
+                            originalTitle = item.originalTitle,
+                            year = item.year,
+                            excludeUrls = streams.map { it.url }.toSet(),
+                        )
+                        if (resolvedImdbId == null && !fbImdbId.isNullOrBlank()) {
+                            resolvedImdbId = fbImdbId
+                        }
+                        val fbCand = AnimeOfflinePolicy.selectDownloadCandidate(
+                            streams = fbStreams,
+                            preferDataSaver = cfg.videoDataSaver,
+                        ) ?: throw primaryErr
+                        runCatching { getAnimeSimpleCache().removeResource(key) }
+                        cand = fbCand
+                        referer = cand.headers["Referer"] ?: cand.headers["referer"]
+                        updateActiveDownloadProgress(dlKey, 0, cineEpLabel, "Baixando (reserva)...")
+                        downloadVideoToCache(dlKey, cand, key, referer) { pct ->
+                            _cineDownloadingProgress.update { it + (episode.id to pct) }
+                            updateActiveDownloadProgress(dlKey, pct, cineEpLabel, "Baixando (reserva)...")
+                        }
                     }
 
                     store.saveDownloadedCine(
@@ -890,7 +928,7 @@ class OfflineManager(
                             genres = item.genres,
                             director = item.director,
                             castSummary = item.castSummary,
-                            imdbId = item.imdbId,
+                            imdbId = resolvedImdbId,
                         ),
                     )
                     refreshStorageStats()

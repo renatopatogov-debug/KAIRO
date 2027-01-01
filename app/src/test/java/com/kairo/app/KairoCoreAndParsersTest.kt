@@ -469,7 +469,7 @@ class KairoCoreAndParsersTest {
 
     @Test
     fun `RedeCanaisParser excludes animes accurately and parses cards, episodes, and stream JSON`() {
-        assertEquals("https://www.redecanais.ca", RedeCanaisParser.normalizeBaseUrl(""))
+        assertEquals("https://www.redecanais.am", RedeCanaisParser.normalizeBaseUrl(""))
         assertEquals("https://redecanais.my", RedeCanaisParser.normalizeBaseUrl("redecanais.my/"))
         assertEquals(
             "https://www.redecanais.ca",

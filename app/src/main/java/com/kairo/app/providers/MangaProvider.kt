@@ -96,7 +96,7 @@ object WpMangaHelper {
 
     val SITES: List<WpMangaSite> = listOf(
         WpMangaSite(key = "mlblog", label = "MangaLivre", sourceId = "mangalivre", baseUrl = "https://mangalivre.blog"),
-        WpMangaSite(key = "mlsite", label = "MangaLer", sourceId = "mangaler", baseUrl = "https://mangaler.site"),
+        WpMangaSite(key = "mlsite", label = "MangaLer", sourceId = "mangaler", baseUrl = "https://mangaonline.plus"),
     )
 
     private val SITE_BY_KEY = SITES.associateBy { it.key }
@@ -355,7 +355,7 @@ class MangaProvider(
     companion object {
         private const val MD_API = "https://api.mangadex.org"
         const val MD_HOST = "api.mangadex.org"
-        private const val KAKA_BASE = "https://www.kakamanga.com"
+        private const val KAKA_BASE = "https://www.mangagoku.com"
         val LANG_PRIORITY = listOf("pt-br", "en", "es-la", "es")
     }
 

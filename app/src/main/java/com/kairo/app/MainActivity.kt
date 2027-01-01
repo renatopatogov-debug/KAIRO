@@ -1263,7 +1263,7 @@ private fun VideoPlayerLayer(
             onEnterPip = onEnterPip,
             onMoveToBackground = { posMs, durMs -> viewModel.moveYouTubeVideoToBackgroundAudio(posMs, durMs) },
             onSelectStream = { viewModel.selectVideoStream(it) },
-            onRequestFailover = { viewModel.requestAnimeFailoverStreams() },
+            onRequestFailover = { viewModel.requestVideoFailoverStreams() },
             onSaveProgress = { pos, dur, played -> viewModel.saveVideoProgress(pos, dur, played) },
             sessionState = viewModel.videoSession,
             onVerifiedStream = { viewModel.onVerifiedStream(it) },

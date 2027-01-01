@@ -212,29 +212,23 @@ class TomatoAuthManager(
         refreshed?.accessToken ?: if (!forceRefresh && cur.expiresAtMs > now) cur.accessToken else null
     }
 
-    private suspend fun postRawAcrossBases(path: String, bodyJson: String): Pair<Int, String> = withContext(Dispatchers.IO) {
-        var lastCode = 0
-        var lastBody = ""
-        for (base in TomatoAuthHelper.BASES) {
-            val req = Request.Builder()
-                .url("$base$path")
-                .post(bodyJson.toRequestBody(jsonMedia))
-                .header("User-Agent", TomatoAuthHelper.TOMATO_UA)
-                .header("Accept", "application/json")
-                .header("request-time", System.currentTimeMillis().toString())
-                .build()
-            try {
-                tomatoHttp.newCall(req).execute().use { res ->
-                    val txt = res.body?.string().orEmpty()
-                    if (res.code in 200..499) return@withContext res.code to txt
-                    lastCode = res.code
-                    lastBody = txt
-                }
-            } catch (t: Throwable) {
-                KairoDiagnosticLog.record("TOMATO_AUTH", "Falha $base$path", t)
-            }
+    // Senha e tokens de login vão a um único endereço: repetir nos espelhos após uma falha
+    // espalhava a credencial por até três servidores.
+    private suspend fun postToAuthHost(path: String, bodyJson: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val base = TomatoAuthHelper.BASES.first()
+        val req = Request.Builder()
+            .url("$base$path")
+            .post(bodyJson.toRequestBody(jsonMedia))
+            .header("User-Agent", TomatoAuthHelper.TOMATO_UA)
+            .header("Accept", "application/json")
+            .header("request-time", System.currentTimeMillis().toString())
+            .build()
+        try {
+            tomatoHttp.newCall(req).execute().use { res -> res.code to res.body?.string().orEmpty() }
+        } catch (t: Throwable) {
+            KairoDiagnosticLog.record("TOMATO_AUTH", "Falha $base$path", t)
+            0 to ""
         }
-        lastCode to lastBody
     }
 
     private suspend fun refreshV3Locked(cur: TomatoSessionData): TomatoSessionData? {
@@ -242,7 +236,7 @@ class TomatoAuthManager(
             put("refresh_token", cur.refreshToken)
             put("device_model", cur.deviceModel.ifBlank { Build.MODEL ?: "KAIRO" })
         }.toString()
-        val (code, body) = postRawAcrossBases("/v3/auth/refresh", payload)
+        val (code, body) = postToAuthHost("/v3/auth/refresh", payload)
         if (TomatoAuthHelper.isBannedResponse(body)) {
             markBannedInternal()
             return null
@@ -290,7 +284,7 @@ class TomatoAuthManager(
             put("refresh_token", refresh)
         }.toString()
 
-        val (code, body) = postRawAcrossBases("/v3/auth/login", payload)
+        val (code, body) = postToAuthHost("/v3/auth/login", payload)
         if (TomatoAuthHelper.isBannedResponse(body)) {
             markBannedInternal()
             return@withLock TomatoAuthOutcome(false, "Conta Tomato banida (status_code 12).", session.toAccountState())
@@ -328,7 +322,7 @@ class TomatoAuthManager(
             put("token", clean)
             put("fingerprint", fp)
         }.toString()
-        val (code, body) = postRawAcrossBases("/tokenlogin/", payload)
+        val (code, body) = postToAuthHost("/tokenlogin/", payload)
         if (TomatoAuthHelper.isBannedResponse(body)) {
             markBannedInternal()
             return@withLock TomatoAuthOutcome(false, "Token banido pela Tomato (status_code 12).", session.toAccountState())
@@ -372,7 +366,7 @@ class TomatoAuthManager(
             put("token", token)
             put("fingerprint", cur.fingerprint.ifBlank { defaultFingerprint() })
         }.toString()
-        val (code, body) = postRawAcrossBases("/tokenlogin/", payload)
+        val (code, body) = postToAuthHost("/tokenlogin/", payload)
         if (TomatoAuthHelper.isBannedResponse(body)) {
             markBanned()
             return TomatoAuthOutcome(false, "Token banido pela Tomato (suspenso 24h).", session.toAccountState())

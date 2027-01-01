@@ -435,6 +435,16 @@ fun AnimesTabView(
                     } else {
                         "${group.size} episódios · ${formatBytes(totalBytes)}"
                     }
+                    var confirmDelete by remember { mutableStateOf(false) }
+                    if (confirmDelete) {
+                        KairoConfirmDialog(
+                            title = "Remover download?",
+                            message = "Apagar ${group.size} ${if (group.size == 1) "episódio" else "episódios"} de \"${ep.animeTitle}\" (${formatBytes(totalBytes)})?",
+                            confirmLabel = "APAGAR",
+                            onConfirm = { group.forEach { onDeleteDownloadedAnime(it.episodeId) } },
+                            onDismiss = { confirmDelete = false },
+                        )
+                    }
                     Box {
                         PosterArtCard(
                             title = ep.animeTitle,
@@ -449,7 +459,7 @@ fun AnimesTabView(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .size(44.dp)
-                                .clickable { group.forEach { onDeleteDownloadedAnime(it.episodeId) } },
+                                .clickable { confirmDelete = true },
                             contentAlignment = Alignment.TopEnd,
                         ) {
                             Box(
@@ -685,6 +695,16 @@ fun MangasTabView(
                     } else {
                         "${group.size} capítulos · ${formatBytes(totalBytes)}"
                     }
+                    var confirmDelete by remember { mutableStateOf(false) }
+                    if (confirmDelete) {
+                        KairoConfirmDialog(
+                            title = "Remover download?",
+                            message = "Apagar ${group.size} ${if (group.size == 1) "capítulo" else "capítulos"} de \"${dl.mangaTitle}\" (${formatBytes(totalBytes)})?",
+                            confirmLabel = "APAGAR",
+                            onConfirm = { group.forEach { onDeleteDownloadedChapter(it.chapterId) } },
+                            onDismiss = { confirmDelete = false },
+                        )
+                    }
                     Box {
                         PosterArtCard(
                             title = dl.mangaTitle,
@@ -699,7 +719,7 @@ fun MangasTabView(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .size(44.dp)
-                                .clickable { group.forEach { onDeleteDownloadedChapter(it.chapterId) } },
+                                .clickable { confirmDelete = true },
                             contentAlignment = Alignment.TopEnd,
                         ) {
                             Box(

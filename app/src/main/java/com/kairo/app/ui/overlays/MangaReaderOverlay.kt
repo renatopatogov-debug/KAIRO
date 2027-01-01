@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -212,6 +213,14 @@ fun ImmersiveMangaReaderOverlay(
     var webtoonTypicalRatio by remember(pageModels) { mutableFloatStateOf(WebtoonPagePolicy.PLACEHOLDER_RATIO) }
     val screenWidthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
         .coerceAtLeast(1)
+
+    // Ler é ficar parado olhando: sem isto a tela apaga no meio da página. Usa a flag da janela
+    // para não disputar o keepScreenOn da View com o player de vídeo minimizado.
+    DisposableEffect(Unit) {
+        val window = (context as? Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
 
     // Hide Android status/nav bars in immersive mode
     DisposableEffect(hudVisible) {

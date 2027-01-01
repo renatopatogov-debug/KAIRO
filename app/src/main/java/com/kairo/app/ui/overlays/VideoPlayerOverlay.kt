@@ -87,6 +87,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -241,7 +244,19 @@ fun VideoPlayerOverlay(
                     .build(),
                 true,
             )
+            // Fone desconectado ou Bluetooth desligado: pausa em vez de sair no alto-falante.
+            .setHandleAudioBecomingNoisy(true)
             .build()
+    }
+
+    // Saiu do app ou apagou a tela: pausa. A janelinha visível não passa por ON_STOP, só a tela apagada.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) exoPlayer.pause()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // O vídeo é desenhado numa superfície própria (sem PlayerView), então nada impedia o Android
@@ -397,7 +412,8 @@ fun VideoPlayerOverlay(
         }
 
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        // O vídeo pode terminar de resolver já com o app fora da tela; aí não começa sozinho.
+        exoPlayer.playWhenReady = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         loadedSession = session
     }
 
@@ -416,10 +432,10 @@ fun VideoPlayerOverlay(
 
             override fun onPlayerError(error: PlaybackException) {
                 val latest = currentSession
-                // Auto failover to next stream if available, or lazily fetch SFHD failover for Anime
+                // Auto failover to next stream if available, or lazily fetch failover streams for Anime/Cine
                 if (latest.selectedStreamIdx + 1 < latest.streams.size) {
                     currentOnSelectStream(latest.selectedStreamIdx + 1)
-                } else if (latest.mediaType == ContinueMediaType.ANIME && !latest.failoverAttempted) {
+                } else if ((latest.mediaType == ContinueMediaType.ANIME || latest.mediaType == ContinueMediaType.CINE) && !latest.failoverAttempted) {
                     currentOnRequestFailover()
                 } else {
                     playerError = "Falha na reprodução (${error.errorCodeName})"
@@ -1039,18 +1055,25 @@ fun VideoPlayerOverlay(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                var scrubMs by remember { mutableStateOf<Long?>(null) }
                 VideoSeekBar(
-                    position = { positionMs },
+                    position = { scrubMs ?: positionMs },
                     duration = { durationMs },
                     accent = accent,
-                    onSeek = { exoPlayer.seekTo(it) },
+                    onScrub = { scrubMs = it },
+                    onSeek = {
+                        exoPlayer.seekTo(it)
+                        positionMs = it
+                        pendingResumeMs = it
+                        scrubMs = null
+                    },
                 )
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    VideoTimeLabel(position = { positionMs }, duration = { durationMs })
+                    VideoTimeLabel(position = { scrubMs ?: positionMs }, duration = { durationMs })
 
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1372,12 +1395,24 @@ private fun MiniProgressLine(position: () -> Long, duration: () -> Long, color: 
 }
 
 @Composable
-private fun VideoSeekBar(position: () -> Long, duration: () -> Long, accent: Color, onSeek: (Long) -> Unit) {
+private fun VideoSeekBar(
+    position: () -> Long,
+    duration: () -> Long,
+    accent: Color,
+    onScrub: (Long) -> Unit,
+    onSeek: (Long) -> Unit,
+) {
     val dur = duration()
     if (dur <= 0L) return
+    // Arrastar só move o marcador; o salto acontece uma vez, ao soltar (ou no toque direto na barra).
+    var target by remember { mutableLongStateOf(0L) }
     Slider(
         value = position().toFloat().coerceIn(0f, dur.toFloat()),
-        onValueChange = { onSeek(it.toLong()) },
+        onValueChange = {
+            target = it.toLong()
+            onScrub(target)
+        },
+        onValueChangeFinished = { onSeek(target) },
         valueRange = 0f..dur.toFloat(),
         colors = SliderDefaults.colors(
             thumbColor = accent,

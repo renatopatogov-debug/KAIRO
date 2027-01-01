@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -230,7 +231,13 @@ object KairoDnsPolicy {
             lower == "plenoflu.com" ||
             lower.endsWith(".plenoflu.com") ||
             lower == "vaiquecol.com" ||
-            lower.endsWith(".vaiquecol.com")
+            lower.endsWith(".vaiquecol.com") ||
+            lower == "vidsrc.sh" ||
+            lower.endsWith(".vidsrc.sh") ||
+            lower == "superflixapi.today" ||
+            lower.endsWith(".superflixapi.today") ||
+            lower == "cinesrc.st" ||
+            lower.endsWith(".cinesrc.st")
     }
 
     /**
@@ -243,6 +250,24 @@ object KairoDnsPolicy {
         if (ipv4.isEmpty() || ipv4.size == addresses.size) return addresses
         val others = addresses.filterNot { it is Inet4Address }
         return ipv4 + others
+    }
+}
+
+/**
+ * Executa uma chamada OkHttp síncrona cancelando o socket imediatamente quando o [job]
+ * da coroutine for cancelado (por timeout, race ou fechamento de tela).
+ */
+internal inline fun <T> okhttp3.Call.executeCancellable(
+    job: Job?,
+    block: (okhttp3.Response) -> T,
+): T {
+    val handle = job?.invokeOnCompletion { cause ->
+        if (cause != null) runCatching { cancel() }
+    }
+    return try {
+        execute().use(block)
+    } finally {
+        handle?.dispose()
     }
 }
 
@@ -319,18 +344,20 @@ class KairoHttpClient(context: Context) {
 
         if (req.header("Referer") == null) {
             when {
-                host.endsWith("2xstorage.com") || host.endsWith("kakamanga.com") ->
+                host.endsWith("2xstorage.com") || host.endsWith("mangagoku.com") ->
+                    builder.header("Referer", "https://www.mangagoku.com/")
+                host.endsWith("kakamanga.com") ->
                     builder.header("Referer", "https://www.kakamanga.com/")
                 host.endsWith("mangadex.org") || host.endsWith("mangadex.network") ->
                     builder.header("Referer", "https://mangadex.org/")
                 host.endsWith("animesfhd.net") ->
                     builder.header("Referer", "https://animesfhd.net/")
-                host.endsWith("myembed.biz") ->
-                    builder.header("Referer", "https://assistiranimesonline.net/")
                 host.endsWith("animestvs.org") ->
                     builder.header("Referer", "https://animestvs.org/")
                 host.endsWith("mangalivre.blog") || host.endsWith("xn--c5wx58dnej.online") ->
                     builder.header("Referer", "https://mangalivre.blog/")
+                host.endsWith("mangaonline.plus") ->
+                    builder.header("Referer", "https://mangaonline.plus/")
                 host.endsWith("mangaler.site") ->
                     builder.header("Referer", "https://mangaler.site/")
                 KairoDnsPolicy.isRedeCanaisHost(host) || host == "agenda-cultural-sul.pages.dev" ->
@@ -471,28 +498,35 @@ class KairoHttpClient(context: Context) {
         cooldowns.active(host)?.let { issue ->
             throw SourceBlockedException(host, issue.kind, (issue.untilMs - System.currentTimeMillis()).coerceAtLeast(0L), "Fonte em pausa: $host")
         }
-        client.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) {
-                KairoDiagnosticLog.record("HTTP", "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
-                if (res.code == 429) {
-                    val wait = KairoBlockDetector.retryAfterMs(res.header("Retry-After"))
-                    cooldowns.block(host, SourceIssueKind.RATE_LIMITED, wait)
-                    throw SourceBlockedException(host, SourceIssueKind.RATE_LIMITED, wait, "Limite de requisições em $host")
+        val call = client.newCall(request)
+        val job = currentCoroutineContext()[Job]
+        try {
+            call.executeCancellable(job) { res ->
+                if (!res.isSuccessful) {
+                    KairoDiagnosticLog.record("HTTP", "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}")
+                    if (res.code == 429) {
+                        val wait = KairoBlockDetector.retryAfterMs(res.header("Retry-After"))
+                        cooldowns.block(host, SourceIssueKind.RATE_LIMITED, wait)
+                        throw SourceBlockedException(host, SourceIssueKind.RATE_LIMITED, wait, "Limite de requisições em $host")
+                    }
+                    if (expectJson && (res.code == 403 || res.code == 503) &&
+                        KairoBlockDetector.looksLikeChallenge(res.peekBody(4_096).string())
+                    ) {
+                        throw blockedByChallenge(host)
+                    }
+                    throw HttpException(res.code, "HTTP ${res.code} em $url")
                 }
-                if (expectJson && (res.code == 403 || res.code == 503) &&
-                    KairoBlockDetector.looksLikeChallenge(res.peekBody(4_096).string())
-                ) {
-                    throw blockedByChallenge(host)
+                val body = res.body?.string().orEmpty()
+                if (expectJson && KairoBlockDetector.looksLikeHtml(body)) {
+                    if (KairoBlockDetector.looksLikeChallenge(body)) throw blockedByChallenge(host)
+                    throw HttpException(res.code, "Resposta não é JSON em $url")
                 }
-                throw HttpException(res.code, "HTTP ${res.code} em $url")
+                cooldowns.clear(host)
+                body
             }
-            val body = res.body?.string().orEmpty()
-            if (expectJson && KairoBlockDetector.looksLikeHtml(body)) {
-                if (KairoBlockDetector.looksLikeChallenge(body)) throw blockedByChallenge(host)
-                throw HttpException(res.code, "Resposta não é JSON em $url")
-            }
-            cooldowns.clear(host)
-            body
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw e
         }
     }
 

@@ -380,6 +380,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private var mangaDetailJob: Job? = null
     private var cineListJob: Job? = null
     private var cineDetailJob: Job? = null
+    private var cineEnrichJob: Job? = null
     private var musicSearchJob: Job? = null
     private var wasOfflineMode: Boolean? = null
     private var ytInitialHydrated = false
@@ -1373,6 +1374,122 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestVideoFailoverStreams() {
+        when (_videoSession.value?.mediaType) {
+            ContinueMediaType.ANIME -> requestAnimeFailoverStreams()
+            ContinueMediaType.CINE -> requestCineFailoverStreams()
+            else -> Unit
+        }
+    }
+
+    fun requestCineFailoverStreams() {
+        val cur = _videoSession.value ?: return
+        val item = cur.cineItem ?: return
+        val ep = cur.cineEpisode ?: return
+        if (cur.failoverAttempted) return
+        if (offlineManager.offlineMode.value) {
+            _videoSession.value = cur.copy(
+                failoverAttempted = true,
+                isLoading = false,
+                error = "Modo offline ativo: falha ao reproduzir o arquivo salvo.",
+            )
+            return
+        }
+        _videoSession.value = cur.copy(failoverAttempted = true, isLoading = true, error = null)
+        viewModelScope.launch {
+            val cfg = store.settings.value
+            val triedUrls = cur.streams.map { it.url }.toSet()
+            val (extra, resolvedImdb) = runCatching {
+                app.cineProvider.resolveFallbackStreams(
+                    pageUrl = ep.pageUrl,
+                    audioPref = cfg.animeAudioPref,
+                    imdbId = item.imdbId,
+                    isMovie = item.isMovie,
+                    seasonNumber = ep.seasonNumber,
+                    episodeNumber = ep.number,
+                    title = item.title,
+                    originalTitle = item.originalTitle,
+                    year = item.year,
+                    excludeUrls = triedUrls,
+                )
+            }.onFailure { t ->
+                if (t is CancellationException) throw t
+                KairoDiagnosticLog.record("CINE", "Falha failover '${item.title}'", t)
+            }.getOrDefault(emptyList<VideoStreamCandidate>() to item.imdbId)
+
+            val effectiveImdb = resolvedImdb ?: item.imdbId
+            val updatedItem = if (effectiveImdb != null && item.imdbId == null) item.copy(imdbId = effectiveImdb) else item
+
+            val withYouTube = extra.ifEmpty {
+                runCatching { resolveCineViaYouTube(updatedItem, ep) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull().orEmpty()
+            }
+
+            val latest = _videoSession.value ?: return@launch
+            if (latest.mediaType != ContinueMediaType.CINE || latest.cineEpisode?.id != ep.id) return@launch
+
+            val fresh = withYouTube.filterNot { e -> latest.streams.any { it.url == e.url } }
+            if (fresh.isNotEmpty()) {
+                val combined = latest.streams + fresh
+                val firstNewIdx = latest.streams.size.coerceAtMost(combined.lastIndex)
+                KairoDiagnosticLog.record("CINE", "Failover de reprodução ativado para '${updatedItem.title}' (${fresh.first().label})")
+                _videoSession.value = latest.copy(
+                    cineItem = updatedItem,
+                    streams = combined,
+                    selectedStreamIdx = firstNewIdx,
+                    failoverAttempted = true,
+                    error = null,
+                    isLoading = false,
+                )
+                viewModelScope.launch {
+                    val verifyUrl = runCatching {
+                        app.cineProvider.verificationPageUrl(
+                            pageUrl = ep.pageUrl,
+                            imdbId = effectiveImdb,
+                            isMovie = updatedItem.isMovie,
+                            season = ep.seasonNumber,
+                            episode = ep.number,
+                            title = updatedItem.title,
+                            originalTitle = updatedItem.originalTitle,
+                            year = updatedItem.year,
+                        )
+                    }.getOrNull() ?: return@launch
+                    _videoSession.value = _videoSession.value?.let { s ->
+                        if (s.mediaType == ContinueMediaType.CINE && s.cineEpisode?.id == ep.id && s.verifyPageUrl == null) {
+                            s.copy(verifyPageUrl = verifyUrl)
+                        } else s
+                    }
+                }
+            } else {
+                val verifyUrl = runCatching {
+                    app.cineProvider.verificationPageUrl(
+                        pageUrl = ep.pageUrl,
+                        imdbId = effectiveImdb,
+                        isMovie = updatedItem.isMovie,
+                        season = ep.seasonNumber,
+                        episode = ep.number,
+                        title = updatedItem.title,
+                        originalTitle = updatedItem.originalTitle,
+                        year = updatedItem.year,
+                    )
+                }.getOrNull()
+                KairoDiagnosticLog.record("CINE", "Failover vazio para '${updatedItem.title}' (imdb=${effectiveImdb ?: "null"})")
+                _videoSession.value = latest.copy(
+                    cineItem = updatedItem,
+                    failoverAttempted = true,
+                    isLoading = false,
+                    verifyPageUrl = verifyUrl,
+                    error = if (verifyUrl != null) {
+                        "O servidor principal falhou e as fontes automáticas não têm este título. Dá para tentar pelos servidores com verificação."
+                    } else {
+                        "O servidor principal falhou e nenhuma fonte alternativa tem este título agora."
+                    },
+                )
+            }
+        }
+    }
+
     fun requestAnimeFailoverStreams() {
         val cur = _videoSession.value ?: return
         val anime = cur.anime ?: return
@@ -1416,7 +1533,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun resolveCineViaYouTube(item: CineItem, episode: CineEpisode): List<VideoStreamCandidate> {
         if (PlutoTvSource.isPlutoPage(episode.pageUrl)) return emptyList()
         val cfg = store.settings.value
-        val titles = listOfNotNull(item.title, item.originalTitle).filter { it.isNotBlank() }
+        val titles = RedeCanaisParser.imdbLookupQueries(item.title, item.originalTitle)
         if (titles.isEmpty()) return emptyList()
         for (query in YouTubeMovieMatcher.queries(titles, item.year, item.isMovie, episode.seasonNumber, episode.number)) {
             val videos = app.youtubeProvider.search(query, cfg.youtubeEndpoint, cfg.youtubeMode).videos
@@ -1510,6 +1627,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     cineEpisodeTitle = ep.title,
                     cineEpisodeUrl = ep.pageUrl,
                     cineSeasonNumber = ep.seasonNumber,
+                    cineImdbId = c.imdbId,
                     videoPositionMs = positionMs,
                     videoDurationMs = durationMs,
                 ),
@@ -2303,6 +2421,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     pageUrl = url,
                     posterUrl = item.coverUrl,
                     isMovie = item.cineIsMovie,
+                    imdbId = item.cineImdbId,
                 )
                 val epUrl = item.cineEpisodeUrl ?: url
                 val epNum = item.cineEpisodeNumber ?: 1
@@ -2327,7 +2446,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                                 idOf = { it.id }, numberOf = { it.number },
                             )
                             cur.copy(
-                                cineItem = detail.item,
+                                cineItem = detail.item.copy(
+                                    imdbId = detail.item.imdbId ?: cur.cineItem?.imdbId,
+                                    originalTitle = detail.item.originalTitle ?: cur.cineItem?.originalTitle,
+                                    year = detail.item.year ?: cur.cineItem?.year,
+                                ),
                                 cineEpisode = detail.episodes.firstOrNull { it.id == playing.id } ?: playing,
                                 cineEpisodesList = episodes ?: cur.cineEpisodesList,
                             )
@@ -2633,9 +2756,11 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
         _cineDetailError.value = null
         _selectedCine.value = CineDetailData(item)
         cineDetailJob?.cancel()
+        cineEnrichJob?.cancel()
         cineDetailJob = viewModelScope.launch {
             val endpoint = store.settings.value.redecanaisEndpoint
-            val res = runCatching { app.cineProvider.fetchDetail(item, endpoint, enrichMetadata = true) }
+            // Estágio 1 (rápido): carrega página e libera botão Assistir/episódios sem esperar sinopse/IMDb.
+            val res = runCatching { app.cineProvider.fetchDetail(item, endpoint, enrichMetadata = false) }
                 .onFailure { t -> KairoDiagnosticLog.record("CINE", "Erro detalhe '${item.id}'", t) }
             ensureActive()
             val detail = res.getOrNull()
@@ -2659,6 +2784,34 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         offlineMode = offlineManager.offlineMode.value,
                         isWifi = offlineManager.isWifi.value,
                     )
+                    // Estágio 2 (background não-bloqueante): enriquece sinopse PT-BR, nota e imdbId.
+                    if (!detail.isMetadataEnriched) {
+                        cineEnrichJob = viewModelScope.launch {
+                            val enriched = runCatching {
+                                app.cineProvider.enrichDetail(detail, endpoint)
+                            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                                ?: return@launch
+                            ensureActive()
+                            if (_selectedCine.value?.item?.id == detail.item.id) {
+                                _selectedCine.value = enriched
+                            }
+                            // Se o usuário já clicou em Assistir antes do estágio 2 terminar,
+                            // propaga imdbId/título original para a sessão ativa do player.
+                            _videoSession.value = _videoSession.value?.let { s ->
+                                if (s.mediaType == ContinueMediaType.CINE && s.cineItem?.id == detail.item.id) {
+                                    val curItem = s.cineItem
+                                    s.copy(
+                                        cineItem = curItem.copy(
+                                            imdbId = curItem.imdbId ?: enriched.item.imdbId,
+                                            originalTitle = curItem.originalTitle ?: enriched.item.originalTitle,
+                                            year = curItem.year ?: enriched.item.year,
+                                            runtimeMinutes = curItem.runtimeMinutes ?: enriched.item.runtimeMinutes,
+                                        ),
+                                    )
+                                } else s
+                            }
+                        }
+                    }
                 }
             } else {
                 _cineDetailError.value = cineFailureMessage(res.exceptionOrNull(), "Falha ao carregar detalhes do RedeCanais.")
@@ -2673,6 +2826,7 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeCineDetail() {
         cineDetailJob?.cancel()
+        cineEnrichJob?.cancel()
         _cineDetailLoading.value = false
         _selectedCine.value = null
     }
@@ -2781,6 +2935,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                     isMovie = item.isMovie,
                     seasonNumber = episode.seasonNumber,
                     episodeNumber = episode.number,
+                    title = item.title,
+                    originalTitle = item.originalTitle,
+                    year = item.year,
                 )
             }.onFailure { t ->
                 KairoDiagnosticLog.record("CINE", "Falha stream '${item.title}'", t)
@@ -2800,6 +2957,9 @@ class KairoViewModel(application: Application) : AndroidViewModel(application) {
                         isMovie = item.isMovie,
                         season = episode.seasonNumber,
                         episode = episode.number,
+                        title = item.title,
+                        originalTitle = item.originalTitle,
+                        year = item.year,
                     )
                     cur.copy(
                         isLoading = false,

@@ -57,7 +57,10 @@ object CinemetaFallback {
         "filmes2026" -> listOf(CatalogRef("movie", "year/genre=2026"))
         "filmes2025" -> listOf(CatalogRef("movie", "year/genre=2025"))
         "netflix", "prime", "doramas" -> listOf(CatalogRef("series", "top"))
-        "desenhos" -> listOf(CatalogRef("movie", "top/genre=Animation"))
+        "desenhos" -> listOf(
+            CatalogRef("series", "top/genre=Animation"),
+            CatalogRef("movie", "top/genre=Animation"),
+        )
         "all" -> listOf(CatalogRef("movie", "top"), CatalogRef("series", "top"))
         else -> listOf(CatalogRef("movie", "top"))
     }

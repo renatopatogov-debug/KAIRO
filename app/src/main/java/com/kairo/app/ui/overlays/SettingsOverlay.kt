@@ -1061,7 +1061,7 @@ fun SettingsOverlay(
                         color = KairoColors.Text,
                     )
                     Text(
-                        text = "Opcional: atualize aqui caso o domínio mude (padrão https://www.redecanais.ca)",
+                        text = "Opcional: atualize aqui caso o domínio mude (padrão https://www.redecanais.am)",
                         fontFamily = InterFamily,
                         fontSize = 12.sp,
                         color = KairoColors.Muted,
@@ -1072,7 +1072,7 @@ fun SettingsOverlay(
                             rcEndpointDraft = it
                             rcUrlError = null
                         },
-                        placeholder = "https://www.redecanais.ca",
+                        placeholder = "https://www.redecanais.am",
                         onSubmit = submitRedeCanais,
                     )
                     rcUrlError?.let { err ->

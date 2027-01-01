@@ -4,6 +4,7 @@ import com.kairo.app.core.HttpException
 import com.kairo.app.core.KairoDiagnosticLog
 import com.kairo.app.core.KairoHttpClient
 import com.kairo.app.core.KairoJson
+import com.kairo.app.core.executeCancellable
 import com.kairo.app.model.AnimeAudioPref
 import com.kairo.app.model.CineCategory
 import com.kairo.app.model.CineDetailData
@@ -12,10 +13,15 @@ import com.kairo.app.model.CineItem
 import com.kairo.app.model.CineSeason
 import com.kairo.app.model.VideoStreamCandidate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -38,6 +44,7 @@ import java.text.Normalizer
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 data class ParsedRedeCanaisTitle(
@@ -60,11 +67,12 @@ data class CineExternalMetadata(
 )
 
 object RedeCanaisParser {
-    const val DEFAULT_BASE_URL = "https://www.redecanais.ca"
+    const val DEFAULT_BASE_URL = "https://www.redecanais.am"
 
     val MIRROR_BASE_URLS = listOf(
-        "https://www.redecanais.ca",
+        "https://www.redecanais.am",
         "https://agenda-cultural-sul.pages.dev",
+        "https://www.redecanais.ca",
         "https://www.redecanais.is",
     )
 
@@ -594,6 +602,24 @@ object RedeCanaisParser {
         return parseCards(section, baseUrl).filter { it.id != excludeId }.take(12)
     }
 
+    /**
+     * Variantes de título para consultar IMDb/TVMaze/Cinemeta:
+     * prioriza o título original (se conhecido) e inclui a parte principal antes de `:` / ` - ` / ` – `
+     * para títulos brasileiros com subtítulo (ex.: "Gravity Falls: Um Verão de Mistérios" -> "Gravity Falls").
+     */
+    fun imdbLookupQueries(title: String, originalTitle: String? = null): List<String> {
+        val out = LinkedHashSet<String>()
+        fun addVariants(raw: String?) {
+            val clean = YouTubeMovieMatcher.cleanTitle(raw.orEmpty())
+            if (clean.length >= 2) out += clean
+            val main = clean.substringBefore(':').substringBefore(" - ").substringBefore(" – ").trim()
+            if (main.length >= 2 && !main.equals(clean, ignoreCase = true)) out += main
+        }
+        addVariants(originalTitle)
+        addVariants(title)
+        return out.toList()
+    }
+
     fun parseImdbSuggestionJson(
         rawJson: String,
         title: String,
@@ -602,6 +628,7 @@ object RedeCanaisParser {
     ): CineExternalMetadata? {
         val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
         val arr = obj["d"] as? JsonArray ?: return null
+        val titleVariants = imdbLookupQueries(title)
         var bestScore = -1.0
         var best: CineExternalMetadata? = null
         for ((index, el) in arr.withIndex()) {
@@ -613,7 +640,8 @@ object RedeCanaisParser {
             val qid = c["qid"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
             val typeMatch = if (isMovie) qid == "movie" || qid == "tvmovie" else qid.contains("series") || qid == "tvminiseries"
 
-            val sim = TitleMatcher.similarity(title, candTitle)
+            val sim = titleVariants.maxOfOrNull { TitleMatcher.similarity(it, candTitle) }
+                ?: TitleMatcher.similarity(title, candTitle)
             // Curtas só entram com título praticamente idêntico: um curta com nome parecido
             // ("O Conto da Perda") não pode virar a ficha de uma série ("O Conto da Aia").
             if (qid == "short" && sim < 0.9) continue
@@ -683,12 +711,15 @@ object RedeCanaisParser {
         val obj = runCatching { KairoJson.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
         val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val candYear = obj["premiered"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
-        val sim = TitleMatcher.similarity(title, name)
+        val sim = imdbLookupQueries(title).maxOfOrNull { TitleMatcher.similarity(it, name) }
+            ?: TitleMatcher.similarity(title, name)
         if (sim < 0.45 && (year == null || candYear != year)) return null
         val rating = (obj["rating"] as? JsonObject)?.get("average")?.jsonPrimitive?.doubleOrNull
         val mins = (obj["averageRuntime"] ?: obj["runtime"])?.jsonPrimitive?.intOrNull?.takeIf { it in 5..300 }
         val genres = (obj["genres"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
             ?.filter { it.isNotEmpty() }.orEmpty()
+        val imdbId = (obj["externals"] as? JsonObject)?.get("imdb")?.jsonPrimitive?.contentOrNull?.trim()
+            ?.takeIf { it.startsWith("tt") }
         val rawSummary = obj["summary"]?.jsonPrimitive?.contentOrNull.orEmpty()
             .replace(Regex("""<[^>]+>"""), " ")
             .replace(Regex("""\s+"""), " ")
@@ -701,6 +732,7 @@ object RedeCanaisParser {
             genres = genres,
             synopsis = rawSummary,
             year = candYear,
+            imdbId = imdbId,
         )
     }
 
@@ -936,17 +968,87 @@ object RedeCanaisParser {
     }
 }
 
+/**
+ * Política de agilidade do Cine: cooldown de espelhos caídos e corrida paralela (first-valid-wins)
+ * com cancelamento imediato das chamadas mais lentas.
+ */
+object RedeCanaisMirrorPolicy {
+    const val MIRROR_COOLDOWN_MS = 2 * 60_000L
+    const val REQUEST_TIMEOUT_MS = 5_000L
+    const val COMPLEMENTARY_CATALOG_TIMEOUT_MS = 3_000L
+    const val PLUTO_SEARCH_TIMEOUT_MS = 2_000L
+    const val IMDB_RESOLVE_TIMEOUT_MS = 3_200L
+
+    /**
+     * Prioriza espelhos fora de cooldown; se todos falharam recentemente, retorna todos na ordem
+     * original para ainda tentar recuperação quando a rede voltar.
+     */
+    fun prioritizeMirrors(
+        candidates: List<String>,
+        failedUntilMs: Map<String, Long>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<String> {
+        val distinct = candidates.distinct()
+        val healthy = distinct.filter { (failedUntilMs[it] ?: 0L) <= nowMs }
+        return healthy.ifEmpty { distinct }
+    }
+
+    /**
+     * Dispara [tasks] em paralelo e retorna assim que a primeira produzir um valor aceito por
+     * [accept], cancelando imediatamente as demais coroutines (e seus sockets OkHttp).
+     */
+    suspend fun <T> raceFirstMatching(
+        tasks: List<suspend () -> T>,
+        accept: (T) -> Boolean,
+    ): T? {
+        if (tasks.isEmpty()) return null
+        if (tasks.size == 1) {
+            return try {
+                tasks.first().invoke().takeIf(accept)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val winner = CompletableDeferred<T?>()
+        val remaining = AtomicInteger(tasks.size)
+        return coroutineScope {
+            val jobs = tasks.map { task ->
+                launch {
+                    val value = try {
+                        task()
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (value != null && accept(value)) {
+                        winner.complete(value)
+                    } else if (remaining.decrementAndGet() == 0) {
+                        winner.complete(null)
+                    }
+                }
+            }
+            val result = winner.await()
+            jobs.forEach { it.cancel() }
+            result
+        }
+    }
+}
+
 class CineProvider(private val http: KairoHttpClient) {
 
     /** Isolated cookie storage solely for RedeCanais session & `/x/v/` -> `rc_s` -> `/x/api/play/` resolution. */
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
-    private val catalogSem = Semaphore(2)
+    private val mirrorFailedUntil = ConcurrentHashMap<String, Long>()
+    private val catalogSem = Semaphore(4)
     @Volatile
     private var discoveredLiveBaseUrl: String? = null
 
     private val rcOkHttp = http.okHttp.newBuilder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
         .cookieJar(
             object : CookieJar {
                 override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -972,10 +1074,17 @@ class CineProvider(private val http: KairoHttpClient) {
         )
         .build()
 
+    /** Cliente com timeouts mais curtos para a cadeia Plenoflu/Vaiquecol (evita espera de 15 s por erro). */
+    private val plenoOkHttp = http.okHttp.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
     fun categories(): List<CineCategory> = RedeCanaisParser.CATEGORIES + PlutoTvSource.CATEGORY
 
     fun resetSessionHost() {
         discoveredLiveBaseUrl = null
+        mirrorFailedUntil.clear()
         cookieStore.clear()
     }
 
@@ -1001,11 +1110,11 @@ class CineProvider(private val http: KairoHttpClient) {
     private suspend fun rcGetTextWithFinalUrl(
         url: String,
         referer: String? = null,
-        timeoutMs: Long = 9_500L,
+        timeoutMs: Long = RedeCanaisMirrorPolicy.REQUEST_TIMEOUT_MS,
     ): Pair<String, String> = withContext(Dispatchers.IO) {
-        val client = if (timeoutMs != 15_000L) {
+        val client = if (timeoutMs != 7_000L) {
             rcOkHttp.newBuilder()
-                .connectTimeout(timeoutMs.coerceAtMost(8_000L), TimeUnit.MILLISECONDS)
+                .connectTimeout(timeoutMs.coerceAtMost(3_500L), TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .build()
         } else {
@@ -1018,25 +1127,32 @@ class CineProvider(private val http: KairoHttpClient) {
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         if (!referer.isNullOrBlank()) rb.header("Referer", referer)
-        client.newCall(rb.build()).execute().use { res ->
-            val finalUrl = res.request.url.toString()
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                val isCfChallenge = res.header("Cf-Mitigated")?.contains("challenge", ignoreCase = true) == true ||
-                    body.contains("Just a moment...", ignoreCase = true)
-                val msg = if (isCfChallenge) {
-                    "Cloudflare challenge (${res.code}) em $url"
-                } else {
-                    "HTTP ${res.code} em $url"
+        val call = client.newCall(rb.build())
+        val job = currentCoroutineContext()[Job]
+        try {
+            call.executeCancellable(job) { res ->
+                val finalUrl = res.request.url.toString()
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    val isCfChallenge = res.header("Cf-Mitigated")?.contains("challenge", ignoreCase = true) == true ||
+                        body.contains("Just a moment...", ignoreCase = true)
+                    val msg = if (isCfChallenge) {
+                        "Cloudflare challenge (${res.code}) em $url"
+                    } else {
+                        "HTTP ${res.code} em $url"
+                    }
+                    KairoDiagnosticLog.record(
+                        "CINE",
+                        "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}${if (isCfChallenge) " [CF-Challenge]" else ""}",
+                    )
+                    throw HttpException(res.code, msg, body)
                 }
-                KairoDiagnosticLog.record(
-                    "CINE",
-                    "GET ${res.code} ${KairoDiagnosticLog.hostSummary(url)}${if (isCfChallenge) " [CF-Challenge]" else ""}",
-                )
-                throw HttpException(res.code, msg, body)
+                rememberLiveHost(finalUrl)
+                finalUrl to body
             }
-            rememberLiveHost(finalUrl)
-            finalUrl to body
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw e
         }
     }
 
@@ -1044,17 +1160,48 @@ class CineProvider(private val http: KairoHttpClient) {
         endpointOverride: String,
         block: suspend (base: String) -> T,
     ): T {
-        val candidates = candidateBases(endpointOverride)
+        val candidates = RedeCanaisMirrorPolicy.prioritizeMirrors(
+            candidateBases(endpointOverride),
+            mirrorFailedUntil,
+        )
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("Nenhum espelho do RedeCanais disponível.")
+        }
+        // 1) Tenta primeiro o espelho principal/descoberto (zero tráfego extra quando está saudável).
+        val primary = candidates.first()
         var firstErr: Throwable? = null
-        for (base in candidates) {
-            try {
-                return block(base)
-            } catch (c: CancellationException) {
-                // Tela fechada / requisição cancelada: não continua tentando os outros espelhos.
-                throw c
-            } catch (e: Exception) {
-                if (firstErr == null) firstErr = e
-            }
+        try {
+            val result = block(primary)
+            mirrorFailedUntil.remove(primary)
+            return result
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            firstErr = e
+            mirrorFailedUntil[primary] = System.currentTimeMillis() + RedeCanaisMirrorPolicy.MIRROR_COOLDOWN_MS
+        }
+
+        // 2) Se o principal falhou, corre os espelhos reserva em paralelo — o primeiro que responder vence.
+        val backups = candidates.drop(1)
+        if (backups.isNotEmpty()) {
+            val winner = RedeCanaisMirrorPolicy.raceFirstMatching(
+                tasks = backups.map { base ->
+                    suspend {
+                        try {
+                            val value = block(base)
+                            mirrorFailedUntil.remove(base)
+                            Result.success(value)
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (e: Exception) {
+                            mirrorFailedUntil[base] = System.currentTimeMillis() + RedeCanaisMirrorPolicy.MIRROR_COOLDOWN_MS
+                            Result.failure(e)
+                        }
+                    }
+                },
+                accept = { it.isSuccess },
+            )
+            winner?.getOrNull()?.let { return it }
         }
         throw (firstErr ?: IllegalStateException("Nenhum espelho do RedeCanais respondeu."))
     }
@@ -1098,19 +1245,26 @@ class CineProvider(private val http: KairoHttpClient) {
                     "/browse-desenhos-videos-1-date.html",
                     "/",
                 )
-                val extraCards = coroutineScope {
-                    complementary.map { path ->
-                        async {
-                            catalogSem.withPermit {
-                                runCatching {
-                                    val (finalUrl, html) = rcGetTextWithFinalUrl("$activeBase$path", referer = "$activeBase/")
-                                    val cardBase = RedeCanaisParser.extractOrigin(finalUrl) ?: activeBase
-                                    RedeCanaisParser.parseCards(html, cardBase)
-                                }.getOrDefault(emptyList())
+                // Teto de 3 s nas prateleiras extras: nunca trava a abertura da aba quando Lançamentos já respondeu.
+                val extraCards = withTimeoutOrNull(RedeCanaisMirrorPolicy.COMPLEMENTARY_CATALOG_TIMEOUT_MS) {
+                    coroutineScope {
+                        complementary.map { path ->
+                            async {
+                                catalogSem.withPermit {
+                                    attempt {
+                                        val (finalUrl, html) = rcGetTextWithFinalUrl(
+                                            "$activeBase$path",
+                                            referer = "$activeBase/",
+                                            timeoutMs = RedeCanaisMirrorPolicy.COMPLEMENTARY_CATALOG_TIMEOUT_MS,
+                                        )
+                                        val cardBase = RedeCanaisParser.extractOrigin(finalUrl) ?: activeBase
+                                        RedeCanaisParser.parseCards(html, cardBase)
+                                    }.getOrDefault(emptyList())
+                                }
                             }
-                        }
-                    }.awaitAll().flatten()
-                }
+                        }.awaitAll().flatten()
+                    }
+                }.orEmpty()
                 (firstCards + extraCards).distinctBy { it.id }.take(24)
             } else {
                 val (activeBase, p1Cards) = withMirrorFailover(endpointOverride) { base ->
@@ -1120,11 +1274,17 @@ class CineProvider(private val http: KairoHttpClient) {
                 }
                 val p2Path = category.path.replace("-1-date.html", "-2-date.html")
                 val p2Cards = if (p2Path != category.path) {
-                    runCatching {
-                        val (finalUrl, html) = rcGetTextWithFinalUrl("$activeBase$p2Path", referer = "$activeBase/")
-                        val cardBase = RedeCanaisParser.extractOrigin(finalUrl) ?: activeBase
-                        RedeCanaisParser.parseCards(html, cardBase)
-                    }.getOrDefault(emptyList())
+                    withTimeoutOrNull(RedeCanaisMirrorPolicy.COMPLEMENTARY_CATALOG_TIMEOUT_MS) {
+                        attempt {
+                            val (finalUrl, html) = rcGetTextWithFinalUrl(
+                                "$activeBase$p2Path",
+                                referer = "$activeBase/",
+                                timeoutMs = RedeCanaisMirrorPolicy.COMPLEMENTARY_CATALOG_TIMEOUT_MS,
+                            )
+                            val cardBase = RedeCanaisParser.extractOrigin(finalUrl) ?: activeBase
+                            RedeCanaisParser.parseCards(html, cardBase)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
                 } else emptyList()
                 (p1Cards + p2Cards).distinctBy { it.id }.take(20)
             }
@@ -1139,9 +1299,13 @@ class CineProvider(private val http: KairoHttpClient) {
         limit: Int = 24,
     ): List<CineItem> {
         if (query.isBlank()) return emptyList()
-        // O Pluto TV roda em paralelo: entra no fim da lista como opção gratuita e legal.
+        // O Pluto TV roda em paralelo com teto curto (2 s) para nunca segurar resultados já prontos.
         return coroutineScope {
-            val pluto = async { attempt { searchPluto(query) }.getOrNull().orEmpty().take(PLUTO_SEARCH_EXTRA) }
+            val pluto = async {
+                withTimeoutOrNull(RedeCanaisMirrorPolicy.PLUTO_SEARCH_TIMEOUT_MS) {
+                    attempt { searchPluto(query) }.getOrNull().orEmpty().take(PLUTO_SEARCH_EXTRA)
+                }.orEmpty()
+            }
             val primary = attempt { searchRedeCanais(query, endpointOverride, limit) }
             val main = primary.getOrNull()?.takeIf { it.isNotEmpty() }
                 ?: attempt { searchCinemeta(query, limit) }.getOrNull().orEmpty()
@@ -1199,90 +1363,190 @@ class CineProvider(private val http: KairoHttpClient) {
         }
         if (!enrichMetadata || parsed.isMetadataEnriched) return parsed
 
-        val enrichedItem = enrichCineItem(parsed.item)
-        val updated = parsed.copy(item = enrichedItem, isMetadataEnriched = true)
+        return enrichDetail(parsed, endpointOverride)
+    }
+
+    /**
+     * Estágio 2 (background não-bloqueante): enriquece sinopse PT-BR, nota, gêneros e `imdbId`
+     * após a tela de detalhes já ter liberado o botão Assistir e a lista de episódios.
+     */
+    suspend fun enrichDetail(
+        detail: CineDetailData,
+        endpointOverride: String,
+    ): CineDetailData {
+        if (detail.isMetadataEnriched ||
+            CinemetaFallback.isCinemetaItem(detail.item.id) ||
+            PlutoTvSource.isPlutoItem(detail.item.id)
+        ) {
+            return detail
+        }
+        val normalizedKeyBase = if (endpointOverride.isBlank()) "auto" else RedeCanaisParser.normalizeBaseUrl(endpointOverride)
+        val cacheKey = "cine:detail:$normalizedKeyBase:${detail.item.id}"
+        val enrichedItem = enrichCineItem(detail.item)
+        val updated = detail.copy(item = enrichedItem, isMetadataEnriched = true)
         http.cache.put(cacheKey, updated, 12 * 60_000L)
         return updated
     }
 
-    private suspend fun enrichCineItem(item: CineItem): CineItem {
-        // v2: muda a chave para não reaproveitar fichas casadas com o critério antigo (curtas de nome parecido)
-        val metaCacheKey = "cine:meta:v2:${item.id}:${if (item.isMovie) "m" else "s"}"
-        val meta = http.cached(metaCacheKey, 12 * 60 * 60_000L) {
-            withTimeoutOrNull(3_200L) {
-                coroutineScope {
-                    val encodedTitle = withContext(Dispatchers.IO) { URLEncoder.encode(item.title, "UTF-8") }
-                    val imdbJob = async {
-                        runCatching {
-                            val prefix = RedeCanaisParser.imdbSuggestionPrefix(item.title)
-                            val qSlug = withContext(Dispatchers.IO) {
-                                URLEncoder.encode(item.title.lowercase(), "UTF-8").replace("+", "%20")
+    private suspend fun lookupImdbSuggestion(
+        title: String,
+        originalTitle: String?,
+        year: Int?,
+        isMovie: Boolean,
+    ): CineExternalMetadata? {
+        for (q in RedeCanaisParser.imdbLookupQueries(title, originalTitle)) {
+            val found = attempt {
+                val prefix = RedeCanaisParser.imdbSuggestionPrefix(q)
+                val qSlug = withContext(Dispatchers.IO) {
+                    URLEncoder.encode(q.lowercase().replace('/', ' '), "UTF-8").replace("+", "%20")
+                }
+                val raw = http.getJson("https://v3.sg.media-imdb.com/suggestion/$prefix/$qSlug.json")
+                RedeCanaisParser.parseImdbSuggestionJson(raw, q, year, isMovie)
+            }.getOrNull()
+            if (found?.imdbId != null) return found
+        }
+        return null
+    }
+
+    private suspend fun lookupTvMaze(
+        title: String,
+        originalTitle: String?,
+        year: Int?,
+    ): CineExternalMetadata? {
+        for (q in RedeCanaisParser.imdbLookupQueries(title, originalTitle)) {
+            val found = attempt {
+                val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(q, "UTF-8") }
+                val raw = http.getJson("https://api.tvmaze.com/singlesearch/shows?q=$encoded")
+                RedeCanaisParser.parseTvMazeShowJson(raw, q, year)
+            }.getOrNull()
+            if (found != null) return found
+        }
+        return null
+    }
+
+    /**
+     * Resolve o ID do IMDb (`tt...`) sob demanda quando o item veio do RedeCanais ou do
+     * "Continuar assistindo" sem `imdbId` — essencial para acionar Plenoflu/Vaiquecol/Gateways.
+     */
+    suspend fun resolveImdbId(
+        title: String,
+        originalTitle: String? = null,
+        year: Int? = null,
+        isMovie: Boolean = false,
+    ): String? {
+        val queries = RedeCanaisParser.imdbLookupQueries(title, originalTitle)
+        if (queries.isEmpty()) return null
+        val cacheKey = "cine:imdb:v1:${if (isMovie) "m" else "s"}:${year ?: 0}:${queries.first().lowercase()}"
+        return http.cached(cacheKey, 24 * 60 * 60_000L) {
+            withTimeoutOrNull(RedeCanaisMirrorPolicy.IMDB_RESOLVE_TIMEOUT_MS) {
+                val kind = if (isMovie) "movie" else "series"
+                val tasks = buildList<suspend () -> String?> {
+                    add {
+                        lookupImdbSuggestion(title, originalTitle, year, isMovie)?.imdbId
+                            ?.takeIf { IMDB_ID_REGEX.matches(it) }
+                    }
+                    if (!isMovie) {
+                        add {
+                            lookupTvMaze(title, originalTitle, year)?.imdbId
+                                ?.takeIf { IMDB_ID_REGEX.matches(it) }
+                        }
+                    }
+                    add {
+                        for (q in queries) {
+                            val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(q, "UTF-8").replace("+", "%20") }
+                            val hits = attempt {
+                                CinemetaFallback.parseCatalogJson(
+                                    http.getJson("https://v3-cinemeta.strem.io/catalog/$kind/top/search=$encoded.json", timeoutMs = 2_800L),
+                                )
+                            }.getOrNull().orEmpty()
+                            val best = hits.firstOrNull { cand ->
+                                val sim = queries.maxOfOrNull { TitleMatcher.similarity(it, cand.title) } ?: 0.0
+                                val yearOk = year == null || cand.year == null || abs(year - cand.year) <= 1
+                                sim >= 0.65 && yearOk
                             }
-                            val raw = http.getJson("https://v3.sg.media-imdb.com/suggestion/$prefix/$qSlug.json")
-                            RedeCanaisParser.parseImdbSuggestionJson(raw, item.title, item.year, item.isMovie)
-                        }.getOrNull()
+                            best?.imdbId?.takeIf { IMDB_ID_REGEX.matches(it) }?.let { return@add it }
+                        }
+                        null
                     }
-                    val itunesJob = async {
-                        if (!item.isMovie) return@async null
-                        runCatching {
-                            val raw = http.getJson(
-                                "https://itunes.apple.com/search?term=$encodedTitle&country=br&media=movie&limit=4",
-                            )
-                            RedeCanaisParser.parseItunesMovieJson(raw, item.title, item.year)
-                        }.getOrNull()
-                    }
+                }
+                RedeCanaisMirrorPolicy.raceFirstMatching(tasks) { !it.isNullOrBlank() }
+            }
+        }
+    }
+
+    private suspend fun enrichCineItem(item: CineItem): CineItem {
+        // v4: substitui iTunes BR (sem resultados) pelo pool Popcorn (?locale=pt) para sinopse/metadados PT-BR + tmdb_id
+        val metaCacheKey = "cine:meta:v4:${item.id}:${if (item.isMovie) "m" else "s"}"
+        val meta = http.cached(metaCacheKey, 12 * 60 * 60_000L) {
+            // Etapa 1 (rápida): IMDb + TVMaze — não pode ser descartada se a Etapa 2 atrasar.
+            val stage1 = withTimeoutOrNull(2_800L) {
+                coroutineScope {
+                    val imdbJob = async { lookupImdbSuggestion(item.title, item.originalTitle, item.year, item.isMovie) }
                     val tvMazeJob = async {
                         if (item.isMovie) return@async null
-                        runCatching {
-                            val raw = http.getJson("https://api.tvmaze.com/singlesearch/shows?q=$encodedTitle")
-                            RedeCanaisParser.parseTvMazeShowJson(raw, item.title, item.year)
-                        }.getOrNull()
+                        lookupTvMaze(item.title, item.originalTitle, item.year)
                     }
+                    imdbJob.await() to tvMazeJob.await()
+                }
+            }
+            val imdbMeta = stage1?.first
+            val tvMeta = stage1?.second
+            val resolvedImdbId = imdbMeta?.imdbId ?: tvMeta?.imdbId ?: item.imdbId
 
-                    val imdbMeta = imdbJob.await()
-                    val itunesMeta = itunesJob.await()
-                    val tvMeta = tvMazeJob.await()
-
-                    val bestSynopsisPt = item.synopsis?.takeIf { it.length > 25 }
-                        ?: itunesMeta?.synopsis
-                    val resolvedImdbId = imdbMeta?.imdbId ?: item.imdbId
-                    val wikiJob = async {
-                        if (bestSynopsisPt.isNullOrBlank()) {
-                            fetchWikipediaPtSummary(
-                                title = item.title,
-                                year = item.year ?: imdbMeta?.year,
-                                isMovie = item.isMovie,
-                                originalTitle = imdbMeta?.originalTitle,
-                            )
-                        } else null
+            // Etapa 2: Popcorn (?locale=pt, sinopse/metadados TMDB em PT-BR) + Cinemeta em paralelo.
+            val stage2 = withTimeoutOrNull(2_400L) {
+                coroutineScope {
+                    val popcornJob = async {
+                        val id = resolvedImdbId ?: return@async null
+                        fetchPopcornDetail(id, item.isMovie)
                     }
                     val cinemetaJob = async {
                         val id = resolvedImdbId ?: return@async null
                         val kind = if (item.isMovie) "movie" else "series"
-                        runCatching {
+                        attempt {
                             val raw = http.getJson("https://v3-cinemeta.strem.io/meta/$kind/$id.json")
                             RedeCanaisParser.parseCinemetaJson(raw)
                         }.getOrNull()
                     }
-
-                    val wikiMeta = wikiJob.await()
-                    val cmMeta = cinemetaJob.await()
-
-                    CineExternalMetadata(
-                        originalTitle = imdbMeta?.originalTitle
-                            ?: tvMeta?.originalTitle
-                            ?: cmMeta?.originalTitle?.takeIf { !it.equals(item.title, ignoreCase = true) },
-                        synopsis = bestSynopsisPt ?: wikiMeta?.synopsis ?: cmMeta?.synopsis ?: tvMeta?.synopsis,
-                        runtimeMinutes = itunesMeta?.runtimeMinutes ?: tvMeta?.runtimeMinutes ?: cmMeta?.runtimeMinutes,
-                        castSummary = cmMeta?.castSummary ?: imdbMeta?.castSummary,
-                        director = itunesMeta?.director ?: cmMeta?.director,
-                        rating = cmMeta?.rating ?: tvMeta?.rating,
-                        genres = (itunesMeta?.genres.orEmpty() + tvMeta?.genres.orEmpty() + cmMeta?.genres.orEmpty()).distinct(),
-                        year = imdbMeta?.year ?: itunesMeta?.year ?: tvMeta?.year,
-                        imdbId = resolvedImdbId,
-                    )
+                    popcornJob.await() to cinemetaJob.await()
                 }
             }
+            val popcornMeta = stage2?.first
+            val cmMeta = stage2?.second
+
+            val bestSynopsisPt = item.synopsis?.takeIf { it.length > 25 }
+                ?: popcornMeta?.synopsisPt
+
+            // Etapa 3 (opcional): Wikipedia PT apenas se ainda não temos sinopse em português.
+            val wikiMeta = if (bestSynopsisPt.isNullOrBlank()) {
+                withTimeoutOrNull(1_900L) {
+                    fetchWikipediaPtSummary(
+                        title = item.title,
+                        year = item.year ?: imdbMeta?.year ?: popcornMeta?.year ?: tvMeta?.year,
+                        isMovie = item.isMovie,
+                        originalTitle = imdbMeta?.originalTitle ?: popcornMeta?.originalTitle ?: tvMeta?.originalTitle,
+                    )
+                }
+            } else null
+
+            if (imdbMeta == null && tvMeta == null && popcornMeta == null && wikiMeta == null && cmMeta == null) {
+                return@cached null
+            }
+
+            CineExternalMetadata(
+                originalTitle = imdbMeta?.originalTitle
+                    ?: tvMeta?.originalTitle
+                    ?: popcornMeta?.originalTitle?.takeIf { !it.equals(item.title, ignoreCase = true) }
+                    ?: cmMeta?.originalTitle?.takeIf { !it.equals(item.title, ignoreCase = true) },
+                synopsis = bestSynopsisPt ?: wikiMeta?.synopsis ?: cmMeta?.synopsis ?: popcornMeta?.synopsisEn ?: tvMeta?.synopsis,
+                runtimeMinutes = popcornMeta?.runtimeMinutes ?: tvMeta?.runtimeMinutes ?: cmMeta?.runtimeMinutes,
+                castSummary = cmMeta?.castSummary ?: imdbMeta?.castSummary,
+                director = cmMeta?.director,
+                rating = cmMeta?.rating ?: popcornMeta?.rating ?: tvMeta?.rating,
+                genres = (popcornMeta?.genres.orEmpty() + tvMeta?.genres.orEmpty() + cmMeta?.genres.orEmpty()).distinct(),
+                year = imdbMeta?.year ?: popcornMeta?.year ?: tvMeta?.year,
+                imdbId = resolvedImdbId,
+            )
         } ?: return item
 
         return item.copy(
@@ -1360,6 +1624,9 @@ class CineProvider(private val http: KairoHttpClient) {
         isMovie: Boolean = true,
         seasonNumber: Int = 1,
         episodeNumber: Int = 1,
+        title: String? = null,
+        originalTitle: String? = null,
+        year: Int? = null,
     ): List<VideoStreamCandidate> = withContext(Dispatchers.IO) {
         PlutoTvSource.pageRef(pageUrl)?.let { ref ->
             return@withContext listOf(resolvePlutoStream(ref))
@@ -1388,23 +1655,69 @@ class CineProvider(private val http: KairoHttpClient) {
         val primary = primaryAttempt.getOrNull().orEmpty()
         if (primary.isNotEmpty()) return@withContext primary
 
-        if (!resolvedImdb.isNullOrBlank()) {
-            val fallback = attempt {
-                resolveViaPlenoflu(resolvedImdb, isMovie, seasonNumber, episodeNumber, audioPref)
-            }.getOrNull().orEmpty()
-            if (fallback.isNotEmpty()) return@withContext fallback
-        }
-
-        // Reserva alternativa (fallback only): gateways de embed por IMDb ID.
-        if (!resolvedImdb.isNullOrBlank()) {
-            val viaGateways = attempt {
-                EmbedGatewayHelper.resolve(http, resolvedImdb, isMovie, seasonNumber, episodeNumber)
-            }.getOrNull().orEmpty()
-            if (viaGateways.isNotEmpty()) return@withContext viaGateways
-        }
+        val (fallbackStreams, _) = resolveFallbackStreams(
+            pageUrl = pageUrl,
+            audioPref = audioPref,
+            imdbId = resolvedImdb,
+            isMovie = isMovie,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            title = title,
+            originalTitle = originalTitle,
+            year = year,
+        )
+        if (fallbackStreams.isNotEmpty()) return@withContext fallbackStreams
 
         primaryAttempt.exceptionOrNull()?.let { throw it }
         emptyList()
+    }
+
+    /**
+     * Cadeia de fallback do Cine (Plenoflu → Vaiquecol Direto → EmbedGateways).
+     * Usada tanto quando o RedeCanais falha na resolução quanto quando o stream do RedeCanais
+     * falha durante a reprodução no ExoPlayer (ex.: servidor de vídeo/Redetoons fora do ar).
+     * Devolve `(streams, imdbIdResolvido)`.
+     */
+    suspend fun resolveFallbackStreams(
+        pageUrl: String,
+        audioPref: AnimeAudioPref = AnimeAudioPref.ALL,
+        imdbId: String? = null,
+        isMovie: Boolean = true,
+        seasonNumber: Int = 1,
+        episodeNumber: Int = 1,
+        title: String? = null,
+        originalTitle: String? = null,
+        year: Int? = null,
+        excludeUrls: Set<String> = emptySet(),
+    ): Pair<List<VideoStreamCandidate>, String?> = withContext(Dispatchers.IO) {
+        if (PlutoTvSource.isPlutoPage(pageUrl)) return@withContext emptyList<VideoStreamCandidate>() to null
+
+        val id = imdbId?.trim()?.takeIf { IMDB_ID_REGEX.matches(it) }
+            ?: CinemetaFallback.imdbIdFromPage(pageUrl)
+            ?: title?.takeIf { it.isNotBlank() }?.let {
+                attempt { resolveImdbId(it, originalTitle, year, isMovie) }.getOrNull()
+            }
+        if (id.isNullOrBlank()) return@withContext emptyList<VideoStreamCandidate>() to null
+
+        val (season, episode) = CinemetaFallback.episodeFromPage(pageUrl) ?: (seasonNumber to episodeNumber)
+
+        val viaPleno = attempt {
+            resolveViaPlenoflu(id, isMovie, season, episode, audioPref)
+        }.getOrNull().orEmpty().filterNot { it.url in excludeUrls }
+        if (viaPleno.isNotEmpty()) {
+            KairoDiagnosticLog.record("CINE", "Fallback Plenoflu/Vaiquecol resolveu ${viaPleno.size} stream(s) para $id (T${season}E$episode)")
+            return@withContext viaPleno to id
+        }
+
+        val viaGateways = attempt {
+            EmbedGatewayHelper.resolve(http, id, isMovie, season, episode)
+        }.getOrNull().orEmpty().filterNot { it.url in excludeUrls }
+        if (viaGateways.isNotEmpty()) {
+            KairoDiagnosticLog.record("CINE", "Fallback EmbedGateway resolveu ${viaGateways.size} stream(s) para $id (T${season}E$episode)")
+            return@withContext viaGateways to id
+        }
+
+        emptyList<VideoStreamCandidate>() to id
     }
 
     /** Diagnóstico: algum espelho do RedeCanais responde com catálogo? */
@@ -1441,9 +1754,23 @@ class CineProvider(private val http: KairoHttpClient) {
      * Página do Plenoflu para a última reserva: o usuário abre num navegador interno, escolhe um
      * servidor e passa ele mesmo pela verificação do site. `null` quando não há como montar a página.
      */
-    suspend fun verificationPageUrl(pageUrl: String, imdbId: String?, isMovie: Boolean, season: Int, episode: Int): String? {
+    suspend fun verificationPageUrl(
+        pageUrl: String,
+        imdbId: String?,
+        isMovie: Boolean,
+        season: Int,
+        episode: Int,
+        title: String? = null,
+        originalTitle: String? = null,
+        year: Int? = null,
+    ): String? {
         if (PlutoTvSource.isPlutoPage(pageUrl)) return null
-        val id = imdbId?.takeIf { IMDB_ID_REGEX.matches(it) } ?: CinemetaFallback.imdbIdFromPage(pageUrl) ?: return null
+        val id = imdbId?.trim()?.takeIf { IMDB_ID_REGEX.matches(it) }
+            ?: CinemetaFallback.imdbIdFromPage(pageUrl)
+            ?: title?.takeIf { it.isNotBlank() }?.let {
+                attempt { resolveImdbId(it, originalTitle, year, isMovie) }.getOrNull()
+            }
+            ?: return null
         val (s, e) = CinemetaFallback.episodeFromPage(pageUrl) ?: (season to episode)
         val url = if (isMovie) "https://plenoflu.com/movie/$id" else "https://plenoflu.com/tvshow/$id/$s/$e"
         // Só oferece o botão se o Plenoflu tem a página com servidores: para títulos que ele não
@@ -1525,6 +1852,60 @@ class CineProvider(private val http: KairoHttpClient) {
         Result.failure(e)
     }
 
+    private suspend fun fetchPopcornJson(pathAndQuery: String, timeoutMs: Long = 3_500L): String? {
+        for (mirror in PopcornMetaFallback.orderedMirrors()) {
+            val raw = attempt {
+                http.getJson("$mirror$pathAndQuery", timeoutMs = timeoutMs)
+            }.getOrNull()
+            if (!raw.isNullOrBlank()) {
+                PopcornMetaFallback.markHealthy(mirror)
+                return raw
+            }
+        }
+        return null
+    }
+
+    private suspend fun fetchPopcornDetail(imdbId: String, isMovie: Boolean): PopcornDetailMeta? {
+        val cleanId = imdbId.trim()
+        if (!IMDB_ID_REGEX.matches(cleanId)) return null
+        val key = "cine:popcorn:detail:$cleanId:${if (isMovie) "m" else "s"}"
+        return http.cached(key, 24 * 60 * 60_000L) {
+            val raw = fetchPopcornJson(PopcornMetaFallback.detailPath(cleanId, isMovie), timeoutMs = 3_200L)
+                ?: return@cached null
+            PopcornMetaFallback.parseDetailMetadata(raw)
+        }
+    }
+
+    private suspend fun loadPopcornCatalog(category: CineCategory): List<CineItem> =
+        http.cached("cine:popcorn:cat:${category.id}", 30 * 60_000L) {
+            val lists = coroutineScope {
+                PopcornMetaFallback.catalogPathsFor(category.id).map { (isMovie, path) ->
+                    async {
+                        val raw = fetchPopcornJson(path, timeoutMs = 4_000L) ?: return@async emptyList()
+                        PopcornMetaFallback.parseCatalogJson(raw, isMovie)
+                    }
+                }.awaitAll()
+            }
+            CinemetaFallback.interleave(lists, limit = 30).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+
+    private suspend fun searchPopcorn(query: String, limit: Int): List<CineItem> {
+        val q = query.trim()
+        if (q.length < 2) return emptyList()
+        val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(q, "UTF-8").replace("+", "%20") }
+        return http.cached("cine:popcorn:search:${q.lowercase()}", 10 * 60_000L) {
+            val lists = coroutineScope {
+                PopcornMetaFallback.searchPaths(encoded).map { (isMovie, path) ->
+                    async {
+                        val raw = fetchPopcornJson(path, timeoutMs = 4_000L) ?: return@async emptyList()
+                        PopcornMetaFallback.parseCatalogJson(raw, isMovie)
+                    }
+                }.awaitAll()
+            }
+            CinemetaFallback.interleave(lists, limit).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+    }
+
     private suspend fun loadCinemetaCatalog(category: CineCategory): List<CineItem> =
         http.cached("cine:cm:cat:${category.id}", 30 * 60_000L) {
             val lists = coroutineScope {
@@ -1536,6 +1917,7 @@ class CineProvider(private val http: KairoHttpClient) {
                 }.awaitAll()
             }
             CinemetaFallback.interleave(lists, limit = 30).takeIf { it.isNotEmpty() }
+                ?: loadPopcornCatalog(category).takeIf { it.isNotEmpty() }
         }.orEmpty()
 
     private suspend fun searchCinemeta(query: String, limit: Int): List<CineItem> {
@@ -1548,6 +1930,7 @@ class CineProvider(private val http: KairoHttpClient) {
                 }.awaitAll()
             }
             CinemetaFallback.interleave(lists, limit).takeIf { it.isNotEmpty() }
+                ?: searchPopcorn(q, limit).takeIf { it.isNotEmpty() }
         }.orEmpty()
     }
 
@@ -1559,8 +1942,28 @@ class CineProvider(private val http: KairoHttpClient) {
             pageUrl = CinemetaFallback.pageUrlFor(imdbId),
             imdbId = imdbId,
         )
-        return http.cached("cine:cm:detail:$imdbId:${item.isMovie}", 6 * 60 * 60_000L) {
-            CinemetaFallback.parseDetailJson(http.getJson(CinemetaFallback.metaUrl(imdbId, item.isMovie)), normalized)
+        return http.cached("cine:cm:detail:v2:$imdbId:${item.isMovie}", 6 * 60 * 60_000L) {
+            coroutineScope {
+                val cmJob = async {
+                    attempt {
+                        CinemetaFallback.parseDetailJson(
+                            http.getJson(CinemetaFallback.metaUrl(imdbId, item.isMovie)),
+                            normalized,
+                        )
+                    }.getOrNull()
+                }
+                val popcornJob = async {
+                    withTimeoutOrNull(1_500L) { fetchPopcornDetail(imdbId, item.isMovie) }
+                }
+                val cmDetail = cmJob.await()
+                val popcornMeta = popcornJob.await()
+                when {
+                    cmDetail != null -> PopcornMetaFallback.applyLocalization(cmDetail, popcornMeta)
+                    item.isMovie && popcornMeta != null ->
+                        PopcornMetaFallback.buildMovieDetailFallback(popcornMeta, normalized)
+                    else -> null
+                }
+            }
         } ?: throw IllegalStateException("Ficha do título indisponível no catálogo alternativo.")
     }
 
@@ -1606,16 +2009,18 @@ class CineProvider(private val http: KairoHttpClient) {
         return resolveRedeCanaisStreams(target.pageUrl, endpointOverride, audioPref)
     }
 
-    /** Nome brasileiro do título, tirado da `<title>` da página do Plenoflu (cache de 24 h). */
+    /** Nome brasileiro do título: tenta `<title>` do Plenoflu e cai no pool Popcorn (`?locale=pt`). */
     private suspend fun plenofluPtTitle(imdbId: String, isMovie: Boolean): String? =
         http.cached("cine:pleno:title:$imdbId", 24 * 60 * 60_000L) {
             val url = if (isMovie) "https://plenoflu.com/movie/$imdbId" else "https://plenoflu.com/tvshow/$imdbId/1/1"
             withContext(Dispatchers.IO) { plenofluGet(url) }?.let { CinemetaFallback.parsePlenofluTitle(it) }
+                ?: fetchPopcornDetail(imdbId, isMovie)?.titlePt
         }
 
     private suspend fun tmdbIdFor(imdbId: String, isMovie: Boolean): Int? =
         http.cached("cine:cm:tmdb:$imdbId", 24 * 60 * 60_000L) {
             attempt { CinemetaFallback.parseTmdbId(http.getJson(CinemetaFallback.metaUrl(imdbId, isMovie))) }.getOrNull()
+                ?: fetchPopcornDetail(imdbId, isMovie)?.tmdbId
         }
 
     private suspend fun resolveRedeCanaisStreams(
@@ -1642,14 +2047,23 @@ class CineProvider(private val http: KairoHttpClient) {
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .build()
 
-        val finalPlayerUrl = rcOkHttp.newCall(xvReq).execute().use { res ->
-            val finalUrl = res.request.url.toString()
-            if (!res.isSuccessful) {
-                KairoDiagnosticLog.record("CINE", "Player /x/v/ HTTP ${res.code}")
-                throw HttpException(res.code, "HTTP ${res.code} em $xvUrl")
+        val xvCall = rcOkHttp.newCall(xvReq)
+        val job = currentCoroutineContext()[Job]
+        val finalPlayerUrl = try {
+            withContext(Dispatchers.IO) {
+                xvCall.executeCancellable(job) { res ->
+                    val finalUrl = res.request.url.toString()
+                    if (!res.isSuccessful) {
+                        KairoDiagnosticLog.record("CINE", "Player /x/v/ HTTP ${res.code}")
+                        throw HttpException(res.code, "HTTP ${res.code} em $xvUrl")
+                    }
+                    res.body?.string()
+                    finalUrl
+                }
             }
-            res.body?.string()
-            finalUrl
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw e
         }
 
         val tokenP = RedeCanaisParser.extractPlayTokenP(finalPlayerUrl)
@@ -1669,13 +2083,21 @@ class CineProvider(private val http: KairoHttpClient) {
             .header("Sec-Fetch-Site", "same-origin")
             .build()
 
-        val jsonBody = rcOkHttp.newCall(playReq).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                KairoDiagnosticLog.record("CINE", "/x/api/play/ HTTP ${res.code}")
-                throw HttpException(res.code, "HTTP ${res.code} em $playApiUrl", body)
+        val playCall = rcOkHttp.newCall(playReq)
+        val jsonBody = try {
+            withContext(Dispatchers.IO) {
+                playCall.executeCancellable(job) { res ->
+                    val body = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) {
+                        KairoDiagnosticLog.record("CINE", "/x/api/play/ HTTP ${res.code}")
+                        throw HttpException(res.code, "HTTP ${res.code} em $playApiUrl", body)
+                    }
+                    body
+                }
             }
-            body
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw e
         }
 
         RedeCanaisParser.parsePlayApiJson(jsonBody, audioPref)
@@ -1683,9 +2105,9 @@ class CineProvider(private val http: KairoHttpClient) {
 
     /**
      * Fallback por ID do IMDb: Plenoflu escolhe o servidor e o vídeo sai do vaiquecol (FirePlayer).
-     * Se o próprio Plenoflu cair, monta direto a URL do vaiquecol (`embed2/{imdb}` para filmes,
-     * `embed2/{tmdb}-{t}-{e}` para séries). Os outros servidores do Plenoflu (superflix, streambetter,
-     * vidsrc) exigem captcha e não são usados.
+     * Para **filmes**, corre Plenoflu e Vaiquecol direto (`embed2/{imdb}`) em paralelo — o primeiro
+     * stream válido vence e cancela o mais lento. Para séries, tenta Plenoflu primeiro (traz flag
+     * DUB/LEG) e cai no Vaiquecol direto (`embed2/{tmdb}-{t}-{e}`).
      */
     private suspend fun resolveViaPlenoflu(
         imdbId: String,
@@ -1697,8 +2119,38 @@ class CineProvider(private val http: KairoHttpClient) {
         val cleanId = imdbId.trim()
         if (!cleanId.startsWith("tt")) return emptyList()
 
+        if (isMovie) {
+            val raced = RedeCanaisMirrorPolicy.raceFirstMatching(
+                tasks = listOf(
+                    suspend {
+                        val embeds = attempt { plenofluMovieEmbeds(cleanId) }.getOrNull().orEmpty()
+                        val out = mutableListOf<VideoStreamCandidate>()
+                        for ((embedUrl, dubbed) in embeds.distinctBy { it.first }.take(2)) {
+                            val label = when (dubbed) {
+                                true -> "Plenoflu · DUB"
+                                false -> "Plenoflu · LEG"
+                                null -> "Plenoflu"
+                            }
+                            attempt { resolveVaiquecolEmbed(embedUrl, label) }.getOrNull()?.let { out += it }
+                            if (out.isNotEmpty()) break
+                        }
+                        out.toList()
+                    },
+                    suspend {
+                        listOfNotNull(
+                            attempt {
+                                resolveVaiquecolEmbed("https://vaiquecol.com/embed2/$cleanId", "Vaiquecol · Direto")
+                            }.getOrNull(),
+                        )
+                    },
+                ),
+                accept = { it.isNotEmpty() },
+            )
+            return raced.orEmpty()
+        }
+
         val embeds = attempt {
-            if (isMovie) plenofluMovieEmbeds(cleanId) else plenofluSeriesEmbeds(cleanId, seasonNumber, episodeNumber)
+            plenofluSeriesEmbeds(cleanId, seasonNumber, episodeNumber)
         }.getOrNull().orEmpty()
 
         val ordered = when (audioPref) {
@@ -1716,18 +2168,14 @@ class CineProvider(private val http: KairoHttpClient) {
         }
         if (out.isNotEmpty()) return out
 
-        // Plenoflu fora do ar ou sem o título: tenta o vaiquecol direto.
-        val directUrl = if (isMovie) {
-            "https://vaiquecol.com/embed2/$cleanId"
-        } else {
-            val tmdb = tmdbIdFor(cleanId, isMovie = false) ?: return emptyList()
-            "https://vaiquecol.com/embed2/$tmdb-$seasonNumber-$episodeNumber"
-        }
+        // Plenoflu fora do ar ou sem o título: tenta o vaiquecol direto via TMDB ID.
+        val tmdb = tmdbIdFor(cleanId, isMovie = false) ?: return emptyList()
+        val directUrl = "https://vaiquecol.com/embed2/$tmdb-$seasonNumber-$episodeNumber"
         return listOfNotNull(attempt { resolveVaiquecolEmbed(directUrl, "Vaiquecol · Direto") }.getOrNull())
     }
 
     /** Filmes: `data-id` estático na página + `getPlayer`. Devolve (embed, dublado ou null se desconhecido). */
-    private fun plenofluMovieEmbeds(imdbId: String): List<Pair<String, Boolean?>> {
+    private suspend fun plenofluMovieEmbeds(imdbId: String): List<Pair<String, Boolean?>> {
         val plenoUrl = "https://plenoflu.com/movie/$imdbId"
         val plenoHtml = plenofluGet(plenoUrl) ?: return emptyList()
         val (token, ids) = RedeCanaisParser.parsePlenofluTokenAndIds(plenoHtml) ?: return emptyList()
@@ -1737,7 +2185,7 @@ class CineProvider(private val http: KairoHttpClient) {
     }
 
     /** Séries: `/tvshow/{imdb}/{t}/{e}` → `getOptions` (a lista de servidores não vem mais no HTML). */
-    private fun plenofluSeriesEmbeds(imdbId: String, season: Int, episode: Int): List<Pair<String, Boolean?>> {
+    private suspend fun plenofluSeriesEmbeds(imdbId: String, season: Int, episode: Int): List<Pair<String, Boolean?>> {
         val plenoUrl = "https://plenoflu.com/tvshow/$imdbId/$season/$episode"
         val plenoHtml = plenofluGet(plenoUrl) ?: return emptyList()
         val page = PlenofluSeriesParser.parseTvShowPage(plenoHtml) ?: return emptyList()
@@ -1756,7 +2204,7 @@ class CineProvider(private val http: KairoHttpClient) {
             }
     }
 
-    private fun plenofluGet(url: String): String? {
+    private suspend fun plenofluGet(url: String): String? = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
             .get()
@@ -1765,27 +2213,42 @@ class CineProvider(private val http: KairoHttpClient) {
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
             .build()
-        return http.okHttp.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) null else res.body?.string()
+        val call = plenoOkHttp.newCall(req)
+        val job = currentCoroutineContext()[Job]
+        try {
+            call.executeCancellable(job) { res ->
+                if (!res.isSuccessful) null else res.body?.string()
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw e
         }
     }
 
-    private fun plenofluPostApi(referer: String, vararg fields: Pair<String, String>): String? {
-        val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
-        val req = Request.Builder()
-            .url("https://plenoflu.com/api")
-            .post(form)
-            .header("User-Agent", KairoHttpClient.BROWSER_UA)
-            .header("Referer", referer)
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Accept", "application/json, text/plain, */*")
-            .build()
-        return http.okHttp.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) null else res.body?.string()
+    private suspend fun plenofluPostApi(referer: String, vararg fields: Pair<String, String>): String? =
+        withContext(Dispatchers.IO) {
+            val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+            val req = Request.Builder()
+                .url("https://plenoflu.com/api")
+                .post(form)
+                .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                .header("Referer", referer)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+            val call = plenoOkHttp.newCall(req)
+            val job = currentCoroutineContext()[Job]
+            try {
+                call.executeCancellable(job) { res ->
+                    if (!res.isSuccessful) null else res.body?.string()
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
         }
-    }
 
-    private fun plenofluGetPlayer(videoId: String, token: String, referer: String): String? {
+    private suspend fun plenofluGetPlayer(videoId: String, token: String, referer: String): String? {
         val apiJson = plenofluPostApi(referer, "action" to "getPlayer", "video_id" to videoId, "player_token" to token)
             ?: return null
         val apiObj = runCatching { KairoJson.parseToJsonElement(apiJson) as? JsonObject }.getOrNull() ?: return null
@@ -1794,43 +2257,57 @@ class CineProvider(private val http: KairoHttpClient) {
     }
 
     /** vaiquecol (FirePlayer): página do embed → hash → `getVideo` → HLS/MP4. */
-    private fun resolveVaiquecolEmbed(embedUrl: String, label: String): VideoStreamCandidate? {
-        val embedReq = Request.Builder()
-            .url(embedUrl)
-            .get()
-            .header("User-Agent", KairoHttpClient.BROWSER_UA)
-            .header("Referer", "https://plenoflu.com/")
-            .build()
-        val embedHtml = http.okHttp.newCall(embedReq).execute().use { res ->
-            if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+    private suspend fun resolveVaiquecolEmbed(embedUrl: String, label: String): VideoStreamCandidate? =
+        withContext(Dispatchers.IO) {
+            val embedReq = Request.Builder()
+                .url(embedUrl)
+                .get()
+                .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                .header("Referer", "https://plenoflu.com/")
+                .build()
+            val job = currentCoroutineContext()[Job]
+            val embedHtml = try {
+                plenoOkHttp.newCall(embedReq).executeCancellable(job) { res ->
+                    if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
+            val embedHost = embedUrl.substringBefore("/embed").ifBlank { "https://vaiquecol.com" }
+            // O primeiro candidato costuma ser o certo; os outros cobrem mudanças no script do player.
+            for (fpHash in RedeCanaisParser.extractFirePlayerHashes(embedHtml).take(3)) {
+                val candidate = requestFirePlayerVideo(embedHost, embedUrl, fpHash) ?: continue
+                val kind = if (candidate.isHls) "HLS" else "MP4"
+                return@withContext candidate.copy(label = "$label · $kind")
+            }
+            null
         }
-        val embedHost = embedUrl.substringBefore("/embed").ifBlank { "https://vaiquecol.com" }
-        // O primeiro candidato costuma ser o certo; os outros cobrem mudanças no script do player.
-        for (fpHash in RedeCanaisParser.extractFirePlayerHashes(embedHtml).take(3)) {
-            val candidate = requestFirePlayerVideo(embedHost, embedUrl, fpHash) ?: continue
-            val kind = if (candidate.isHls) "HLS" else "MP4"
-            return candidate.copy(label = "$label · $kind")
-        }
-        return null
-    }
 
-    private fun requestFirePlayerVideo(embedHost: String, embedUrl: String, fpHash: String): VideoStreamCandidate? {
-        val getVideoReq = Request.Builder()
-            .url("$embedHost/player/index.php?data=$fpHash&do=getVideo")
-            .post(
-                FormBody.Builder()
-                    .add("hash", fpHash)
-                    .add("r", "https://plenoflu.com/")
-                    .build(),
-            )
-            .header("User-Agent", KairoHttpClient.BROWSER_UA)
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Referer", embedUrl)
-            .header("Origin", embedHost)
-            .build()
-        val videoJson = http.okHttp.newCall(getVideoReq).execute().use { res ->
-            if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+    private suspend fun requestFirePlayerVideo(embedHost: String, embedUrl: String, fpHash: String): VideoStreamCandidate? =
+        withContext(Dispatchers.IO) {
+            val getVideoReq = Request.Builder()
+                .url("$embedHost/player/index.php?data=$fpHash&do=getVideo")
+                .post(
+                    FormBody.Builder()
+                        .add("hash", fpHash)
+                        .add("r", "https://plenoflu.com/")
+                        .build(),
+                )
+                .header("User-Agent", KairoHttpClient.BROWSER_UA)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Referer", embedUrl)
+                .header("Origin", embedHost)
+                .build()
+            val job = currentCoroutineContext()[Job]
+            val videoJson = try {
+                plenoOkHttp.newCall(getVideoReq).executeCancellable(job) { res ->
+                    if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
+            RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson)
         }
-        return RedeCanaisParser.parseFirePlayerGetVideoJson(videoJson)
-    }
 }

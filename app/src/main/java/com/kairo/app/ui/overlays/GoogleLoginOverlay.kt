@@ -122,6 +122,9 @@ fun GoogleLoginOverlay(
                         if (best != null) {
                             completed.value = true
                             onLoginSuccess(best)
+                            // A sessão já está no cofre cifrado; a cópia em texto do WebView não fica.
+                            cm.removeAllCookies(null)
+                            cm.flush()
                         }
                     }
 
